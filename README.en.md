@@ -154,4 +154,5 @@ If SynoHub saves you a few app switches, a ⭐ Star already makes my day. If you
 
 | WeChat Pay | Alipay |
 | :---: | :---: |
-| [<img src="docs/sponsorship/wechat-pay.png" width="145" alt="Open the full-size WeChat Pay tip code">](docs/sponsorship/wechat-pay.png) | [<img src="docs/sponsorship/alipay.png" width="145" alt="Open the full-size Alipay tip code">](docs/sponsorship/alipay.png) |
+| <a href="https://raw.githubusercontent.com/PIXY-Y/SynoHub/main/docs/sponsorship/wechat-pay.png"><img src="docs/sponsorship/wechat-pay.png" width="145" alt="Open the full-size WeChat Pay tip code"></a> | <a href="https://raw.githubusercontent.com/PIXY-Y/SynoHub/main/docs/sponsorship/alipay.png"><img src="docs/sponsorship/alipay.png" width="145" alt="Open the full-size Alipay tip code"></a> |
+| [View or save the original WeChat Pay image](https://raw.githubusercontent.com/PIXY-Y/SynoHub/main/docs/sponsorship/wechat-pay.png) | [View or save the original Alipay image](https://raw.githubusercontent.com/PIXY-Y/SynoHub/main/docs/sponsorship/alipay.png) |

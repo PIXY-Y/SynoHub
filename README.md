@@ -154,4 +154,5 @@ Windows 把 `./gradlew` 换成 `.\gradlew.bat`。正式发布请自行签名，�
 
 | 微信支付 | 支付宝 |
 | :---: | :---: |
-| [<img src="docs/sponsorship/wechat-pay.png" width="145" alt="点开微信支付赞赏码原图">](docs/sponsorship/wechat-pay.png) | [<img src="docs/sponsorship/alipay.png" width="145" alt="点开支付宝赞赏码原图">](docs/sponsorship/alipay.png) |
+| <a href="https://raw.githubusercontent.com/PIXY-Y/SynoHub/main/docs/sponsorship/wechat-pay.png"><img src="docs/sponsorship/wechat-pay.png" width="145" alt="点开微信支付赞赏码原图"></a> | <a href="https://raw.githubusercontent.com/PIXY-Y/SynoHub/main/docs/sponsorship/alipay.png"><img src="docs/sponsorship/alipay.png" width="145" alt="点开支付宝赞赏码原图"></a> |
+| [查看/保存微信原图](https://raw.githubusercontent.com/PIXY-Y/SynoHub/main/docs/sponsorship/wechat-pay.png) | [查看/保存支付宝原图](https://raw.githubusercontent.com/PIXY-Y/SynoHub/main/docs/sponsorship/alipay.png) |
