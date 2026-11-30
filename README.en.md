@@ -2,7 +2,7 @@
 
 # SynoHub
 
-[简体中文](README.md) · **English**　 |　[Downloads](https://github.com/PIXY-Y/SynoHub/releases) · [Setup](#step-by-step-setup-guide) · [Issues](https://github.com/PIXY-Y/SynoHub/issues)
+[简体中文](README.md) · **English**　 |　[Downloads](https://github.com/PIXY-Y/SynoHub/releases/latest) · [Setup](#step-by-step-setup-guide) · [Issues](https://github.com/PIXY-Y/SynoHub/issues)
 
 **One Synology NAS, one Android app. Photos, video playback, files, chat, and NAS control — without switching apps.**
 
@@ -37,16 +37,16 @@ So SynoHub builds **EasyTier P2P hole-punching** straight into the app: stay on 
 
 | File | Where to Install | Required? |
 | --- | --- | --- |
-| `SynoHub-0.1.8-preview.apk` | Android phone | **Required** |
-| `SynoHubConnect-x86_64-0.1.0-2.spk` | Synology NAS | **Optional** (only needed for zero-VPN remote access; skip for local LAN use) |
+| [`SynoHub-0.1.8.apk`](https://github.com/PIXY-Y/SynoHub/releases/download/v0.1.8/SynoHub-0.1.8.apk) | Android phone | **Required** |
+| [`SynoHubConnect-x86_64-0.1.0-2.spk`](https://github.com/PIXY-Y/SynoHub/releases/download/v0.1.8/SynoHubConnect-x86_64-0.1.0-2.spk) | Synology NAS | **Optional** (only needed for zero-VPN remote access; skip for local LAN use) |
 
-Download the installers and `SHA256SUMS` from the same [GitHub Release](https://github.com/PIXY-Y/SynoHub/releases). The filenames above are for `0.1.8-preview`. Built-in EasyTier on Android ships for `arm64-v8a` and `x86_64`.
+Download the installers and `SHA256SUMS` from the [SynoHub 0.1.8 release](https://github.com/PIXY-Y/SynoHub/releases/tag/v0.1.8). Built-in EasyTier on Android ships for `arm64-v8a` and `x86_64`.
 
 ### Step 2: Pick Your Setup Mode
 
 #### Option A: Local LAN Only (or Your Own VPN) — Simplest, No NAS Package Needed
 
-1. Transfer `SynoHub-….apk` to your Android phone and tap to install (allow installing from unknown sources if prompted).
+1. Transfer `SynoHub-0.1.8.apk` to your Android phone and tap to install (allow installing from unknown sources if prompted).
 2. Open **SynoHub** and enter your NAS’s local address directly on the login screen (e.g. `https://<NAS-LAN-IP>:5001`, or `http://<NAS-LAN-IP>:5000` on a trusted LAN).
 3. Sign in with your DSM username and password — you can now use SynoHub right away as a **lightweight local NAS manager**.
 
@@ -54,12 +54,12 @@ Download the installers and `SHA256SUMS` from the same [GitHub Release](https://
 
 1. **Install the companion package on your NAS**:
    - Connect to your home Wi-Fi and open your NAS’s **LAN HTTPS address** in a browser on its configured DSM HTTPS port, and sign in as an **administrator**.
-   - Open **Package Center** → click **Manual Install** (top right) → select `SynoHubConnect-x86_64-….spk` → click Next / Agree / Done until it shows **Running**.
+   - Open **Package Center** → click **Manual Install** (top right) → select `SynoHubConnect-x86_64-0.1.0-2.spk` → click Next / Agree / Done until it shows **Running**.
 2. **Download the pairing file**:
    - Open **SynoHub Connect** from the DSM main menu (top left).
    - Click **Download Mobile Pairing File** to save `synohub-pairing.json`, then copy that file to your Android phone.
 3. **Install the APK & import the pairing file**:
-   - Install and open `SynoHub-….apk` on your Android phone.
+   - Install and open `SynoHub-0.1.8.apk` on your Android phone.
    - On the login screen, tap **Advanced → Import File** and select `synohub-pairing.json`.
    - Enter your own **DSM username and password** and sign in.
 4. **Verify remote connectivity**:

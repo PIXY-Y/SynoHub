@@ -2,7 +2,7 @@
 
 # SynoHub
 
-**简体中文** · [English](README.en.md)　 |　[下载安装包](https://github.com/PIXY-Y/SynoHub/releases) · [安装教程](#保姆级安装教程) · [问题反馈](https://github.com/PIXY-Y/SynoHub/issues)
+**简体中文** · [English](README.en.md)　 |　[下载安装包](https://github.com/PIXY-Y/SynoHub/releases/latest) · [安装教程](#保姆级安装教程) · [问题反馈](https://github.com/PIXY-Y/SynoHub/issues)
 
 **一台群晖，一个 App。看照片、看视频、管文件、聊消息、控 NAS，不用来回切。**
 
@@ -37,16 +37,16 @@
 
 | 文件名 | 装在哪里 | 是否必装 |
 | --- | --- | --- |
-| `SynoHub-0.1.8-preview.apk` | 安卓手机 | **必装** |
-| `SynoHubConnect-x86_64-0.1.0-2.spk` | 群晖 NAS | **可选**（需要出门免 VPN 自动穿透才装；只在家里用可跳过） |
+| [`SynoHub-0.1.8.apk`](https://github.com/PIXY-Y/SynoHub/releases/download/v0.1.8/SynoHub-0.1.8.apk) | 安卓手机 | **必装** |
+| [`SynoHubConnect-x86_64-0.1.0-2.spk`](https://github.com/PIXY-Y/SynoHub/releases/download/v0.1.8/SynoHubConnect-x86_64-0.1.0-2.spk) | 群晖 NAS | **可选**（需要出门免 VPN 自动穿透才装；只在家里用可跳过） |
 
-安装包和 `SHA256SUMS` 在同一条 [GitHub Release](https://github.com/PIXY-Y/SynoHub/releases)；以上为 `0.1.8-preview` 预览版的文件名。内置 EasyTier 的 Android 二进制支持 `arm64-v8a` 和 `x86_64`。
+安装包和 `SHA256SUMS` 均在 [SynoHub 0.1.8 正式版](https://github.com/PIXY-Y/SynoHub/releases/tag/v0.1.8)。内置 EasyTier 的 Android 二进制支持 `arm64-v8a` 和 `x86_64`。
 
 ### 第二步：按你的需求二选一
 
 #### 方式 A：只在家连 Wi-Fi 用（或已有自己的 VPN）——最简单，不用装 NAS 套件
 
-1. 把下载好的 `SynoHub-….apk` 发到手机并点击安装（如系统提示「未知来源应用」，允许安装即可）。
+1. 把下载好的 `SynoHub-0.1.8.apk` 发到手机并点击安装（如系统提示「未知来源应用」，允许安装即可）。
 2. 打开手机上的 **SynoHub**，在登录页直接输入你家群晖的局域网地址（例如 `https://<NAS局域网IP>:5001`，或在受信任局域网使用 `http://<NAS局域网IP>:5000`）。
 3. 输入你的 DSM 用户名和密码点登录，即可直接把它当作**本地轻量 NAS 管理器**使用。
 
@@ -54,12 +54,12 @@
 
 1. **在群晖上安装配套套件**：
    - 电脑或手机连家里 Wi-Fi，用**管理员账号**通过浏览器打开群晖**局域网 HTTPS 地址**（使用 DSM 实际 HTTPS 端口）。
-   - 打开 **套件中心** → 点击右上角 **手动安装** → 选择刚下载的 `SynoHubConnect-x86_64-….spk` → 一路点「下一步 / 同意 / 应用」直到显示「已运行」。
+   - 打开 **套件中心** → 点击右上角 **手动安装** → 选择刚下载的 `SynoHubConnect-x86_64-0.1.0-2.spk` → 一路点「下一步 / 同意 / 应用」直到显示「已运行」。
 2. **导出手机配对文件**：
    - 在 DSM 左上角主菜单里打开刚刚装好的 **SynoHub Connect**。
    - 点击 **下载手机配对文件**，把生成的 `synohub-pairing.json` 保存下来，并传到你的安卓手机里（例如通过微信文件传输助手、数据线或局域网共享）。
 3. **手机装 APK 并导入配对文件**：
-   - 在安卓手机上安装 `SynoHub-….apk` 并打开。
+   - 在安卓手机上安装 `SynoHub-0.1.8.apk` 并打开。
    - 在登录页点开 **高级设置** → 点 **导入文件** → 选中手机里的 `synohub-pairing.json`。
    - 回到登录页，输入你自己的 **DSM 用户名和密码**登录即可。
 4. **测试出门能不能连上**：
