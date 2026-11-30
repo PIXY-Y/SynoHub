@@ -65,6 +65,16 @@ Download the installers and `SHA256SUMS` from the same [GitHub Release](https://
 4. **Verify remote connectivity**:
    - Turn off Wi-Fi on your phone (switch to 4G/5G mobile data) and open any photo or file in SynoHub. If it opens, remote access works. Check the route indicator for **P2P** or **Relay** to tell which path it took; speed alone does not tell you.
 
+#### Optional: enable IPv6 for another chance at a direct connection
+
+**Already seeing P2P? No changes are needed for this reason.** IPv4 can connect directly when both networks allow hole-punching. IPv6 adds a possible route, not a guarantee against relay.
+
+1. **Home router:** Open **Internet / IPv6**. Enable the native IPv6 mode specified by your ISP (often **Auto / Native**), request a delegated prefix for the LAN (**DHCPv6-PD**), and enable automatic LAN addressing with **Router Advertisements (RA / SLAAC)**. An IPv6 WAN address alone is not enough. [Router setup example (ASUS)](https://www.asus.com/support/faq/113990/)
+2. **NAS:** In DSM, open **Control Panel → Network → Network Interface → select the active LAN → Edit → IPv6 → Auto → Apply**. Check that it receives a global IPv6 address, not just a link-local address starting with `fe80:`. [Synology’s IPv6 setup guide](https://kb.synology.com/en-in/DSM/help/DSM/AdminCenter/connection_network_lan)
+3. **Phone:** Turn off your home Wi-Fi. Use mobile data or a different Wi-Fi network with working IPv6; [check the phone’s IPv6 connectivity](https://test-ipv6.com/) in a browser. Then open a NAS file **in SynoHub** and look for **P2P** versus **Relay** in network status. A ping from inside your home LAN does not prove remote P2P. For confirmation, check the EasyTier peer route specifically between the phone and the NAS.
+
+Keep the router and DSM firewalls on. Leave UPnP and port forwarding off; do not open DSM ports to the internet. The companion package does not require a fixed public listener.
+
 ### Step 3: Enable Photos & Chat on Your NAS (Optional)
 
 - **Photos**: Install **Synology Photos** from DSM **Package Center**, and make sure your DSM account has permission under **Control Panel → Application Privileges**.
