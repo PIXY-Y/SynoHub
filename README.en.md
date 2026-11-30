@@ -10,6 +10,14 @@ I bought a Synology before I really understood what a NAS could do. What I wante
 
 A minimalist third-party Android client built for everyday Synology workflows. It connects directly over your home LAN, and seamlessly switches to built-in EasyTier peer-to-peer (with relay fallback) when you’re away — no system VPN toggle and no exposed DSM router ports required.
 
+## Screenshots
+
+| NAS dashboard | Files | Photo timeline |
+| :---: | :---: | :---: |
+| [![NAS status and power controls on the dashboard](docs/screenshots/dashboard.png)](docs/screenshots/dashboard.png) | [![Demo files and folders in the file browser](docs/screenshots/files.png)](docs/screenshots/files.png) | [![Sample images in the photo timeline](docs/screenshots/photos.png)](docs/screenshots/photos.png) |
+
+Captured in the Android release using demo files and images. Select a screenshot to see it full size.
+
 ## Why Built-in P2P Hole-Punching?
 
 On my network, Synology QuickConnect is effortless, but it can be **painfully slow**.

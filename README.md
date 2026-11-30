@@ -10,6 +10,14 @@
 
 为日常高频使用群晖而做的极简第三方安卓客户端——在家直连局域网，出门通过内置 EasyTier 自动穿透或中转直达，不用为了用一台 NAS 在手机上装一排 App，也不必先连系统 VPN 或向公网开放 DSM 端口。
 
+## 界面预览
+
+| NAS 状态 | 文件管理 | 相册时间轴 |
+| :---: | :---: | :---: |
+| [![首页的 NAS 状态与电源入口](docs/screenshots/dashboard.png)](docs/screenshots/dashboard.png) | [![文件页中的演示文件与文件夹](docs/screenshots/files.png)](docs/screenshots/files.png) | [![相册时间轴中的示例图片](docs/screenshots/photos.png)](docs/screenshots/photos.png) |
+
+截图来自 Android 正式版，使用演示文件和图片。点任意一张可看大图。
+
 ## 为什么内置打洞穿透？
 
 在我家，群晖 QuickConnect 确实省心，但有时也确实**太！慢！了！**
