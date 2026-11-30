@@ -1,6 +1,8 @@
 package com.synohub.feature.photos
 
 import com.synohub.core.dsm.*
+import com.synohub.core.network.EasyTierConfig
+import com.synohub.core.network.NetworkConfig
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
@@ -12,7 +14,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PhotoSharingToolsTest {
-    private suspend fun repo(server: MockWebServer): PhotosRepository {
+    private suspend fun repo(server: MockWebServer, network: () -> NetworkConfig = { NetworkConfig() }): PhotosRepository {
         val store = object : ProfileRepository {
             override val profileFlow = MutableStateFlow<ServerProfile?>(ServerProfile())
             override fun load() = profileFlow.value
@@ -37,7 +39,7 @@ class PhotoSharingToolsTest {
         val session = DsmSessionManager(store, registry, base, { http })
         session.refreshSession()
         server.takeRequest()
-        return PhotosRepository(DsmClient(registry, session, base, { http }))
+        return PhotosRepository(DsmClient(registry, session, base, { http }), network)
     }
     private fun MockWebServer.ok(data: String = "{}") { enqueue(MockResponse().setBody("""{"success":true,"data":$data}""")) }
     private fun MockWebServer.form() = ("http://localhost/?" + takeRequest().body.readUtf8()).toHttpUrl()
@@ -100,9 +102,26 @@ class PhotoSharingToolsTest {
         }
     }
 
-    @Test fun copiedLinksOnlyUseTheConnectedNasOrigin() {
-        assertEquals("http://192.168.1.8:5000/mo/sharing/a", nasShareLink(
-            "http://192.168.1.8:5000", "https://external.example/mo/sharing/a"))
+    @Test fun albumAndRequestCopyUseThePairedNasEvenWhenSenderSwitchesRoutes() = runBlocking {
+        MockWebServer().use { server ->
+            val lan = "http://192.168.1.8:5000"
+            val localForward = "https://127.0.0.1:15443"
+            var config = NetworkConfig(useHttps = true, lanHost = "192.168.1.8", lanPort = 5001,
+                easyTier = EasyTierConfig(enabled = true, networkName = "fixture", nasVirtualIp = "10.23.42.11", nasPort = 5001, localForwardPort = 15443))
+            val repo = repo(server) { config }
+            server.ok("""{"list":[{"id":8,"shared":true,"additional":{"sharing_info":{"sharing_link":"https://external.example/mo/sharing/example?lang=zh#top"}}}]}""")
+            server.ok("""{"list":[{"sharing_link":"/mo/request/example"}]}""")
+            val album = repo.sharedAlbums(ShareTab.SENT, 0, false).single()
+            val request = repo.requestList(0).single()
+            for (active in listOf(lan, localForward)) {
+                assertEquals("https://10.23.42.11:5001/mo/sharing/example?lang=zh#top", repo.shareLink(active, album.link))
+                assertEquals("https://10.23.42.11:5001/mo/request/example", repo.shareLink(active, request.link))
+            }
+            config = NetworkConfig(lanHost = "192.168.1.8", lanPort = 5000)
+            assertEquals("$lan/mo/request/example", repo.shareLink(lan, request.link))
+            assertNull(repo.shareLink(localForward, album.link))
+            assertNull(repo.shareLink(lan, "javascript:bad()"))
+        }
     }
 
     @Test fun openingTabsIsReadOnlyAndUsesSortedSharedAlbumLists() = runBlocking {

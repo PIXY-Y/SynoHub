@@ -115,7 +115,9 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.ImageLoader
 import coil.compose.AsyncImage
+import com.synohub.core.dsm.AppLocale
 import com.synohub.core.dsm.DsmFormatters
+import com.synohub.core.dsm.bi
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -126,6 +128,7 @@ fun PhotosScreen(
     modifier: Modifier = Modifier
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val isEnglish by AppLocale.isEnglishFlow.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val resolver = LocalContext.current.applicationContext.contentResolver
     var uploadSpace by rememberSaveable { mutableStateOf<PhotoSpace?>(null) }
@@ -182,7 +185,7 @@ fun PhotosScreen(
                         picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
                     },
                     icon = { Icon(Icons.Outlined.Upload, contentDescription = null) },
-                    text = { Text("上传照片") }
+                    text = { Text(bi("上传照片", "Upload")) }
                 )
             } else if (state.isAvailable && state.tab == PhotosTab.ALBUMS && state.selectedAlbum == null && !state.isSelectionMode) {
                 ExtendedFloatingActionButton(
@@ -192,7 +195,7 @@ fun PhotosScreen(
                         showCreateAlbumDialog = true
                     },
                     icon = { Icon(Icons.Outlined.Add, contentDescription = null) },
-                    text = { Text("新建相册") }
+                    text = { Text(bi("新建相册", "New Album")) }
                 )
             }
         }
@@ -330,7 +333,7 @@ fun PhotosScreen(
                                         .clickable { viewModel.selectTab(tab) }
                                 ) {
                                     Text(
-                                        tab.label,
+                                        tab.displayLabel(),
                                         style = MaterialTheme.typography.labelLarge,
                                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                                         color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
@@ -743,7 +746,10 @@ private fun CompactSpaceSwitcher(
             modifier = Modifier.padding(3.dp),
             horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            listOf(PhotoSpace.PERSONAL to "个人", PhotoSpace.SHARED to "共享").forEach { (space, shortLabel) ->
+            listOf(
+                PhotoSpace.PERSONAL to bi("个人", "Personal"),
+                PhotoSpace.SHARED to bi("共享", "Shared")
+            ).forEach { (space, shortLabel) ->
                 val active = selected == space
                 Surface(
                     shape = RoundedCornerShape(999.dp),
@@ -789,7 +795,7 @@ private fun CompactMediaSwitcher(
                         .clickable { onSelect(media) }
                 ) {
                     Text(
-                        media.label,
+                        media.displayLabel(),
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
                         color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -828,7 +834,7 @@ private fun TimelineGrid(
                     modifier = Modifier.size(44.dp),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
                 )
-                Text("暂无照片", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(bi("暂无照片", "No photos yet"), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         return
@@ -893,7 +899,7 @@ private fun TimelineGrid(
                             )
                     ) {
                         AsyncImage(
-                            model = viewModel.thumbUrl(photo, large = false, baseUrl = baseUrl),
+                            model = viewModel.thumbnailModel(photo, large = false, baseUrl = baseUrl),
                             imageLoader = imageLoader,
                             contentDescription = photo.filename,
                             contentScale = ContentScale.Crop,
@@ -1148,7 +1154,7 @@ private fun PhotoViewerDialog(
                     }
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         AsyncImage(
-                            model = viewModel.thumbUrl(item, large = true, baseUrl = baseUrl),
+                            model = viewModel.thumbnailModel(item, large = true, baseUrl = baseUrl),
                             imageLoader = imageLoader,
                             contentDescription = item.filename,
                             contentScale = ContentScale.Fit,

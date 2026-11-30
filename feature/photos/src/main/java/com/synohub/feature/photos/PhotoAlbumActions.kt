@@ -31,7 +31,7 @@ internal fun albumCall(edit: AlbumAction): AlbumCall {
     return when (edit) {
         is AlbumAction.Rename -> {
             require(edit.name.isNotBlank())
-            AlbumCall(api, "set_name", mapOf("id" to edit.id.toString(), "name" to edit.name.trim()))
+            AlbumCall(api, "set_name", mapOf("id" to edit.id.toString(), "name" to albumNameParam(edit.name)))
         }
         is AlbumAction.Delete -> AlbumCall(api, "delete", mapOf("id" to "[${edit.id}]"))
         is AlbumAction.Cover -> AlbumCall(api, "set_cover", mapOf("id" to edit.id.toString(), "id_item" to edit.itemId.toString()))
@@ -125,6 +125,9 @@ internal fun writeAlbumRules(base: JsonObject, ownerId: Long, rules: AlbumRules)
 }
 
 private const val CONDITIONS = "SYNO.Foto.Browse.ConditionAlbum"
+internal suspend fun PhotosRepository.createConditionAlbum(name: String, condition: JsonObject) =
+    client.post(CONDITIONS, 4, "create", mapOf("name" to albumNameParam(name), "condition" to condition.toString()))
+
 private suspend fun PhotosRepository.conditionFor(album: PhotoAlbum): JsonObject {
     val data = client.get(CONDITIONS, 4, "get", mapOf("id" to "[${album.id}]", "additional" to """["condition_object"]"""))
     val row = data.arr("list")?.singleOrNull() as? JsonObject ?: error("条件相册不存在")
@@ -230,7 +233,7 @@ internal fun SmartAlbumDialog(repo: PhotosRepository, space: PhotoSpace, album: 
                 scope.launch {
                     try {
                         val condition = writeAlbumRules(withAlbumFilters(original,advanced,allOf), original.longVal("user_id"), rules)
-                        if (album == null) repo.client.post(CONDITIONS, 4, "create", mapOf("name" to name.trim(), "condition" to condition.toString()))
+                        if (album == null) repo.createConditionAlbum(name, condition)
                         else repo.client.post(CONDITIONS, 4, "set_condition", mapOf("id" to album.id.toString(), "condition" to condition.toString()))
                         onDone()
                     } catch (e: CancellationException) { throw e } catch (e: Exception) { error = e.message } finally { busy = false }

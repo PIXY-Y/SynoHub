@@ -65,14 +65,19 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import com.synohub.core.dsm.AppLanguage
+import com.synohub.core.dsm.AppLocale
 import com.synohub.core.dsm.ProfileImportParser
 import com.synohub.core.dsm.ServerProfile
+import com.synohub.core.dsm.bi
 import com.synohub.core.network.DiscoveredNas
 import com.synohub.core.network.EasyTierConfig
 import com.synohub.core.network.LanNasDiscovery
 import com.synohub.ui.theme.ThemeMode
 import com.synohub.ui.theme.ThemeModeMenuButton
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.withTimeoutOrNull
+import com.synohub.ui.WakeNasDialog
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -81,6 +86,8 @@ fun LoginScreen(
     initialProfile: ServerProfile?,
     themeMode: ThemeMode = ThemeMode.SYSTEM,
     onChangeThemeMode: (ThemeMode) -> Unit = {},
+    appLanguage: AppLanguage = AppLanguage.SYSTEM,
+    onChangeLanguage: (AppLanguage) -> Unit = {},
     isBusy: Boolean,
     statusMessage: String?,
     errorMessage: String?,
@@ -89,10 +96,12 @@ fun LoginScreen(
     onDismissOtp: () -> Unit
 ) {
     var currentBase by remember { mutableStateOf(initialProfile ?: ServerProfile()) }
+    val isEnglish by AppLocale.isEnglishFlow.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
 
     var lanHost by remember { mutableStateOf(currentBase.lanHost) }
+    var showWake by remember { mutableStateOf(false) }
     var lanPortText by remember { mutableStateOf(currentBase.lanPort.toString()) }
     var useHttps by remember { mutableStateOf(currentBase.useHttps) }
     var trustSelfSigned by remember { mutableStateOf(currentBase.trustSelfSigned) }
@@ -120,6 +129,7 @@ fun LoginScreen(
 
     var otpCode by remember { mutableStateOf("") }
     var rememberDevice by remember { mutableStateOf(true) }
+    if (showWake) WakeNasDialog(lanHost) { showWake = false }
 
     LaunchedEffect(scanTrigger) {
         isScanning = true
@@ -161,7 +171,7 @@ fun LoginScreen(
                 networkName = etNetworkName.trim(),
                 networkSecret = etNetworkSecret,
                 nasVirtualIp = etNasVirtualIp.trim(),
-                nasPort = port,
+                nasPort = currentBase.tunnelNasPortForLogin(port),
                 peers = peers.ifEmpty { EasyTierConfig().peers },
                 ipv4 = etLocalIpv4.trim()
             )
@@ -229,14 +239,16 @@ fun LoginScreen(
                 Column(modifier = Modifier.weight(1f)) {
                     Text("SynoHub", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                     Text(
-                        "在家走局域网自动配置，出门走 EasyTier 一键直连",
+                        bi("在家走局域网自动配置，出门走 EasyTier 一键直连", "Auto-connect on LAN at home, EasyTier P2P anywhere"),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 ThemeModeMenuButton(
                     themeMode = themeMode,
-                    onChangeThemeMode = onChangeThemeMode
+                    onChangeThemeMode = onChangeThemeMode,
+                    appLanguage = appLanguage,
+                    onChangeLanguage = onChangeLanguage
                 )
             }
 
@@ -255,9 +267,9 @@ fun LoginScreen(
                             CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
                             Spacer(Modifier.width(12.dp))
                             Column {
-                                Text("正在检测是否在家里局域网...", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                Text(bi("正在检测是否在家里局域网...", "Scanning home LAN..."), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                                 Text(
-                                    "扫到群晖后只需输账号密码即可登录",
+                                    bi("扫到群晖后只需输账号密码即可登录", "Sign in with your DSM credentials once NAS is found"),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -273,12 +285,12 @@ fun LoginScreen(
                     ) {
                         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             Text(
-                                "当前不在家里局域网",
+                                bi("当前不在家里局域网", "Not on Home LAN"),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                "向家人要一条分享码粘贴即可直接通过 EasyTier 连回家里群晖",
+                                bi("向家人要一条分享码粘贴即可直接通过 EasyTier 连回家里群晖", "Paste a family invite code to connect via EasyTier"),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -300,7 +312,7 @@ fun LoginScreen(
                             ) {
                                 Icon(Icons.Outlined.ContentPaste, contentDescription = null)
                                 Spacer(Modifier.width(8.dp))
-                                Text("一键粘贴家人分享码")
+                                Text(bi("一键粘贴家人分享码", "Paste Family Invite"))
                             }
                             OutlinedButton(
                                 onClick = { scanTrigger++ },
@@ -309,7 +321,7 @@ fun LoginScreen(
                             ) {
                                 Icon(Icons.Outlined.Refresh, contentDescription = null)
                                 Spacer(Modifier.width(8.dp))
-                                Text("重新扫描局域网")
+                                Text(bi("重新扫描局域网", "Rescan LAN"))
                             }
                         }
                     }
@@ -370,11 +382,11 @@ fun LoginScreen(
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
                     ) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text("群晖账号", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Text(bi("群晖账号", "DSM Account"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                             OutlinedTextField(
                                 value = username,
                                 onValueChange = { username = it },
-                                label = { Text("用户名") },
+                                label = { Text(bi("用户名", "Username")) },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(
                                     keyboardType = KeyboardType.Ascii,
@@ -386,7 +398,7 @@ fun LoginScreen(
                             OutlinedTextField(
                                 value = password,
                                 onValueChange = { password = it },
-                                label = { Text("密码") },
+                                label = { Text(bi("密码", "Password")) },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(
                                     keyboardType = KeyboardType.Password,
@@ -423,7 +435,7 @@ fun LoginScreen(
                         if (isBusy) {
                             CircularProgressIndicator(strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
                         } else {
-                            Text("一键登录")
+                            Text(bi("一键登录", "Sign In"))
                         }
                     }
                 }
@@ -434,6 +446,9 @@ fun LoginScreen(
             }
             if (!errorMessage.isNullOrBlank()) {
                 Text(errorMessage, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            }
+            if (lanHost.isNotBlank() && !isBusy) {
+                TextButton(onClick = { showWake = true }) { Text(bi("局域网唤醒 NAS", "Wake NAS on LAN")) }
             }
             if (!importNotice.isNullOrBlank()) {
                 Text(importNotice!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
@@ -454,9 +469,9 @@ fun LoginScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column(Modifier.weight(1f)) {
-                            Text("高级设置（手动地址 / EasyTier / 导入）", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text(bi("高级设置（手动地址 / EasyTier / 导入）", "Advanced (Host / EasyTier / Import)"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                             Text(
-                                "在家里登录会自动同步 EasyTier；也可手动改参数或导入文件",
+                                bi("在家里登录会自动同步 EasyTier；也可手动改参数或导入文件", "Auto-syncs EasyTier on LAN; or configure manually"),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

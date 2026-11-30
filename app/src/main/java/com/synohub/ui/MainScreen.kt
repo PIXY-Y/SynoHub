@@ -88,8 +88,11 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.synohub.AppContainer
+import com.synohub.core.dsm.AppLanguage
+import com.synohub.core.dsm.AppLocale
 import com.synohub.core.dsm.ProfileImportParser
 import com.synohub.core.dsm.ServerProfile
+import com.synohub.core.dsm.bi
 import com.synohub.core.network.ConnectionState
 import com.synohub.core.network.EasyTierLinkStatus
 import com.synohub.core.network.RouteMode
@@ -101,6 +104,7 @@ import com.synohub.feature.dsmweb.ChatAvatarSheet
 import com.synohub.feature.dsmweb.ChatUser
 import com.synohub.feature.dsmweb.ChatUserAvatar
 import com.synohub.feature.dsmweb.ChatViewModel
+import com.synohub.core.network.openPhotoShareLink
 import com.synohub.feature.dsmweb.DsmWebScreen
 import com.synohub.feature.dsmweb.NativeChatScreen
 import com.synohub.feature.files.FilesScreen
@@ -113,13 +117,16 @@ import kotlinx.coroutines.launch
 
 enum class MainTab(
     val label: String,
+    val labelEn: String,
     val unselectedIcon: ImageVector,
     val selectedIcon: ImageVector
 ) {
-    DASHBOARD("状态", Icons.Outlined.Dashboard, Icons.Filled.Dashboard),
-    FILES("文件", Icons.Outlined.Folder, Icons.Filled.Folder),
-    PHOTOS("相册", Icons.Outlined.PhotoLibrary, Icons.Filled.PhotoLibrary),
-    CHAT("聊天", Icons.AutoMirrored.Outlined.Chat, Icons.AutoMirrored.Filled.Chat)
+    DASHBOARD("状态", "Home", Icons.Outlined.Dashboard, Icons.Filled.Dashboard),
+    FILES("文件", "Files", Icons.Outlined.Folder, Icons.Filled.Folder),
+    PHOTOS("相册", "Photos", Icons.Outlined.PhotoLibrary, Icons.Filled.PhotoLibrary),
+    CHAT("聊天", "Chat", Icons.AutoMirrored.Outlined.Chat, Icons.AutoMirrored.Filled.Chat);
+
+    fun displayLabel(): String = bi(label, labelEn)
 }
 
 @Composable
@@ -129,6 +136,8 @@ fun MainScreen(
     sessionKey: String,
     themeMode: ThemeMode,
     onChangeThemeMode: (ThemeMode) -> Unit,
+    appLanguage: AppLanguage,
+    onChangeLanguage: (AppLanguage) -> Unit,
     syncBannerMessage: String?,
     isDetectingEasyTier: Boolean,
     easyTierDetectStatus: String?,
@@ -139,6 +148,7 @@ fun MainScreen(
     onEditServer: () -> Unit,
     onLogout: () -> Unit
 ) {
+    val isEnglish by AppLocale.isEnglishFlow.collectAsStateWithLifecycle()
     var currentTab by remember { mutableStateOf(MainTab.DASHBOARD) }
     var isInChatRoom by remember { mutableStateOf(false) }
     var showNetworkSheet by remember { mutableStateOf(false) }
@@ -146,6 +156,8 @@ fun MainScreen(
     var showWorkspace by remember { mutableStateOf(false) }
     var showTransfers by remember { mutableStateOf(false) }
     var showLogoutConfirm by remember { mutableStateOf(false) }
+    var showWake by remember { mutableStateOf(false) }
+    var showPowerSchedule by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
     val uiScope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
@@ -195,8 +207,8 @@ fun MainScreen(
     val activeBaseUrl = activeRoute?.baseUrl
     var wasConnected by remember(sessionKey) { mutableStateOf(false) }
     LaunchedEffect(activeBaseUrl) {
+        dashboardVm.onRouteChanged(activeBaseUrl)
         if (activeBaseUrl == null) return@LaunchedEffect
-        if (wasConnected || dashboardVm.uiState.value.error != null) dashboardVm.refresh()
         if (wasConnected || filesVm.uiState.value.error != null) filesVm.refresh()
         if (wasConnected || photosVm.uiState.value.error != null) photosVm.reload()
         if (wasConnected || chatVm.uiState.value.errorMessage != null) chatVm.refreshChannels()
@@ -214,10 +226,10 @@ fun MainScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(onClick = { showWorkspace = false }) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = bi("返回", "Back"))
                     }
                     Text(
-                        "群晖工作台",
+                        bi("群晖工作台", "DSM Workspace"),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.weight(1f)
@@ -259,10 +271,10 @@ fun MainScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(onClick = { showTransfers = false }) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = bi("返回", "Back"))
                     }
                     Text(
-                        "传输队列",
+                        bi("传输队列", "Transfers"),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.weight(1f)
@@ -299,6 +311,8 @@ fun MainScreen(
                             ThemeModeMenuButton(
                                 themeMode = themeMode,
                                 onChangeThemeMode = onChangeThemeMode,
+                                appLanguage = appLanguage,
+                                onChangeLanguage = onChangeLanguage,
                                 modifier = Modifier.size(38.dp)
                             )
                             IconButton(
@@ -371,10 +385,10 @@ fun MainScreen(
                                     icon = {
                                         Icon(
                                             if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                            contentDescription = tab.label
+                                            contentDescription = tab.displayLabel()
                                         )
                                     },
-                                    label = { Text(tab.label) }
+                                    label = { Text(tab.displayLabel()) }
                                 )
                             }
                         }
@@ -391,10 +405,15 @@ fun MainScreen(
                 when {
                     currentTab == MainTab.DASHBOARD -> DashboardScreen(
                         viewModel = dashboardVm,
+                        routeMode = activeRoute?.mode,
                         onNavigateToFiles = { currentTab = MainTab.FILES },
                         onNavigateToPhotos = { currentTab = MainTab.PHOTOS },
                         onNavigateToDownloads = { showTransfers = true },
-                        onNavigateToDsmWeb = { showWorkspace = true }
+                        onNavigateToDsmWeb = { showWorkspace = true },
+                        onOpenNetworkControl = { showNetworkSheet = true },
+                        onWake = { showWake = true },
+                        onSchedule = { showPowerSchedule = true },
+                        onReconnect = onRedetectRoute
                     )
                     activeBaseUrl == null -> RouteUnavailable(connectionState, onRedetectRoute)
                     currentTab == MainTab.FILES -> FilesScreen(
@@ -415,6 +434,7 @@ fun MainScreen(
                         trustSelfSigned = profile.trustSelfSigned,
                         pinnedCertSha256 = profile.pinnedCertSha256,
                         isChatInstalled = isChatInstalled,
+                        resolvePhotoShare = { link -> profile.toNetworkConfig().openPhotoShareLink(activeBaseUrl, link) },
                         onOpenWorkspace = { showWorkspace = true },
                         onInRoomChanged = { inRoom -> isInChatRoom = inRoom }
                     )
@@ -423,24 +443,34 @@ fun MainScreen(
         }
     }
 
+    if (showWake) WakeNasDialog(profile.lanHost) { showWake = false }
+    if (showPowerSchedule) {
+        val schedule = remember(container) { com.synohub.feature.dashboard.DashboardPowerSchedule(container.dsmClient) }
+        com.synohub.feature.dashboard.PowerScheduleDialog(schedule) { showPowerSchedule = false }
+    }
     if (showLogoutConfirm) {
         AlertDialog(
             onDismissRequest = { showLogoutConfirm = false },
-            title = { Text("确认退出登录？") },
+            title = { Text(bi("确认退出登录？", "Sign Out?")) },
             text = {
-                Text("退出后将清除本机保存的密码和登录态（当前账号：${profile.username}），并返回登录页。")
+                Text(
+                    bi(
+                        "退出后将清除本机保存的密码和登录态（当前账号：${profile.username}），并返回登录页。",
+                        "Saved password and session for ${profile.username} will be cleared from this device."
+                    )
+                )
             },
             confirmButton = {
                 Button(onClick = {
                     showLogoutConfirm = false
                     onLogout()
                 }) {
-                    Text("退出登录")
+                    Text(bi("退出登录", "Sign Out"))
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showLogoutConfirm = false }) {
-                    Text("取消")
+                    Text(bi("取消", "Cancel"))
                 }
             }
         )
@@ -452,6 +482,8 @@ fun MainScreen(
             profile = profile,
             themeMode = themeMode,
             onChangeThemeMode = onChangeThemeMode,
+            appLanguage = appLanguage,
+            onChangeLanguage = onChangeLanguage,
             currentChatUser = me,
             currentAvatarUrl = if (me != null && activeBaseUrl != null) chatVm.avatarUrl(me, activeBaseUrl) else null,
             imageLoader = container.imageLoader,
@@ -536,12 +568,12 @@ private fun RouteUnavailable(state: ConnectionState, onRetry: () -> Unit) {
                     }
                 }
                 Text(
-                    "尚未连接群晖",
+                    bi("尚未连接群晖", "Not Connected to NAS"),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(
-                    (state as? ConnectionState.Error)?.message ?: "请检查局域网或 EasyTier 隧道连接状态",
+                    (state as? ConnectionState.Error)?.message ?: bi("请检查局域网或 EasyTier 隧道连接状态", "Check LAN or EasyTier tunnel connection"),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
@@ -550,7 +582,7 @@ private fun RouteUnavailable(state: ConnectionState, onRetry: () -> Unit) {
                 FilledTonalButton(onClick = onRetry) {
                     Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("重新连接")
+                    Text(bi("重新连接", "Reconnect"))
                 }
             }
         }
@@ -565,16 +597,16 @@ private fun RouteStatusPill(
 ) {
     val (dotColor, text) = when (state) {
         is ConnectionState.Connected -> when (state.mode) {
-            RouteMode.LAN -> Color(0xFF16A34A) to "局域网 · ${state.latencyMs}ms"
+            RouteMode.LAN -> Color(0xFF16A34A) to bi("局域网", "LAN") + " · ${state.latencyMs}ms"
             RouteMode.EASYTIER -> when (linkStatus) {
                 is EasyTierLinkStatus.P2P -> Color(0xFF16A34A) to "ET P2P · ${state.latencyMs}ms"
-                is EasyTierLinkStatus.Relay -> Color(0xFFD97706) to "ET 中转 · ${state.latencyMs}ms"
+                is EasyTierLinkStatus.Relay -> Color(0xFFD97706) to bi("ET 中转", "ET Relay") + " · ${state.latencyMs}ms"
                 else -> Color(0xFF2563EB) to "EasyTier · ${state.latencyMs}ms"
             }
         }
-        is ConnectionState.Probing -> Color(0xFFD97706) to "探测中..."
-        is ConnectionState.Error -> Color(0xFFDC2626) to "连接异常"
-        ConnectionState.Disconnected -> Color(0xFF64748B) to "未连接"
+        is ConnectionState.Probing -> Color(0xFFD97706) to bi("探测中...", "Probing...")
+        is ConnectionState.Error -> Color(0xFFDC2626) to bi("连接异常", "Error")
+        ConnectionState.Disconnected -> Color(0xFF64748B) to bi("未连接", "Offline")
     }
 
     Surface(
@@ -606,6 +638,8 @@ private fun NetworkControlSheet(
     profile: ServerProfile,
     themeMode: ThemeMode,
     onChangeThemeMode: (ThemeMode) -> Unit,
+    appLanguage: AppLanguage,
+    onChangeLanguage: (AppLanguage) -> Unit,
     currentChatUser: ChatUser?,
     currentAvatarUrl: String?,
     imageLoader: coil.ImageLoader,
@@ -635,20 +669,20 @@ private fun NetworkControlSheet(
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text("连接与 EasyTier 调度", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Text(bi("连接与 EasyTier 调度", "Connection & EasyTier"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
 
             val detail = when (connectionState) {
-                is ConnectionState.Connected -> "当前路径: ${connectionState.baseUrl} (${connectionState.latencyMs}ms)"
+                is ConnectionState.Connected -> bi("当前路径: ", "Route: ") + "${connectionState.baseUrl} (${connectionState.latencyMs}ms)"
                 is ConnectionState.Probing -> connectionState.message
-                is ConnectionState.Error -> "错误: ${connectionState.message}"
-                ConnectionState.Disconnected -> "尚未建立连接"
+                is ConnectionState.Error -> bi("错误: ", "Error: ") + connectionState.message
+                ConnectionState.Disconnected -> bi("尚未建立连接", "Disconnected")
             }
             Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
             val options = listOf(
-                RoutePreference.AUTO to "自动切换",
-                RoutePreference.LAN_ONLY to "仅局域网",
-                RoutePreference.EASYTIER_ONLY to "仅 EasyTier"
+                RoutePreference.AUTO to bi("自动切换", "Auto"),
+                RoutePreference.LAN_ONLY to bi("仅局域网", "LAN Only"),
+                RoutePreference.EASYTIER_ONLY to bi("仅 EasyTier", "EasyTier")
             )
             SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                 options.forEachIndexed { idx, (pref, label) ->
@@ -663,7 +697,7 @@ private fun NetworkControlSheet(
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("外观主题", style = MaterialTheme.typography.labelLarge)
+                Text(bi("外观主题", "Appearance"), style = MaterialTheme.typography.labelLarge)
                 SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                     ThemeMode.entries.forEachIndexed { idx, mode ->
                         SegmentedButton(
@@ -671,7 +705,27 @@ private fun NetworkControlSheet(
                             onClick = { onChangeThemeMode(mode) },
                             shape = SegmentedButtonDefaults.itemShape(idx, ThemeMode.entries.size)
                         ) {
-                            Text(mode.label)
+                            Text(mode.displayLabel())
+                        }
+                    }
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(bi("界面语言", "Language"), style = MaterialTheme.typography.labelLarge)
+                val langOptions = listOf(
+                    AppLanguage.SYSTEM to bi("跟随系统", "System"),
+                    AppLanguage.ZH to "中文",
+                    AppLanguage.EN to "English"
+                )
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    langOptions.forEachIndexed { idx, (lang, label) ->
+                        SegmentedButton(
+                            selected = appLanguage == lang,
+                            onClick = { onChangeLanguage(lang) },
+                            shape = SegmentedButtonDefaults.itemShape(idx, langOptions.size)
+                        ) {
+                            Text(label)
                         }
                     }
                 }
@@ -711,7 +765,7 @@ private fun NetworkControlSheet(
                             )
                         }
                         OutlinedButton(onClick = onOpenChangeAvatar) {
-                            Text("更换头像")
+                            Text(bi("更换头像", "Change Avatar"))
                         }
                     }
                 }
@@ -721,10 +775,10 @@ private fun NetworkControlSheet(
                 Button(onClick = onRedetect, modifier = Modifier.weight(1f)) {
                     Icon(Icons.Outlined.Refresh, contentDescription = null)
                     Spacer(Modifier.width(6.dp))
-                    Text("重新探测路线")
+                    Text(bi("重新探测路线", "Probe Route"))
                 }
                 OutlinedButton(onClick = onEditServer, modifier = Modifier.weight(1f)) {
-                    Text("修改配置")
+                    Text(bi("修改配置", "Edit Server"))
                 }
             }
 
@@ -736,9 +790,9 @@ private fun NetworkControlSheet(
                 if (isDetectingEasyTier) {
                     CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                     Spacer(Modifier.width(8.dp))
-                    Text("正在读取群晖 EasyTier...")
+                    Text(bi("正在读取群晖 EasyTier...", "Reading NAS EasyTier..."))
                 } else {
-                    Text("从群晖自动读取 EasyTier 配置")
+                    Text(bi("从群晖自动读取 EasyTier 配置", "Auto-detect EasyTier from NAS"))
                 }
             }
 
@@ -829,7 +883,7 @@ private fun NetworkControlSheet(
             }
 
             TextButton(onClick = onLogout, modifier = Modifier.align(Alignment.End)) {
-                Text("退出登录", color = MaterialTheme.colorScheme.error)
+                Text(bi("退出登录", "Sign Out"), color = MaterialTheme.colorScheme.error)
             }
         }
     }

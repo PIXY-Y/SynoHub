@@ -5,6 +5,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.synohub.core.dsm.DsmClient
 import com.synohub.core.dsm.TransferManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -61,6 +62,7 @@ class FilesViewModel(
 
     private val _uiState = MutableStateFlow(FilesUiState())
     val uiState: StateFlow<FilesUiState> = _uiState.asStateFlow()
+    val dsmClient: DsmClient get() = repository.client
 
     init {
         loadPath("")
@@ -411,9 +413,14 @@ class FilesViewModel(
             if (cursor.moveToFirst()) {
                 val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
                 val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
-                if (nameIdx >= 0) fileName = cursor.getString(nameIdx) ?: fileName
-                if (sizeIdx >= 0) size = cursor.getLong(sizeIdx)
+                if (nameIdx >= 0 && !cursor.isNull(nameIdx)) fileName = cursor.getString(nameIdx) ?: fileName
+                if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) size = cursor.getLong(sizeIdx)
             }
+        }
+        if (size <= 0L) {
+            size = runCatching {
+                resolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
+            }.getOrDefault(-1L)
         }
         val mime = resolver.getType(uri) ?: "application/octet-stream"
         val hasCollision = _uiState.value.items.any { it.name.equals(fileName, ignoreCase = true) }
@@ -496,8 +503,8 @@ class FilesViewModel(
 
     fun streamUrl(item: NasFileItem, baseUrl: String): String = repository.buildStreamUrl(item.path, baseUrl)
 
-    fun thumbUrl(item: NasFileItem, size: String, baseUrl: String): String =
-        repository.buildThumbUrl(item.path, size, baseUrl)
+    fun thumbnailModel(item: NasFileItem, size: String, baseUrl: String): Any? =
+        repository.thumbnailModel(item, size, baseUrl)
 
     fun openTextPreview(item: NasFileItem) {
         viewModelScope.launch {

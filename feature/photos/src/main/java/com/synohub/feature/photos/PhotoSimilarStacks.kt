@@ -77,7 +77,7 @@ internal fun PhotoSimilarStacks(vm: PhotosViewModel, space: PhotoSpace, baseUrl:
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
                 ) {
                     Box {
-                        AsyncImage(vm.thumbUrl(stack.cover,false,baseUrl), "堆叠封面", imageLoader = loader, contentScale = ContentScale.Crop,
+                        AsyncImage(vm.thumbnailModel(stack.cover,false,baseUrl), "堆叠封面", imageLoader = loader, contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxWidth().aspectRatio(1.15f))
                         Surface(
                             color = Color.Black.copy(alpha = 0.65f),
@@ -142,7 +142,7 @@ internal fun PhotoSimilarStacks(vm: PhotosViewModel, space: PhotoSpace, baseUrl:
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
                 ) {
                     Column {
-                        AsyncImage(vm.thumbUrl(photo,false,baseUrl),photo.filename,imageLoader=loader,contentScale=ContentScale.Crop,
+                        AsyncImage(vm.thumbnailModel(photo,false,baseUrl),photo.filename,imageLoader=loader,contentScale=ContentScale.Crop,
                             modifier=Modifier.fillMaxWidth().aspectRatio(1f).clickable { open(rows,index) })
                         Box(Modifier.fillMaxWidth().padding(6.dp), contentAlignment = Alignment.Center) {
                             if (photo.id == selected.top) {

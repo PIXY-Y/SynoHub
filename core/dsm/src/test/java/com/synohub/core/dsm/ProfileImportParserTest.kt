@@ -9,6 +9,22 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ProfileImportParserTest {
+    @Test fun `login and partial imports keep the paired DSM port independent from LAN`() {
+        val fresh = ServerProfile()
+        assertEquals(8443, fresh.tunnelNasPortForLogin(8443))
+        val input = """{"lanPort":8443,"easyTier":{"enabled":true,"networkName":"home","nasVirtualIp":"10.48.0.1","nasPort":5443}}"""
+        val paired = ProfileImportParser.parseAndMerge(input, fresh).profile
+        assertEquals(8443, paired.lanPort)
+        assertEquals(5443, paired.tunnelNasPortForLogin(5001))
+        val partial = ProfileImportParser.parseAndMerge("""{"lanPort":5444,"easyTier":{"enabled":false}}""", paired).profile
+        assertEquals(5443, partial.tunnelNasPortForLogin(5444))
+
+        // Existing family codes legitimately omit nasPort=5000, even when their LAN uses 8443.
+        val code = ProfileImportParser.exportFamilyInvite(paired.copy(easyTier = paired.easyTier.copy(nasPort = 5000)))
+        val imported = ProfileImportParser.parseAndMerge(code, fresh).profile
+        assertEquals(5000, imported.tunnelNasPortForLogin(imported.lanPort))
+    }
+
 
     @Test
     fun `round trips full SynoHub json config`() {

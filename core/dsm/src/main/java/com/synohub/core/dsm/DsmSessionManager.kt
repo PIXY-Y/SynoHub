@@ -132,7 +132,7 @@ class DsmSessionManager(
                 val root = json.parseToJsonElement(raw).jsonObject
                 if (root["success"]?.jsonPrimitive?.booleanOrNull != true) {
                     val code = root["error"]?.jsonObject?.get("code")?.jsonPrimitive?.intOrNull ?: 100
-                    throw DsmException.fromCode(code)
+                    throw DsmException.fromCode(code, authEndpoint.api)
                 }
                 val data = root["data"]!!.jsonObject
                 val sidValue = data["sid"]?.jsonPrimitive?.content ?: error("登录响应缺少 sid")
@@ -173,7 +173,7 @@ class DsmSessionManager(
                 val root = json.parseToJsonElement(raw).jsonObject
                 if (root["success"]?.jsonPrimitive?.booleanOrNull != true) {
                     val code = root["error"]?.jsonObject?.get("code")?.jsonPrimitive?.intOrNull ?: 100
-                    throw DsmException.fromCode(code)
+                    throw DsmException.fromCode(code, authEndpoint.api)
                 }
                 root["data"]!!.jsonObject["sid"]!!.jsonPrimitive.content
             }

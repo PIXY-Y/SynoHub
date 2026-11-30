@@ -20,6 +20,7 @@ include(
     ":app",
     ":core:network",
     ":core:dsm",
+    ":core:player",
     ":feature:dashboard",
     ":feature:files",
     ":feature:photos",

@@ -27,11 +27,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.synohub.core.dsm.AppLanguage
+import com.synohub.core.dsm.AppLocale
 import com.synohub.core.dsm.DsmException
 import com.synohub.core.dsm.ServerProfile
+import com.synohub.core.dsm.bi
 import com.synohub.core.network.ConnectionState
 import com.synohub.core.network.RoutePreference
 import com.synohub.ui.MainScreen
+import com.synohub.ui.cacheWakeMac
 import com.synohub.ui.login.LoginScreen
 import com.synohub.ui.theme.SynoHubTheme
 import com.synohub.ui.theme.ThemeMode
@@ -56,6 +60,8 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val themeMode by container.themeStore.themeModeFlow.collectAsStateWithLifecycle()
+            val appLanguage by container.languageStore.languageFlow.collectAsStateWithLifecycle()
+            val isEnglish by AppLocale.isEnglishFlow.collectAsStateWithLifecycle()
             val systemDark = isSystemInDarkTheme()
             val useDarkTheme = when (themeMode) {
                 ThemeMode.SYSTEM -> systemDark
@@ -136,18 +142,18 @@ class MainActivity : ComponentActivity() {
                 ) {
                     isBusy = true
                     errorText = null
-                    statusText = "正在探测最佳连接路线..."
+                    statusText = bi("正在探测最佳连接路线...", "Probing best connection route...")
                     try {
                         container.profileStore.save(profile)
                         container.router.configure(profile.toNetworkConfig())
                         val routeState = container.router.refreshRoute()
                         if (routeState !is ConnectionState.Connected) {
-                            val errMsg = (routeState as? ConnectionState.Error)?.message ?: "无法连接到群晖"
+                            val errMsg = (routeState as? ConnectionState.Error)?.message ?: bi("无法连接到群晖", "Unable to reach Synology NAS")
                             errorText = errMsg
                             statusText = null
                             return
                         }
-                        statusText = "路线已就绪，正在登录 DSM..."
+                        statusText = bi("路线已就绪，正在登录 DSM...", "Route ready, signing in to DSM...")
                         container.sessionManager.login(profile, otpCode, rememberDevice)
                         sessionGeneration++
                         requireOtp = false
@@ -155,6 +161,7 @@ class MainActivity : ComponentActivity() {
                         statusText = null
 
                         val latest = container.profileStore.load() ?: profile
+                        scope.launch { cacheWakeMac(applicationContext, container.dsmClient, latest.lanHost) }
                         if (!latest.easyTier.isConfigured()) {
                             scope.launch { syncEasyTierFromNas(latest, silent = true) }
                         }
@@ -200,6 +207,8 @@ class MainActivity : ComponentActivity() {
                                 sessionKey = sessionKey,
                                 themeMode = themeMode,
                                 onChangeThemeMode = container.themeStore::setThemeMode,
+                                appLanguage = appLanguage,
+                                onChangeLanguage = container.languageStore::setLanguage,
                                 syncBannerMessage = syncMessage,
                                 isDetectingEasyTier = isDetectingEasyTier,
                                 easyTierDetectStatus = easyTierDetectStatus,
@@ -246,6 +255,8 @@ class MainActivity : ComponentActivity() {
                             initialProfile = savedProfile,
                             themeMode = themeMode,
                             onChangeThemeMode = container.themeStore::setThemeMode,
+                            appLanguage = appLanguage,
+                            onChangeLanguage = container.languageStore::setLanguage,
                             isBusy = isBusy,
                             statusMessage = statusText,
                             errorMessage = errorText,

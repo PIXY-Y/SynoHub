@@ -144,8 +144,25 @@ class TransferManager(
 
         val job = scope.launch {
             updateTask(id) { it.copy(status = TransferStatus.RUNNING) }
+            var stagedTemp: File? = null
             try {
-                client.uploadFile(destFolderPath, fileName, mimeType, contentLength, overwrite, openStream)
+                val uploadLength: Long
+                val uploadStreamProvider: () -> InputStream
+                if (contentLength >= 0L) {
+                    uploadLength = contentLength
+                    uploadStreamProvider = openStream
+                } else {
+                    val uploadDir = File(appContext.cacheDir, "synohub_uploads").apply { mkdirs() }
+                    val tempFile = File.createTempFile("upload_", ".tmp", uploadDir)
+                    stagedTemp = tempFile
+                    openStream().use { input ->
+                        tempFile.outputStream().use { out -> input.copyTo(out) }
+                    }
+                    uploadLength = tempFile.length()
+                    updateTask(id) { it.copy(totalBytes = uploadLength) }
+                    uploadStreamProvider = { tempFile.inputStream() }
+                }
+                client.uploadFile(destFolderPath, fileName, mimeType, uploadLength, overwrite, uploadStreamProvider)
                 updateTask(id) { task ->
                     task.copy(
                         status = TransferStatus.COMPLETED,
@@ -165,6 +182,7 @@ class TransferManager(
                     )
                 }
             } finally {
+                stagedTemp?.let { runCatching { it.delete() } }
                 jobs.remove(id)
             }
         }

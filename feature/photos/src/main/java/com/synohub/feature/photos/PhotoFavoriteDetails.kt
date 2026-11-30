@@ -214,7 +214,7 @@ internal fun PhotoFavoriteBrowser(
                         .clickable { onOpenItem(items.toList(), index) }
                 ) {
                     AsyncImage(
-                        model = viewModel.thumbUrl(item, false, baseUrl),
+                        model = viewModel.thumbnailModel(item, false, baseUrl),
                         imageLoader = imageLoader,
                         contentDescription = item.filename,
                         contentScale = ContentScale.Crop,

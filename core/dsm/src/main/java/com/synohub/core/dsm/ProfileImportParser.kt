@@ -59,7 +59,8 @@ object ProfileImportParser {
             val decoded = Base64.getUrlDecoder()
                 .decode(match.groupValues[1])
                 .toString(Charsets.UTF_8)
-            val parsed = parseJson(decoded, base)
+            // Family codes omit values equal to their serialization defaults.
+            val parsed = parseJson(decoded, base, omittedInvitePort = EasyTierConfig().nasPort)
             return parsed.copy(
                 summary = "已导入家人共享配置（${parsed.profile.name}），直接输入你的群晖账号密码登录即可"
             )
@@ -85,7 +86,7 @@ object ProfileImportParser {
     private fun looksLikeToml(text: String): Boolean =
         text.contains("network_name") || text.contains("[[peer]]") || text.contains("[network_identity]")
 
-    private fun parseJson(text: String, base: ServerProfile): ProfileImportResult {
+    private fun parseJson(text: String, base: ServerProfile, omittedInvitePort: Int? = null): ProfileImportResult {
         val root = prettyJson.parseToJsonElement(text).jsonObject
         val etObj = root["easyTier"] as? JsonObject
 
@@ -119,7 +120,7 @@ object ProfileImportParser {
                 networkSecret = etObj.optString("networkSecret") ?: base.easyTier.networkSecret,
                 peers = peers.ifEmpty { EasyTierConfig().peers },
                 nasVirtualIp = nasVirtualIp,
-                nasPort = etObj.optInt("nasPort") ?: lanPort,
+                nasPort = etObj.optInt("nasPort") ?: omittedInvitePort ?: base.tunnelNasPortForLogin(lanPort),
                 localForwardPort = etObj.optInt("localForwardPort") ?: base.easyTier.localForwardPort,
                 ipv4 = etObj.optString("ipv4") ?: base.easyTier.ipv4,
                 extraForwards = extraForwards

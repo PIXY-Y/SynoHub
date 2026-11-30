@@ -17,8 +17,14 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import java.time.LocalDate
 
-enum class TimelineMedia(val label: String, val type: String?) {
-    ALL("全部", null), PHOTO("照片", "photo"), VIDEO("视频", "video")
+import com.synohub.core.dsm.bi
+
+enum class TimelineMedia(val label: String, val labelEn: String, val type: String?) {
+    ALL("全部", "All", null),
+    PHOTO("照片", "Photos", "photo"),
+    VIDEO("视频", "Videos", "video");
+
+    fun displayLabel(): String = bi(label, labelEn)
 }
 
 data class TimelineDay(val date: LocalDate, val count: Int, val offset: Int)

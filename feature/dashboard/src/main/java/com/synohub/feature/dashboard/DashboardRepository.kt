@@ -3,6 +3,7 @@ package com.synohub.feature.dashboard
 import com.synohub.core.dsm.DsmClient
 import com.synohub.core.dsm.DsmFormatters
 import com.synohub.core.dsm.arr
+import com.synohub.core.dsm.bi
 import com.synohub.core.dsm.intVal
 import com.synohub.core.dsm.longVal
 import com.synohub.core.dsm.obj
@@ -84,6 +85,24 @@ class DashboardRepository(
         return parseUtilization(data)
     }
 
+    suspend fun rebootNas() {
+        client.post(
+            api = "SYNO.Core.System",
+            preferredVersion = 2,
+            method = "reboot",
+            params = mapOf("local" to "true", "force" to "false")
+        )
+    }
+
+    suspend fun shutdownNas() {
+        client.post(
+            api = "SYNO.Core.System",
+            preferredVersion = 2,
+            method = "shutdown",
+            params = mapOf("local" to "true", "force" to "false")
+        )
+    }
+
     private fun parseSummary(data: JsonObject): SystemSummary = SystemSummary(
         model = data.str("model").ifBlank { "Synology NAS" },
         dsmVersion = data.str("firmware_ver").ifBlank { "DSM" },
@@ -94,16 +113,14 @@ class DashboardRepository(
     )
 
     private fun parseUtilization(data: JsonObject): UtilizationSnapshot {
-        val cpuObj = data.obj("cpu")
-        val cpuPercent = if (cpuObj != null) {
-            (cpuObj.intVal("user_load") + cpuObj.intVal("system_load") + cpuObj.intVal("other_load"))
-                .coerceIn(0, 100)
-        } else {
-            0
+        val cpu = data.obj("cpu")
+        val loads = listOf("user_load", "system_load", "other_load").mapNotNull { cpu?.str(it)?.toIntOrNull() }
+        val ram = data.obj("memory")?.str("real_usage")?.toIntOrNull()
+        check(loads.isNotEmpty() && ram != null) {
+            bi("DSM 未返回 CPU 或内存读数", "DSM did not return CPU or memory readings.")
         }
-
-        val memObj = data.obj("memory")
-        val ramPercent = memObj?.intVal("real_usage", 0)?.coerceIn(0, 100) ?: 0
+        val cpuPercent = loads.sum().coerceIn(0, 100)
+        val ramPercent = ram.coerceIn(0, 100)
 
         val nets = data.arr("network")?.map { it.jsonObject }.orEmpty()
         val totalNet = nets.firstOrNull { it.str("device") == "total" } ?: nets.firstOrNull()

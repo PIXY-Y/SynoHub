@@ -34,7 +34,6 @@ import coil.compose.AsyncImage
 import com.synohub.core.dsm.*
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.*
-import okhttp3.HttpUrl.Companion.toHttpUrl
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -45,12 +44,7 @@ private const val SHARE = "SYNO.Foto.Sharing.Passphrase"
 private const val MISC = "SYNO.Foto.Sharing.Misc"
 private const val REQUEST = "SYNO.Foto.PhotoRequest"
 private fun quoted(value: String) = JsonPrimitive(value).toString()
-internal fun nasShareLink(baseUrl: String, link: String): String {
-    val base = baseUrl.toHttpUrl()
-    val path = requireNotNull(base.resolve(link))
-    return base.newBuilder().encodedPath(path.encodedPath).encodedQuery(path.encodedQuery)
-        .encodedFragment(path.encodedFragment).build().toString()
-}
+private const val PRIVATE_SHARE_HINT = "局域网链接供同网浏览器使用；外网需接入同一 EasyTier。只用 SynoHub 的家人可在聊天中点收到的链接。"
 internal enum class ShareTab(val title: String) { RECEIVED("与我共享"), SENT("我分享的"), REQUESTS("照片请求") }
 internal data class Invitee(val id: Long, val type: String, val name: String, val role: String)
 internal data class SharedAlbumInfo(
@@ -182,8 +176,8 @@ internal fun PhotoSharingTools(viewModel: PhotosViewModel, space: PhotoSpace, ba
     var create by remember { mutableStateOf(false) }
     var selectedRequest by remember { mutableStateOf<PhotoRequestInfo?>(null) }
     var revision by remember { mutableIntStateOf(0) }
-    val repo = viewModel.repository
     val clipboard = LocalClipboardManager.current
+    val repo = viewModel.repository
     val scope = rememberCoroutineScope()
     val active = open
     if (active != null) {
@@ -289,8 +283,13 @@ internal fun PhotoSharingTools(viewModel: PhotosViewModel, space: PhotoSpace, ba
                 if (r.description.isNotBlank()) Text(r.description)
                 if (r.expiration > 0) Text("到期：${Instant.ofEpochSecond(r.expiration).atZone(ZoneId.systemDefault()).toLocalDate()}")
                 Text(if (r.fileSizeLimit > 0) "单文件上限：${r.fileSizeLimit / (1024 * 1024)} MB" else "未设单文件大小上限")
-                Text("持有请求链接的人可上传到此位置。")
-                if (r.link.isNotBlank()) TextButton(onClick = { clipboard.setText(AnnotatedString(nasShareLink(baseUrl, r.link))) }) { Text("复制当前 NAS 路由的请求链接") }
+                Text("持有请求链接的人可上传到此位置。$PRIVATE_SHARE_HINT")
+                if (r.link.isNotBlank()) {
+                    val link = repo.shareLink(baseUrl, r.link)
+                    TextButton(enabled = link != null, onClick = { link?.let { clipboard.setText(AnnotatedString(it)) } }) {
+                        Text(if (link != null) "复制请求链接" else "没有可复制的 NAS 链接")
+                    }
+                }
                 if (!confirming) {
                     TextButton(onClick = { editing = true }) { Text("编辑描述与收集限制") }
                     TextButton(onClick = { confirming = true }) { Text("停止收集") }
@@ -338,22 +337,23 @@ internal fun AlbumInviteDialog(repo: PhotosRepository, albumId: Long, baseUrl: S
             if (a != null) {
                 Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
                     Text(
-                        if (a.shared) "当前范围：${visibleTo(a.privacy)}" else "当前未开启共享。开启下方公开链接或添加受邀账号即可分享。",
+                        if (a.shared) "当前范围：${visibleTo(a.privacy)}。$PRIVATE_SHARE_HINT" else "当前未开启共享。开启下方公开链接或添加受邀账号即可分享。",
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.fillMaxWidth().padding(10.dp)
                     )
                 }
                 if (a.shared && a.link.isNotBlank()) {
+                    val link = repo.shareLink(baseUrl, a.link)
                     FilledTonalButton(
                         onClick = {
-                            clipboard.setText(AnnotatedString(nasShareLink(baseUrl, a.link)))
-                            copied = true
+                            link?.let { clipboard.setText(AnnotatedString(it)); copied = true }
                         },
+                        enabled = link != null,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(Icons.Outlined.ContentCopy, null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(if (copied) "已复制分享链接" else "复制当前 NAS 路由的相册链接")
+                        Text(if (link == null) "没有可复制的 NAS 链接" else if (copied) "已复制分享链接" else "复制相册链接")
                     }
                 }
                 if (!stop) {
@@ -581,7 +581,7 @@ private fun SharedAlbumContents(vm: PhotosViewModel, album: SharedAlbumInfo, rec
         LazyVerticalGrid(GridCells.Fixed(3), Modifier.fillMaxSize(), contentPadding = PaddingValues(2.dp), horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp)) {
             itemsIndexed(items, key = { _, item -> item.id }) { index, item ->
-                AsyncImage(model = vm.thumbUrl(item, false, baseUrl), contentDescription = item.filename,
+                AsyncImage(model = vm.thumbnailModel(item, false, baseUrl), contentDescription = item.filename,
                     imageLoader = imageLoader, contentScale = ContentScale.Crop,
                     modifier = Modifier.aspectRatio(1f).clickable { onOpen(items.toList(), index) })
             }

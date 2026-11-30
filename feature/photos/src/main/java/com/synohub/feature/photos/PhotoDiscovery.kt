@@ -278,7 +278,7 @@ fun PhotoDiscovery(viewModel: PhotosViewModel, space: PhotoSpace, baseUrl: Strin
                             parsePhotoItems(page, space)
                         }) { rows, index, photo ->
                             Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(4.dp)).clickable { onOpenItem(rows, index) }) {
-                                AsyncImage(viewModel.thumbUrl(photo, false, baseUrl), photo.filename, imageLoader = imageLoader,
+                                AsyncImage(viewModel.thumbnailModel(photo, false, baseUrl), photo.filename, imageLoader = imageLoader,
                                     contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                                 if (photo.isVideo) Surface(
                                     color = Color.Black.copy(alpha = 0.65f),

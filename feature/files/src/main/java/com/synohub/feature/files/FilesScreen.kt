@@ -110,7 +110,11 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.ImageLoader
 import coil.compose.AsyncImage
+import com.synohub.core.dsm.AppLocale
 import com.synohub.core.dsm.DsmFormatters
+import com.synohub.core.dsm.bi
+import com.synohub.core.player.CinemaMediaItem
+import com.synohub.core.player.CinemaVideoPlayerDialog
 
 @Composable
 fun FilesScreen(
@@ -120,6 +124,7 @@ fun FilesScreen(
     modifier: Modifier = Modifier
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val isEnglish by AppLocale.isEnglishFlow.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -130,6 +135,7 @@ fun FilesScreen(
     var renameTarget by remember { mutableStateOf<NasFileItem?>(null) }
     var deleteTarget by remember { mutableStateOf<NasFileItem?>(null) }
     var previewImageItem by remember { mutableStateOf<NasFileItem?>(null) }
+    var playingVideoItem by remember { mutableStateOf<NasFileItem?>(null) }
     var actionSheetItem by remember { mutableStateOf<NasFileItem?>(null) }
 
     val uploadLauncher = rememberLauncherForActivityResult(
@@ -161,8 +167,9 @@ fun FilesScreen(
         when (item.category) {
             FileCategory.FOLDER -> viewModel.loadPath(item.path)
             FileCategory.IMAGE -> previewImageItem = item
+            FileCategory.VIDEO -> playingVideoItem = item
             FileCategory.TEXT -> viewModel.openTextPreview(item)
-            FileCategory.VIDEO, FileCategory.AUDIO, FileCategory.OTHER -> {
+            FileCategory.AUDIO, FileCategory.OTHER -> {
                 actionSheetItem = item
             }
         }
@@ -218,11 +225,11 @@ fun FilesScreen(
                         onValueChange = { searchInput = it },
                         modifier = Modifier.weight(1f),
                         singleLine = true,
-                        placeholder = { Text("在当前目录搜索...") }
+                        placeholder = { Text(bi("在当前目录搜索...", "Search in current folder...")) }
                     )
                     Spacer(Modifier.width(8.dp))
                     TextButton(onClick = { viewModel.search(searchInput) }) {
-                        Text("搜索")
+                        Text(bi("搜索", "Search"))
                     }
                 }
             }
@@ -242,7 +249,7 @@ fun FilesScreen(
                     }
                     state.items.isEmpty() -> {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Text("目录为空", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(bi("目录为空", "Folder is empty"), color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                     state.isGridView -> {
@@ -257,7 +264,7 @@ fun FilesScreen(
                                 val canSelect = item.path.count { it == '/' } > 1
                                 FileGridTile(
                                     item = item,
-                                    thumbUrl = viewModel.thumbUrl(item, "medium", baseUrl),
+                                    thumbnailModel = viewModel.thumbnailModel(item, "medium", baseUrl),
                                     imageLoader = imageLoader,
                                     isSelected = item.path in state.selectedPaths,
                                     onClick = { handleItemTap(item) },
@@ -272,7 +279,7 @@ fun FilesScreen(
                                 val canSelect = item.path.count { it == '/' } > 1
                                 FileRow(
                                     item = item,
-                                    thumbUrl = viewModel.thumbUrl(item, "small", baseUrl),
+                                    thumbnailModel = viewModel.thumbnailModel(item, "small", baseUrl),
                                     imageLoader = imageLoader,
                                     isSelectionMode = state.isSelectionMode,
                                     isSelected = item.path in state.selectedPaths,
@@ -281,6 +288,17 @@ fun FilesScreen(
                                     onLongClick = {
                                         if (canSelect) viewModel.toggleSelection(item.path)
                                     },
+                                    onPlayInternal = if (item.category == FileCategory.VIDEO || item.category == FileCategory.AUDIO) {
+                                        { playingVideoItem = item }
+                                    } else null,
+                                    onOpenExternal = if (item.category == FileCategory.VIDEO || item.category == FileCategory.AUDIO) {
+                                        {
+                                            val intent = Intent(Intent.ACTION_VIEW).apply {
+                                                setDataAndType(Uri.parse(viewModel.streamUrl(item, baseUrl)), item.mimeType())
+                                            }
+                                            context.startActivity(Intent.createChooser(intent, bi("选择打开方式", "Open With")))
+                                        }
+                                    } else null,
                                     onDownload = { viewModel.downloadItem(item, baseUrl) },
                                     onMove = { viewModel.selectSingleAndOpenPicker(item.path, PickerMode.MOVE) },
                                     onCopy = { viewModel.selectSingleAndOpenPicker(item.path, PickerMode.COPY) },
@@ -431,17 +449,55 @@ fun FilesScreen(
         )
     }
 
+    playingVideoItem?.let { activeVideo ->
+        val folderVideos = remember(state.items, activeVideo) {
+            val videos = state.items.filter { it.category == FileCategory.VIDEO }
+            if (videos.any { it.path == activeVideo.path }) videos else listOf(activeVideo)
+        }
+        val playlist = remember(folderVideos, baseUrl) {
+            folderVideos.map { video ->
+                CinemaMediaItem(
+                    id = video.path,
+                    title = video.name,
+                    streamUrl = viewModel.streamUrl(video, baseUrl),
+                    nasFolderPath = video.path.substringBeforeLast('/', "").takeIf { it.isNotBlank() },
+                    downloadAction = { viewModel.downloadItem(video, baseUrl) },
+                    externalOpenAction = {
+                        val intent = Intent(Intent.ACTION_VIEW).apply {
+                            setDataAndType(Uri.parse(viewModel.streamUrl(video, baseUrl)), video.mimeType())
+                        }
+                        context.startActivity(Intent.createChooser(intent, bi("选择打开方式", "Open With")))
+                    }
+                )
+            }
+        }
+        val initialIdx = folderVideos.indexOfFirst { it.path == activeVideo.path }.coerceAtLeast(0)
+        CinemaVideoPlayerDialog(
+            playlist = playlist,
+            initialIndex = initialIdx,
+            dsmClient = viewModel.dsmClient,
+            baseUrl = baseUrl,
+            onDismiss = { playingVideoItem = null }
+        )
+    }
+
     actionSheetItem?.let { item ->
         FileActionSheet(
             item = item,
             canModify = item.path.count { it == '/' } > 1,
             onDismiss = { actionSheetItem = null },
+            onPlayInternal = if (item.category == FileCategory.VIDEO || item.category == FileCategory.AUDIO) {
+                {
+                    actionSheetItem = null
+                    playingVideoItem = item
+                }
+            } else null,
             onOpenExternal = {
                 actionSheetItem = null
                 val intent = Intent(Intent.ACTION_VIEW).apply {
                     setDataAndType(Uri.parse(viewModel.streamUrl(item, baseUrl)), item.mimeType())
                 }
-                context.startActivity(Intent.createChooser(intent, "选择打开方式"))
+                context.startActivity(Intent.createChooser(intent, bi("选择打开方式", "Open With")))
             },
             onDownload = {
                 actionSheetItem = null
@@ -507,7 +563,7 @@ private fun FileToolbar(
             }
         }
         Text(
-            text = if (currentPath.isBlank()) "共享文件夹" else currentPath.substringAfterLast('/'),
+            text = if (currentPath.isBlank()) bi("共享文件夹", "Shared Folders") else currentPath.substringAfterLast('/'),
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
@@ -644,7 +700,7 @@ private fun categoryIcon(category: FileCategory): ImageVector = when (category) 
 @Composable
 private fun FileGridTile(
     item: NasFileItem,
-    thumbUrl: String,
+    thumbnailModel: Any?,
     imageLoader: ImageLoader,
     isSelected: Boolean,
     onClick: () -> Unit,
@@ -674,7 +730,7 @@ private fun FileGridTile(
             ) {
                 if (item.category == FileCategory.IMAGE || item.category == FileCategory.VIDEO) {
                     AsyncImage(
-                        model = thumbUrl,
+                        model = thumbnailModel,
                         imageLoader = imageLoader,
                         contentDescription = item.name,
                         contentScale = ContentScale.Crop,
@@ -724,13 +780,15 @@ private fun FileGridTile(
 @Composable
 private fun FileRow(
     item: NasFileItem,
-    thumbUrl: String,
+    thumbnailModel: Any?,
     imageLoader: ImageLoader,
     isSelectionMode: Boolean,
     isSelected: Boolean,
     canModify: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
+    onPlayInternal: (() -> Unit)? = null,
+    onOpenExternal: (() -> Unit)? = null,
     onDownload: () -> Unit,
     onMove: () -> Unit,
     onCopy: () -> Unit,
@@ -749,7 +807,7 @@ private fun FileRow(
                 Checkbox(checked = isSelected, onCheckedChange = { onClick() })
             } else if (item.category == FileCategory.IMAGE || item.category == FileCategory.VIDEO) {
                 AsyncImage(
-                    model = thumbUrl,
+                    model = thumbnailModel,
                     imageLoader = imageLoader,
                     contentDescription = item.name,
                     contentScale = ContentScale.Crop,
@@ -778,9 +836,23 @@ private fun FileRow(
                         Icon(Icons.Outlined.MoreVert, contentDescription = "更多操作")
                     }
                     DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                        if (onPlayInternal != null) {
+                            DropdownMenuItem(
+                                text = { Text(bi("内置播放器播放", "Play in SynoHub Player")) },
+                                leadingIcon = { Icon(Icons.Outlined.PlayCircle, null) },
+                                onClick = { menuExpanded = false; onPlayInternal() }
+                            )
+                        }
+                        if (onOpenExternal != null) {
+                            DropdownMenuItem(
+                                text = { Text(bi("外部播放器打开", "Open in External Player")) },
+                                leadingIcon = { Icon(Icons.AutoMirrored.Outlined.OpenInNew, null) },
+                                onClick = { menuExpanded = false; onOpenExternal() }
+                            )
+                        }
                         if (!item.isDir) {
                             DropdownMenuItem(
-                                text = { Text("下载到手机") },
+                                text = { Text(bi("下载到手机", "Download")) },
                                 leadingIcon = { Icon(Icons.Outlined.Download, null) },
                                 onClick = { menuExpanded = false; onDownload() }
                             )
@@ -1163,6 +1235,7 @@ private fun FileActionSheet(
     item: NasFileItem,
     canModify: Boolean,
     onDismiss: () -> Unit,
+    onPlayInternal: (() -> Unit)? = null,
     onOpenExternal: () -> Unit,
     onDownload: () -> Unit,
     onMove: () -> Unit,
@@ -1186,21 +1259,28 @@ private fun FileActionSheet(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                "大小: ${DsmFormatters.formatBytes(item.sizeBytes)}",
+                bi("大小: ", "Size: ") + DsmFormatters.formatBytes(item.sizeBytes),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(Modifier.height(4.dp))
-            Button(onClick = onOpenExternal, modifier = Modifier.fillMaxWidth()) {
-                Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    if (item.category == FileCategory.VIDEO || item.category == FileCategory.AUDIO) {
-                        "在线播放（外部播放器）"
-                    } else {
-                        "在线打开 / 外部应用"
-                    }
-                )
+            if (onPlayInternal != null) {
+                Button(onClick = onPlayInternal, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Outlined.PlayCircle, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(bi("内置播放器播放", "Play in SynoHub Player"))
+                }
+                OutlinedButton(onClick = onOpenExternal, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(bi("使用外部播放器打开", "Open in External Player"))
+                }
+            } else {
+                Button(onClick = onOpenExternal, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(bi("在线打开 / 外部应用", "Open Externally"))
+                }
             }
             OutlinedButton(onClick = onDownload, modifier = Modifier.fillMaxWidth()) {
                 Icon(Icons.Outlined.Download, contentDescription = null)

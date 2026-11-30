@@ -92,6 +92,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -105,7 +107,9 @@ import coil.compose.AsyncImagePainter
 import coil.compose.SubcomposeAsyncImage
 import coil.compose.SubcomposeAsyncImageContent
 import coil.compose.rememberAsyncImagePainter
+import com.synohub.core.dsm.AppLocale
 import com.synohub.core.dsm.DsmFormatters
+import com.synohub.core.dsm.bi
 import kotlinx.coroutines.CancellationException
 import java.time.Instant
 import java.time.LocalDate
@@ -130,6 +134,7 @@ fun NativeChatScreen(
     trustSelfSigned: Boolean,
     pinnedCertSha256: String = "",
     isChatInstalled: Boolean,
+    resolvePhotoShare: (String) -> String?,
     onOpenWorkspace: () -> Unit,
     onInRoomChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
@@ -208,6 +213,7 @@ fun NativeChatScreen(
     }
 
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val isEnglish by AppLocale.isEnglishFlow.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     var showSearch by remember { mutableStateOf(false) }
@@ -234,6 +240,7 @@ fun NativeChatScreen(
         BackHandler { viewModel.closeChannel() }
         TelegramChatRoom(
             baseUrl = baseUrl,
+            resolvePhotoShare = resolvePhotoShare,
             channel = activeChannel,
             channelTitle = viewModel.displayChannelName(activeChannel),
             state = state,
@@ -459,7 +466,7 @@ private fun TelegramChannelList(
                         Spacer(Modifier.width(10.dp))
                     }
                     Text(
-                        "消息",
+                        bi("消息", "Messages"),
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.weight(1f)
@@ -658,6 +665,7 @@ private fun TelegramChannelList(
 @Composable
 private fun TelegramChatRoom(
     baseUrl: String,
+    resolvePhotoShare: (String) -> String?,
     channel: ChatChannel,
     channelTitle: String,
     state: ChatUiState,
@@ -831,6 +839,7 @@ private fun TelegramChatRoom(
                                     ?: AVATAR_PALETTE[(post.creatorId % AVATAR_PALETTE.size).toInt().coerceAtLeast(0)]
                                 MessageBubbleRow(
                                     post = post,
+                                    resolvePhotoShare = resolvePhotoShare,
                                     isMine = isMine,
                                     senderName = senderName,
                                     senderColor = senderColor,
@@ -1191,6 +1200,7 @@ private fun ChatImagePreview(post: ChatPost, url: String, imageLoader: ImageLoad
 @Composable
 private fun MessageBubbleRow(
     post: ChatPost,
+    resolvePhotoShare: (String) -> String?,
     isMine: Boolean,
     senderName: String,
     senderColor: Color,
@@ -1317,7 +1327,13 @@ private fun MessageBubbleRow(
 
                     if (post.message.isNotBlank()) {
                         Text(
-                            post.message,
+                            buildAnnotatedString {
+                                append(post.message)
+                                for (match in photoLinkPattern.findAll(post.message)) {
+                                    val target = resolvePhotoShare(match.value) ?: continue
+                                    addLink(LinkAnnotation.Url(target), match.range.first, match.range.last + 1)
+                                }
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurface
                         )
@@ -1438,7 +1454,7 @@ fun ChatAvatarSheet(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Text(
-                "更换头像",
+                bi("更换头像", "Change Avatar"),
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold
             )
@@ -1507,9 +1523,9 @@ fun ChatAvatarSheet(
                             color = MaterialTheme.colorScheme.onPrimary
                         )
                         Spacer(Modifier.width(8.dp))
-                        Text("正在上传...")
+                        Text(bi("正在上传...", "Uploading..."))
                     } else {
-                        Text("确认使用此头像")
+                        Text(bi("确认使用此头像", "Use This Avatar"))
                     }
                 }
                 OutlinedButton(
@@ -1519,7 +1535,7 @@ fun ChatAvatarSheet(
                     enabled = !isUpdating,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("重新选择")
+                    Text(bi("重新选择", "Choose Another"))
                 }
             } else {
                 Button(
@@ -1536,9 +1552,9 @@ fun ChatAvatarSheet(
                             color = MaterialTheme.colorScheme.onPrimary
                         )
                         Spacer(Modifier.width(8.dp))
-                        Text("正在更新...")
+                        Text(bi("正在更新...", "Updating..."))
                     } else {
-                        Text("从相册选择照片")
+                        Text(bi("从相册选择照片", "Choose from Gallery"))
                     }
                 }
                 if (user.avatarVersion > 0L) {
@@ -1547,7 +1563,7 @@ fun ChatAvatarSheet(
                         enabled = !isUpdating,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("恢复默认头像")
+                        Text(bi("恢复默认头像", "Reset to Default"))
                     }
                 }
             }
@@ -1647,6 +1663,8 @@ private fun ChatStatusBanner(errorMessage: String?, infoMessage: String?) {
 
 private val TIME_FORMATTER = DateTimeFormatter.ofPattern("HH:mm")
 private val DATE_FORMATTER = DateTimeFormatter.ofPattern("MM-dd")
+
+private val photoLinkPattern = Regex("""https?://[^\s<>]+""", RegexOption.IGNORE_CASE)
 
 private fun formatBubbleTime(epochMs: Long): String {
     if (epochMs <= 0L) return ""

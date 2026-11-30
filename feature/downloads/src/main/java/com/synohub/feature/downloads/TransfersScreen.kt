@@ -41,7 +41,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.synohub.core.dsm.AppLocale
 import com.synohub.core.dsm.DsmFormatters
+import com.synohub.core.dsm.bi
 import com.synohub.core.dsm.TransferDirection
 import com.synohub.core.dsm.TransferManager
 import com.synohub.core.dsm.TransferStatus
@@ -53,6 +55,7 @@ fun TransfersScreen(
     modifier: Modifier = Modifier
 ) {
     val tasks by transferManager.tasks.collectAsStateWithLifecycle()
+    val isEnglish by AppLocale.isEnglishFlow.collectAsStateWithLifecycle()
     val activeCount = tasks.count { it.isActive }
     val doneCount = tasks.count { it.status == TransferStatus.COMPLETED }
 
@@ -67,19 +70,19 @@ fun TransfersScreen(
             ) {
                 Column {
                     Text(
-                        "传输进度",
+                        bi("传输进度", "Transfers"),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        "进行中 $activeCount · 已完成 $doneCount",
+                        bi("进行中 $activeCount · 已完成 $doneCount", "Active $activeCount · Completed $doneCount"),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary
                     )
                 }
                 if (tasks.any { !it.isActive }) {
                     TextButton(onClick = transferManager::clearFinished) {
-                        Text("清理已完成")
+                        Text(bi("清理已完成", "Clear Done"))
                     }
                 }
             }
@@ -98,13 +101,16 @@ fun TransfersScreen(
                         tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
                     )
                     Text(
-                        "暂无传输任务",
+                        bi("暂无传输任务", "No Transfer Tasks"),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        "在「文件」「相册」或「聊天」中上传或下载文件时，可在此查看实时进度",
+                        bi(
+                            "在「文件」「相册」或「聊天」中上传或下载文件时，可在此查看实时进度",
+                            "Upload or download files in Files, Photos, or Chat to track live progress here"
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center

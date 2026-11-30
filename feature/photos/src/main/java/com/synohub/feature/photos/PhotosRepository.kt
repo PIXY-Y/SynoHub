@@ -6,6 +6,9 @@ import com.synohub.core.dsm.intVal
 import com.synohub.core.dsm.longVal
 import com.synohub.core.dsm.obj
 import com.synohub.core.dsm.str
+import com.synohub.core.network.NetworkConfig
+import com.synohub.core.network.photoShareLink
+import com.synohub.core.player.VideoPosterModel
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -81,9 +84,17 @@ data class PhotoAlbum(
     val type: String = "normal"
 )
 
+// Synology Photos advertises requestFormat=JSON. A title such as 2026 or true
+// must arrive as a JSON string, not a number or boolean in the DSM form.
+internal fun albumNameParam(name: String): String = JsonPrimitive(name.trim()).toString()
+
 class PhotosRepository(
-    internal val client: DsmClient
+    internal val client: DsmClient,
+    private val networkConfig: () -> NetworkConfig = { NetworkConfig() }
 ) {
+    internal fun shareLink(activeBase: String, serverLink: String): String? =
+        networkConfig().photoShareLink(activeBase, serverLink)
+
     fun isPhotosAvailable(space: PhotoSpace): Boolean =
         client.isApiAvailable("${space.apiPrefix}.Browse.Item")
 
@@ -152,7 +163,7 @@ class PhotosRepository(
         items: List<PhotoItem> = emptyList()
     ): Long? {
         val params = buildMap {
-            put("name", name.trim())
+            put("name", albumNameParam(name))
             if (items.isNotEmpty()) {
                 put("item", encodeAlbumItems(items))
             }
@@ -222,6 +233,18 @@ class PhotosRepository(
             params = params,
             baseUrl = baseUrl
         )
+    }
+
+    internal fun itemThumbnailUrl(item: PhotoItem, large: Boolean, baseUrl: String): String =
+        thumbnailUrl(item.space, item.unitId ?: item.id, item.cacheKey, if (large) "xl" else "sm", baseUrl,
+            albumId = item.albumId, type = if (item.albumId != null && item.unitId == null) "item" else "unit")
+
+    internal fun thumbnailModel(item: PhotoItem, large: Boolean, baseUrl: String): Any? {
+        val thumb = if (client.isApiAvailable("${item.space.apiPrefix}.Thumbnail"))
+            itemThumbnailUrl(item, large, baseUrl) else null
+        // An invited album keeps its DSM-scoped preview; never fetch originals to draw its grid.
+        if (!item.isVideo || item.receivedAlbum || !item.allowDownload) return thumb
+        return VideoPosterModel(downloadUrl(item, baseUrl), item.filesize, item.cacheKey, thumb)
     }
 
     fun downloadUrl(item: PhotoItem, baseUrl: String): String = client.buildDirectUrl(

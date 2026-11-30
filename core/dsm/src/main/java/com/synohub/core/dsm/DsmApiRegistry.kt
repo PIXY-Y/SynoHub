@@ -37,7 +37,7 @@ class DsmApiRegistry(
         val success = root["success"]?.jsonPrimitive?.booleanOrNull == true
         if (!success) {
             val code = root["error"]?.jsonObject?.get("code")?.jsonPrimitive?.intOrNull ?: 100
-            throw DsmException.fromCode(code)
+            throw DsmException.fromCode(code, "SYNO.API.Info")
         }
         val data = root["data"]?.jsonObject ?: JsonObject(emptyMap())
         val parsed = HashMap<String, ApiEndpointInfo>(data.size)

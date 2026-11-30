@@ -17,7 +17,18 @@ import kotlinx.coroutines.withContext
 import java.io.FileNotFoundException
 import java.io.InputStream
 
-enum class PhotosTab(val label: String) { TIMELINE("时间轴"), FOLDERS("文件夹"), ALBUMS("相册"), DISCOVERY("分类"), SHARING("分享"), FAVORITES("收藏夹") }
+import com.synohub.core.dsm.bi
+
+enum class PhotosTab(val label: String, val labelEn: String) {
+    TIMELINE("时间轴", "Timeline"),
+    FOLDERS("文件夹", "Folders"),
+    ALBUMS("相册", "Albums"),
+    DISCOVERY("分类", "Explore"),
+    SHARING("分享", "Sharing"),
+    FAVORITES("收藏夹", "Favorites");
+
+    fun displayLabel(): String = bi(label, labelEn)
+}
 
 internal data class PickedMedia(val name: String, val mime: String, val size: Long, val open: () -> InputStream)
 
@@ -421,8 +432,10 @@ class PhotosViewModel(
     }
 
     fun thumbUrl(item: PhotoItem, large: Boolean, baseUrl: String): String =
-        repository.thumbnailUrl(item.space, item.unitId ?: item.id, item.cacheKey, if (large) "xl" else "sm", baseUrl,
-            albumId = item.albumId, type = if (item.albumId != null && item.unitId == null) "item" else "unit")
+        repository.itemThumbnailUrl(item, large, baseUrl)
+
+    fun thumbnailModel(item: PhotoItem, large: Boolean, baseUrl: String): Any? =
+        repository.thumbnailModel(item, large, baseUrl)
 
     fun albumCoverUrl(album: PhotoAlbum, baseUrl: String): String? {
         if (album.itemCount <= 0 && album.coverUnitId == null) return null

@@ -11,7 +11,10 @@ android {
 
     defaultConfig {
         minSdk = 26
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
+    testOptions { targetSdk = 35 }
+    sourceSets["androidTest"].assets.srcDir("src/test/resources")
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -42,4 +45,6 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.okhttp.mockwebserver)
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
 }

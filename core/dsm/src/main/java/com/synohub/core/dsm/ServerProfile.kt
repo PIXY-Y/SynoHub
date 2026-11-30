@@ -27,6 +27,11 @@ data class ServerProfile(
     val routePreference: RoutePreference = RoutePreference.AUTO,
     val easyTier: EasyTierConfig = EasyTierConfig()
 ) {
+    /** An existing tunnel has its own DSM destination; only a new tunnel inherits the LAN port. */
+    fun tunnelNasPortForLogin(editedLanPort: Int): Int =
+        if (easyTier.networkName.isNotBlank() || easyTier.nasVirtualIp.isNotBlank() ||
+            (easyTier.nasPort != EasyTierConfig().nasPort && easyTier.nasPort != lanPort)) easyTier.nasPort else editedLanPort
+
     fun toNetworkConfig(): NetworkConfig = NetworkConfig(
         useHttps = useHttps,
         trustSelfSigned = trustSelfSigned,

@@ -11,6 +11,7 @@ import com.synohub.core.dsm.boolVal
 import com.synohub.core.dsm.longVal
 import com.synohub.core.dsm.obj
 import com.synohub.core.dsm.str
+import com.synohub.core.player.VideoPosterModel
 import kotlinx.coroutines.delay
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.JsonObject
@@ -69,7 +70,7 @@ data class NasFileItem(
 }
 
 class FileStationRepository(
-    private val client: DsmClient
+    internal val client: DsmClient
 ) {
     suspend fun listShares(): List<NasFileItem> {
         val data = client.get(
@@ -254,21 +255,23 @@ class FileStationRepository(
         )
     )
 
-    fun buildThumbUrl(filePath: String, size: String, baseUrl: String): String {
-        return if (client.isApiAvailable("SYNO.FileStation.Thumb")) {
+    internal fun thumbnailModel(item: NasFileItem, size: String, baseUrl: String): Any? {
+        if (item.category != FileCategory.IMAGE && item.category != FileCategory.VIDEO) return null
+        val thumb = if (client.isApiAvailable("SYNO.FileStation.Thumb")) {
             client.buildDirectUrl(
                 baseUrl = baseUrl,
                 api = "SYNO.FileStation.Thumb",
                 preferredVersion = 2,
                 method = "get",
                 params = mapOf(
-                    "path" to filePath,
+                    "path" to item.path,
                     "size" to size
                 )
             )
-        } else {
-            buildStreamUrl(filePath, baseUrl)
-        }
+        } else null
+        return if (item.category == FileCategory.VIDEO)
+            VideoPosterModel(buildStreamUrl(item.path, baseUrl), item.sizeBytes, item.modifiedEpochSec.toString(), thumb)
+        else thumb ?: buildStreamUrl(item.path, baseUrl)
     }
 
     suspend fun readTextPreview(item: NasFileItem, maxBytes: Int = 512 * 1024): String {

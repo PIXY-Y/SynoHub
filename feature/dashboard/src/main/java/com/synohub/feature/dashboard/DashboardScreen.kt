@@ -9,32 +9,40 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Dns
-import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.RestartAlt
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Storage
-import androidx.compose.material.icons.outlined.SwapVert
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Web
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -43,64 +51,109 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.synohub.core.dsm.AppLocale
 import com.synohub.core.dsm.DsmFormatters
+import com.synohub.core.dsm.bi
+import com.synohub.core.network.RouteMode
+
+private enum class NasPowerConfirm {
+    REBOOT, SHUTDOWN
+}
 
 @Composable
 fun DashboardScreen(
     viewModel: DashboardViewModel,
+    routeMode: RouteMode?,
     onNavigateToFiles: () -> Unit,
     onNavigateToPhotos: () -> Unit,
     onNavigateToDownloads: () -> Unit,
     onNavigateToDsmWeb: () -> Unit,
+    onOpenNetworkControl: () -> Unit = {},
+    onWake: () -> Unit,
+    onSchedule: () -> Unit,
+    onReconnect: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-
-    if (state.isLoading && state.data == null) {
-        Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator()
-        }
-        return
-    }
+    val isEnglish by AppLocale.isEnglishFlow.collectAsStateWithLifecycle()
+    var pendingPowerConfirm by remember { mutableStateOf<NasPowerConfirm?>(null) }
 
     val data = state.data
-    if (data == null) {
-        Box(modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(state.error ?: "无法加载 NAS 状态", color = MaterialTheme.colorScheme.error)
-                Spacer(Modifier.height(12.dp))
-                Button(onClick = viewModel::refresh) { Text("重试") }
-            }
-        }
-        return
-    }
+    val online = data != null && !state.isOffline && !state.shutdownRequested
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        item {
+        state.powerNotice?.let { notice ->
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            notice,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(onClick = viewModel::consumePowerNotice, modifier = Modifier.size(32.dp)) {
+                            Icon(Icons.Outlined.Close, contentDescription = bi("关闭", "Dismiss"), modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+            }
+        }
+
+        if (data != null && online) item {
             SummaryCard(summary = data.summary, onRefresh = viewModel::refresh)
         }
 
-        item {
+        if (data != null && online) item {
             UtilizationRow(util = data.utilization)
+        } else item {
+            Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(when {
+                    state.shutdownRequested && !state.isOffline -> bi("正在关机", "Shutting down")
+                    state.isOffline -> bi("NAS 当前未连接", "NAS is offline")
+                    state.isLoading -> bi("正在读取 NAS 状态…", "Reading NAS status…")
+                    else -> state.error ?: bi("暂无 NAS 状态", "NAS status unavailable")
+                }, style = MaterialTheme.typography.titleMedium)
+                Text(bi("CPU、内存：暂无实时数据", "CPU and memory: no live readings"),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (state.isOffline || (!state.isLoading && !state.shutdownRequested)) {
+                    TextButton(onClick = { onReconnect(); viewModel.refresh() }) { Text(bi("重新连接", "Reconnect")) }
+                }
+            }
         }
 
         item {
             QuickJumpGrid(
-                onFiles = onNavigateToFiles,
-                onPhotos = onNavigateToPhotos,
-                onDownloads = onNavigateToDownloads,
-                onDsmWeb = onNavigateToDsmWeb
+                isPowerBusy = state.isPowerBusy,
+                online = online,
+                showWake = state.isOffline || state.shutdownRequested,
+                wakeEnabled = state.isOffline,
+                onWake = onWake,
+                onSchedule = onSchedule,
+                onDsmWeb = onNavigateToDsmWeb,
+                onNetworkControl = onOpenNetworkControl,
+                onRequestReboot = { pendingPowerConfirm = NasPowerConfirm.REBOOT },
+                onRequestShutdown = { pendingPowerConfirm = NasPowerConfirm.SHUTDOWN }
             )
         }
 
-        if (data.volumes.isNotEmpty()) {
+        if (online && data != null && data.volumes.isNotEmpty()) {
             item {
                 Text(
-                    "存储空间",
+                    bi("存储空间", "Storage Volumes"),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -110,10 +163,10 @@ fun DashboardScreen(
             }
         }
 
-        if (data.disks.isNotEmpty()) {
+        if (online && data != null && data.disks.isNotEmpty()) {
             item {
                 Text(
-                    "硬盘健康",
+                    bi("硬盘健康", "Drive Health"),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -122,6 +175,54 @@ fun DashboardScreen(
                 DiskCard(disk = data.disks[index])
             }
         }
+    }
+
+    pendingPowerConfirm?.let { action ->
+        val isReboot = action == NasPowerConfirm.REBOOT
+        val remoteShutdown = !isReboot && routeMode == RouteMode.EASYTIER
+        AlertDialog(
+            onDismissRequest = { pendingPowerConfirm = null },
+            title = {
+                Text(
+                    if (isReboot) bi("确认重启群晖？", "Reboot Synology NAS?")
+                    else if (remoteShutdown) bi("通过 EasyTier 远程关机？", "Shut down over EasyTier?")
+                    else bi("确认关闭群晖？", "Shut Down Synology NAS?")
+                )
+            },
+            text = {
+                Text(
+                    if (isReboot) {
+                        bi(
+                            "重启将断开当前连接与正在进行的传输任务，约需 2-3 分钟恢复服务。",
+                            "Rebooting disconnects active sessions and transfers. The NAS takes 2-3 minutes to come back online."
+                        )
+                    } else if (remoteShutdown) {
+                        bi(
+                            "关机后 EasyTier 会断开。想用手机点「开机」，得先连回 NAS 所在的局域网。已设置的定时开机仍会执行。",
+                            "Shutting down disconnects EasyTier. To use Power On from your phone, reconnect to the NAS’s local network first. Any startup schedule you already set still applies."
+                        )
+                    } else {
+                        bi(
+                            "关机会中断传输和 EasyTier 连接。重新开机可用已设置的 NAS 电源计划、同一局域网的网络唤醒，或机身电源键。",
+                            "Shutdown stops transfers and EasyTier. To start again, use a NAS power schedule, Wake-on-LAN from the same LAN, or the physical power button."
+                        )
+                    }
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    pendingPowerConfirm = null
+                    if (isReboot) viewModel.rebootNas() else viewModel.shutdownNas()
+                }) {
+                    Text(if (isReboot) bi("确认重启", "Reboot") else bi("确认关机", "Shut Down"))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingPowerConfirm = null }) {
+                    Text(bi("取消", "Cancel"))
+                }
+            }
+        )
     }
 }
 
@@ -164,7 +265,7 @@ private fun SummaryCard(summary: SystemSummary, onRefresh: () -> Unit) {
                     )
                 }
                 IconButton(onClick = onRefresh) {
-                    Icon(Icons.Outlined.Refresh, contentDescription = "刷新")
+                    Icon(Icons.Outlined.Refresh, contentDescription = bi("刷新", "Refresh"))
                 }
             }
             Spacer(Modifier.height(12.dp))
@@ -172,12 +273,12 @@ private fun SummaryCard(summary: SystemSummary, onRefresh: () -> Unit) {
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                MetricPill("运行 ${summary.uptime}", Modifier.weight(1f))
+                MetricPill(bi("运行 ", "Uptime ") + summary.uptime, Modifier.weight(1f))
                 if (summary.sysTempC > 0) {
-                    MetricPill("温度 ${summary.sysTempC}°C")
+                    MetricPill(bi("温度 ", "Temp ") + "${summary.sysTempC}°C")
                 }
                 if (summary.ramMb > 0) {
-                    MetricPill("内存 ${summary.ramMb / 1024} GB")
+                    MetricPill(bi("内存 ", "RAM ") + "${summary.ramMb / 1024} GB")
                 }
             }
         }
@@ -206,8 +307,8 @@ private fun UtilizationRow(util: UtilizationSnapshot) {
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            GaugeCard("CPU 负载", util.cpuPercent, Modifier.weight(1f))
-            GaugeCard("内存占用", util.ramPercent, Modifier.weight(1f))
+            GaugeCard(bi("CPU 负载", "CPU Load"), util.cpuPercent, Modifier.weight(1f))
+            GaugeCard(bi("内存占用", "Memory Usage"), util.ramPercent, Modifier.weight(1f))
         }
         Card(
             modifier = Modifier.fillMaxWidth(),
@@ -221,12 +322,12 @@ private fun UtilizationRow(util: UtilizationSnapshot) {
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    "实时下载  ↓ ${DsmFormatters.formatSpeed(util.rxBytesPerSec)}",
+                    bi("实时下载  ↓ ", "Download  ↓ ") + DsmFormatters.formatSpeed(util.rxBytesPerSec),
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Medium
                 )
                 Text(
-                    "实时上传  ↑ ${DsmFormatters.formatSpeed(util.txBytesPerSec)}",
+                    bi("实时上传  ↑ ", "Upload  ↑ ") + DsmFormatters.formatSpeed(util.txBytesPerSec),
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Medium
                 )
@@ -273,25 +374,61 @@ private fun GaugeCard(title: String, percent: Int, modifier: Modifier = Modifier
 
 @Composable
 private fun QuickJumpGrid(
-    onFiles: () -> Unit,
-    onPhotos: () -> Unit,
-    onDownloads: () -> Unit,
-    onDsmWeb: () -> Unit
+    isPowerBusy: Boolean,
+    online: Boolean,
+    showWake: Boolean,
+    wakeEnabled: Boolean,
+    onWake: () -> Unit,
+    onSchedule: () -> Unit,
+    onDsmWeb: () -> Unit,
+    onNetworkControl: () -> Unit,
+    onRequestReboot: () -> Unit,
+    onRequestShutdown: () -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            "功能入口",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold
-        )
+        Text(bi("NAS 控制", "NAS Control"), style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold)
+        FilledTonalButton(
+            onClick = onSchedule,
+            enabled = online && !isPowerBusy,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+            shape = RoundedCornerShape(14.dp)
+        ) {
+            Icon(Icons.Outlined.Schedule, contentDescription = null)
+            Spacer(Modifier.width(8.dp))
+            Text(bi("定时开关机", "Power schedule"), style = MaterialTheme.typography.titleMedium)
+        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            QuickActionTile("文件", Icons.Outlined.Folder, onFiles, Modifier.weight(1f))
-            QuickActionTile("相册", Icons.Outlined.PhotoLibrary, onPhotos, Modifier.weight(1f))
-            QuickActionTile("传输", Icons.Outlined.SwapVert, onDownloads, Modifier.weight(1f))
-            QuickActionTile("工作台", Icons.Outlined.Web, onDsmWeb, Modifier.weight(1f))
+            QuickActionTile(
+                label = bi("工作台", "DSM Web"),
+                icon = Icons.Outlined.Web,
+                onClick = onDsmWeb,
+                modifier = Modifier.weight(1f)
+            )
+            QuickActionTile(
+                label = bi("网络调度", "Network"),
+                icon = Icons.Outlined.Tune,
+                onClick = onNetworkControl,
+                modifier = Modifier.weight(1f)
+            )
+            QuickActionTile(
+                label = bi("重启", "Reboot"),
+                icon = Icons.Outlined.RestartAlt,
+                enabled = online && !isPowerBusy,
+                onClick = onRequestReboot,
+                modifier = Modifier.weight(1f)
+            )
+            QuickActionTile(
+                label = if (showWake) bi("开机", "Power On") else bi("关机", "Shut Down"),
+                icon = Icons.Outlined.PowerSettingsNew,
+                enabled = !isPowerBusy && (if (showWake) wakeEnabled else online),
+                tint = if (showWake) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                onClick = if (showWake) onWake else onRequestShutdown,
+                modifier = Modifier.weight(1f)
+            )
         }
     }
 }
@@ -301,10 +438,13 @@ private fun QuickActionTile(
     label: String,
     icon: ImageVector,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    tint: Color = MaterialTheme.colorScheme.primary
 ) {
     Card(
         onClick = onClick,
+        enabled = enabled,
         modifier = modifier,
         shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
@@ -315,7 +455,7 @@ private fun QuickActionTile(
                 .padding(vertical = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Icon(icon, contentDescription = label, tint = MaterialTheme.colorScheme.primary)
+            Icon(icon, contentDescription = label, tint = if (enabled) tint else MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(6.dp))
             Text(label, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Medium)
         }
@@ -353,7 +493,7 @@ private fun VolumeCard(volume: StorageVolume) {
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                "状态: ${volume.status} · 已用 ${(volume.usageRatio * 100).toInt()}%",
+                bi("状态: ${volume.status} · 已用 ${(volume.usageRatio * 100).toInt()}%", "Status: ${volume.status} · Used ${(volume.usageRatio * 100).toInt()}%"),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

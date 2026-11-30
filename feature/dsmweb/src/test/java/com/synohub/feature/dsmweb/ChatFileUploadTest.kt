@@ -10,8 +10,11 @@ import kotlinx.coroutines.runBlocking
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MultipartReader
 import okhttp3.OkHttpClient
+import okhttp3.Request
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okio.Buffer
+import java.security.MessageDigest
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -43,7 +46,7 @@ class ChatFileUploadTest {
             server.enqueue(MockResponse().setBody("""{"success":true,"data":{"sid":"fixture"}}"""))
             val fixtures = listOf(
                 Triple("报价.pdf", "application/pdf", "%PDF-1.5\n".toByteArray()),
-                Triple("相册.png", "image/png", byteArrayOf(-119, 80, 78, 71, 13, 10, 26, 10))
+                Triple("相册.png", "image/png", originalPng())
             )
             fixtures.forEach { _ -> server.enqueue(MockResponse().setBody("""{"success":true,"data":{"post_id":12}}""")) }
             server.start()
@@ -84,6 +87,44 @@ class ChatFileUploadTest {
                 assertEquals(mapOf("type" to "file", "message" to ""), fields)
             }
             assertEquals(3, server.requestCount)
+        }
+    }
+
+    private fun originalPng() = checkNotNull(javaClass.getResourceAsStream("/chat-original-fixture.png")).use { it.readBytes() }
+
+    @Test fun savingTheOriginalUsesGetNotThumbnailAndReturnsTheUploadedPngUnchanged() = runBlocking {
+        val original = originalPng()
+        val expected = "bc227395884e70cc236ffa83ee865d5c0513572f19dc47c94f48d80431805038"
+        fun sha256(data: ByteArray) = MessageDigest.getInstance("SHA-256").digest(data).joinToString("") { "%02x".format(it) }
+        assertEquals(expected, sha256(original))
+        assertTrue(original.toString(Charsets.ISO_8859_1).contains("preserve pixels, alpha and textual metadata"))
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody("""{"success":true,"data":{"sid":"fixture"}}"""))
+            server.enqueue(MockResponse().setBody("""{"success":true,"data":{"post_id":12}}"""))
+            server.start()
+            val repository = repository(server)
+            repository.sendFileMessage(42, "原图.png", "image/png", original.size.toLong()) { original.inputStream() }
+            server.takeRequest()
+            val upload = server.takeRequest()
+            val boundary = upload.getHeader("Content-Type")!!.substringAfter("boundary=")
+            var uploaded = byteArrayOf()
+            MultipartReader(upload.body, boundary).use { reader ->
+                while (true) {
+                    val part = reader.nextPart() ?: break
+                    if ("filename=" in part.headers["Content-Disposition"].orEmpty()) uploaded = part.body.readByteArray()
+                }
+            }
+            assertEquals(expected, sha256(uploaded))
+            server.enqueue(MockResponse().setHeader("Content-Type", "image/png").setBody(Buffer().write(uploaded)))
+            val base = server.url("/").toString().trimEnd('/')
+            val request = Request.Builder().url(repository.buildFileDownloadUrl(12, base)).build()
+            assertEquals("thumbnail", repository.buildFileThumbUrl(12, base, true).toHttpUrl().queryParameter("method"))
+            OkHttpClient().newCall(request).execute().use { response -> assertEquals(expected, sha256(response.body!!.bytes())) }
+            val download = server.takeRequest().requestUrl!!
+            assertEquals("SYNO.Chat.Post.File", download.queryParameter("api"))
+            assertEquals("get", download.queryParameter("method"))
+            assertEquals("12", download.queryParameter("post_id"))
+            assertEquals("fixture", download.queryParameter("_sid"))
         }
     }
 

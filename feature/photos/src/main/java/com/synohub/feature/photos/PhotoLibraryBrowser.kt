@@ -337,7 +337,7 @@ fun PhotoLibraryBrowser(viewModel: PhotosViewModel, space: PhotoSpace, baseUrl: 
                                         )
                                 ) {
                                     AsyncImage(
-                                        model = viewModel.thumbUrl(item, false, baseUrl),
+                                        model = viewModel.thumbnailModel(item, false, baseUrl),
                                         imageLoader = imageLoader,
                                         contentDescription = item.filename,
                                         contentScale = ContentScale.Crop,
@@ -451,7 +451,7 @@ fun PhotoLibraryBrowser(viewModel: PhotosViewModel, space: PhotoSpace, baseUrl: 
                                     supportingContent = { Text("${item.dateGroupLabel()} · ${if (item.isVideo) "视频" else "照片"}") },
                                     leadingContent = {
                                         AsyncImage(
-                                            model = viewModel.thumbUrl(item, false, baseUrl),
+                                            model = viewModel.thumbnailModel(item, false, baseUrl),
                                             imageLoader = imageLoader,
                                             contentDescription = null,
                                             contentScale = ContentScale.Crop,

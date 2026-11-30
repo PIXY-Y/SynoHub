@@ -7,6 +7,7 @@ import com.synohub.core.dsm.DsmSessionManager
 import com.synohub.core.dsm.ProfileRepository
 import com.synohub.core.dsm.ServerProfile
 import com.synohub.core.dsm.TransferManager
+import com.synohub.core.player.VideoPosterModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -16,6 +17,7 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import okhttp3.OkHttpClient
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -79,6 +81,31 @@ class PhotosSafetyTest {
             baseUrlProvider = { "http://${server.hostName}:${server.port}" },
             httpClientProvider = { okClient }
         )
+    }
+
+    @Test
+    fun `only eligible owned videos build a poster from the original stream`() {
+        MockWebServer().use { server ->
+            val client = buildClient(server)
+            val repo = PhotosRepository(client)
+            val base = server.url("/").toString().removeSuffix("/")
+            val owned = PhotoItem(7,"holiday.mp4",1234,300,"video","thumb-v2",5,PhotoSpace.SHARED,unitId=91)
+            // No Download endpoint: any attempt to build an original URL on these paths fails the test.
+            client.apiRegistry.loadFromJson("""{"success":true,"data":{"SYNO.FotoTeam.Thumbnail":{"path":"entry.cgi","maxVersion":2}}}""")
+            for (item in listOf(owned.copy(receivedAlbum=true,albumId=40),
+                owned.copy(receivedAlbum=true,allowDownload=false,albumId=40),owned.copy(allowDownload=false),owned.copy(type="photo"))) {
+                val thumb = (repo.thumbnailModel(item,false,base) as String).toHttpUrl()
+                assertEquals("SYNO.FotoTeam.Thumbnail",thumb.queryParameter("api"))
+                assertEquals(item.albumId?.toString(),thumb.queryParameter("album_id"))
+            }
+            client.apiRegistry.loadFromJson("""{"success":true,"data":{"SYNO.FotoTeam.Download":{"path":"entry.cgi","maxVersion":2},"SYNO.FotoTeam.Thumbnail":{"path":"entry.cgi","maxVersion":2}}}""")
+            val model = repo.thumbnailModel(owned,false,base) as VideoPosterModel
+            assertEquals("SYNO.FotoTeam.Download",model.streamUrl.toHttpUrl().queryParameter("api"))
+            assertEquals("[91]",model.streamUrl.toHttpUrl().queryParameter("unit_id"))
+            assertEquals("SYNO.FotoTeam.Thumbnail",model.serverThumbnail!!.toHttpUrl().queryParameter("api"))
+            assertEquals(1234L,model.sizeBytes)
+            assertEquals("thumb-v2",model.revision)
+        }
     }
 
     @Test
