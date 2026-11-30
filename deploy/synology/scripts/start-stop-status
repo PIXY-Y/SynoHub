@@ -1,0 +1,43 @@
+#!/bin/sh
+set -eu
+umask 077
+home=${SYNOPKG_PKGVAR:?}
+core=${SYNOPKG_PKGDEST:?}/bin/easytier-core
+pidfile="$home/easytier.pid"
+running() {
+    [ -r "$pidfile" ] && IFS= read -r pid < "$pidfile" || return 1
+    case "$pid" in ''|*[!0-9]*) return 1;; esac
+    [ "$(readlink "/proc/$pid/exe" 2>/dev/null)" = "$(readlink -f "$core")" ]
+}
+case "${1:-}" in
+    start)
+        if running; then exit 0; fi
+        "$SYNOPKG_PKGDEST/bin/init-config.sh" "$home"
+        cd "$home"
+        # 2.6.4's default RPC address is 0.0.0.0. Specify an IPv4 loopback
+        # address explicitly; port zero selects a free local management port.
+        # The core prints its config (including credentials) to stdout at boot.
+        HOME="$home" "$core" --config-file "$home/server.toml" \
+            --rpc-portal 127.0.0.1:0 --console-log-level error \
+            </dev/null >/dev/null 2>"$home/core-error.log" &
+        echo "$!" > "$pidfile"
+        sleep 1
+        if ! running; then
+            rm -f "$pidfile"
+            echo "EasyTier failed to start; see the package log." >&2
+            exit 1
+        fi
+        ;;
+    stop)
+        if running; then
+            kill "$pid"
+            i=0
+            while running && [ "$i" -lt 10 ]; do sleep 1; i=$((i+1)); done
+            if running; then echo "EasyTier did not stop" >&2; exit 1; fi
+        fi
+        rm -f "$pidfile"
+        ;;
+    status) running || exit 3;;
+    log) printf '%s\n' "$home/core-error.log";;
+    *) echo "Usage: $0 {start|stop|status|log}" >&2; exit 1;;
+esac

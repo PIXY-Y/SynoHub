@@ -1,0 +1,425 @@
+package com.synohub.feature.photos
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.grid.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil.ImageLoader
+import coil.compose.AsyncImage
+import com.synohub.core.dsm.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
+
+internal enum class DiscoveryCategory(val title: String, val browse: String, val filter: String? = null) {
+    PEOPLE("人物", "Person", "person_id"),
+    CONCEPTS("主题", "Concept", "concept_id"),
+    PLACES("地点", "Geocoding", "geocoding_id"),
+    TAGS("标签", "GeneralTag", "general_tag_id"),
+    VIDEOS("视频", "Item"),
+    RECENT("最近添加", "RecentlyAdded"), SIMILAR("相似照片", "SimilarItem"), MAP("地点地图", "Item")
+}
+
+private val DiscoveryCategory.icon: ImageVector get() = when (this) {
+    DiscoveryCategory.PEOPLE -> Icons.Outlined.People
+    DiscoveryCategory.CONCEPTS -> Icons.Outlined.AutoAwesome
+    DiscoveryCategory.PLACES -> Icons.Outlined.Place
+    DiscoveryCategory.TAGS -> Icons.Outlined.Label
+    DiscoveryCategory.VIDEOS -> Icons.Outlined.Videocam
+    DiscoveryCategory.RECENT -> Icons.Outlined.Schedule
+    DiscoveryCategory.SIMILAR -> Icons.Outlined.Collections
+    DiscoveryCategory.MAP -> Icons.Outlined.Map
+}
+
+internal data class DiscoveryGroup(val id: Long, val title: String, val count: Int?, val coverId: Long?, val coverType: String, val cacheKey: String,
+    val name: String, val visible: Boolean)
+
+internal fun parseDiscoveryGroups(data: JsonObject, kind: DiscoveryCategory): List<DiscoveryGroup> {
+    val rows = data.arr("list") ?: error("Photos 未返回分类列表")
+    return rows.map { element ->
+        val row = element as? JsonObject ?: error("Photos 返回了无效的分类")
+        val id = row.longVal("id").takeIf { it > 0 } ?: error("Photos 未返回分类编号")
+        val name = row.str("name").ifBlank {
+            if (kind == DiscoveryCategory.PLACES) listOf("country", "first_level", "second_level")
+                .map { row.str(it) }.filter { it.isNotBlank() }.distinct().joinToString(" · ") else ""
+        }.ifBlank { if (kind == DiscoveryCategory.PEOPLE) "未命名人物 #$id" else "${kind.title} #$id" }
+        val thumb = row.obj("additional")?.obj("thumbnail")
+        val unitId = thumb?.longVal("unit_id")?.takeIf { it > 0 }
+        DiscoveryGroup(id, name, row.intVal("item_count", -1).takeIf { it >= 0 },
+            unitId ?: id.takeIf { !thumb.isNullOrEmpty() },
+            if (unitId != null) "unit" else kind.filter!!.removeSuffix("_id"), thumb?.str("cache_key").orEmpty(),
+            row.str("name"), row.boolVal(if (kind == DiscoveryCategory.PEOPLE) "show" else "visibility", true))
+    }
+}
+
+internal data class DiscoveryRequest(val api: String, val version: Int, val params: Map<String, String>)
+
+internal fun discoveryRequest(space: PhotoSpace, kind: DiscoveryCategory, groupId: Long?, offset: Int, limit: Int,
+    showHidden: Boolean = false): DiscoveryRequest {
+    require(offset >= 0 && limit > 0)
+    require(groupId == null || (groupId > 0 && kind.filter != null))
+    val groups = kind.filter != null && groupId == null
+    val endpoint = if (groupId != null) "Item" else kind.browse
+    val version = when (endpoint) {
+        "Item" -> 7
+        "RecentlyAdded" -> 6
+        "Person" -> 2
+        else -> 1
+    }
+    return DiscoveryRequest("${space.apiPrefix}.Browse.$endpoint", version, buildMap {
+        put("offset", offset.toString())
+        put("limit", limit.toString())
+        put("additional", if (groups) """["thumbnail"]""" else """["thumbnail","video_meta"]""")
+        if (groupId != null) put(kind.filter!!, groupId.toString())
+        if (groups && kind == DiscoveryCategory.PEOPLE) put("show_more", "true")
+        if (groups && (kind == DiscoveryCategory.PEOPLE || kind == DiscoveryCategory.CONCEPTS)) put("show_hidden", showHidden.toString())
+        if (kind == DiscoveryCategory.VIDEOS) put("type", "video")
+    })
+}
+
+private val DiscoveryCategory.serverId: String get() = filter?.removeSuffix("_id") ?: when (this) {
+    DiscoveryCategory.VIDEOS -> "video"; DiscoveryCategory.SIMILAR -> "similar"; DiscoveryCategory.MAP -> "map"; else -> "recently_added"
+}
+
+internal fun discoveryCategoryIds(data: JsonObject): List<String> =
+    (data.arr("list") ?: error("Photos 未返回自动相册类别")).mapNotNull { (it as? JsonObject)?.str("id")?.takeIf(String::isNotEmpty) }.distinct()
+
+internal sealed interface DiscoveryEdit {
+    data class Rename(val group: DiscoveryGroup, val name: String) : DiscoveryEdit
+    data class Merge(val source: DiscoveryGroup, val target: DiscoveryGroup) : DiscoveryEdit
+    data class Visibility(val group: DiscoveryGroup) : DiscoveryEdit
+}
+
+internal data class DiscoveryWrite(val api: String, val method: String, val version: Int, val params: Map<String, String>)
+internal fun discoveryWrite(space: PhotoSpace, category: DiscoveryCategory, edit: DiscoveryEdit): DiscoveryWrite {
+    val api = "${space.apiPrefix}.Browse.${category.browse}"
+    return when (edit) {
+        is DiscoveryEdit.Rename -> {
+            require(category == DiscoveryCategory.PEOPLE && edit.name.isNotBlank())
+            DiscoveryWrite(api, "set", 1, mapOf("id" to edit.group.id.toString(), "name" to edit.name.trim()))
+        }
+        is DiscoveryEdit.Merge -> {
+            require(category == DiscoveryCategory.PEOPLE && edit.source.id != edit.target.id)
+            DiscoveryWrite(api, "merge", 2, mapOf("target_id" to edit.target.id.toString(), "merged_id" to "[${edit.source.id}]", "name" to edit.target.name))
+        }
+        is DiscoveryEdit.Visibility -> when (category) {
+            DiscoveryCategory.PEOPLE -> DiscoveryWrite(api, "show", 1, mapOf("id" to "[${edit.group.id}]", "show" to (!edit.group.visible).toString()))
+            DiscoveryCategory.CONCEPTS -> DiscoveryWrite(api, "set_visibility", 2, mapOf("id" to "[${edit.group.id}]", "visibility" to (!edit.group.visible).toString()))
+            else -> error("此分类没有显隐设置")
+        }
+    }
+}
+
+private suspend fun PhotosRepository.discoveryPage(req: DiscoveryRequest) =
+    client.get(api = req.api, preferredVersion = req.version, method = "list", params = req.params)
+
+internal fun discoveryError(failure: Exception, space: PhotoSpace, kind: DiscoveryCategory): String =
+    when ((failure as? DsmException)?.code) {
+        105, 126, 160, 800, 801, 803, 804, 805 -> "当前账号没有访问${space.label}「${kind.title}」的权限。"
+        102, 103, 104 -> "此 Photos 版本未提供「${kind.title}」接口。"
+        901, 902 -> "Photos 正在处理人脸，请稍后刷新。"
+        else -> failure.message ?: "加载${kind.title}失败"
+    }
+
+@Composable
+fun PhotoDiscovery(viewModel: PhotosViewModel, space: PhotoSpace, baseUrl: String, imageLoader: ImageLoader, onOpenItem: (List<PhotoItem>, Int) -> Unit) {
+    key(space, baseUrl) {
+        var kind by rememberSaveable { mutableStateOf<DiscoveryCategory?>(null) }
+        var groupId by rememberSaveable { mutableStateOf<Long?>(null) }
+        var groupTitle by rememberSaveable { mutableStateOf("") }
+        val up = { if (groupId != null) { groupId = null; groupTitle = "" } else kind = null }
+        BackHandler(enabled = kind != null) { up() }
+        val category = kind
+        if (category == null) {
+            var featured by remember { mutableStateOf<List<String>?>(null) }
+            var categoryError by remember { mutableStateOf<String?>(null) }
+            LaunchedEffect(viewModel) {
+                val client = viewModel.repository.client
+                if (client.isApiAvailable("SYNO.Foto.Browse.Category")) {
+                    try { featured = discoveryCategoryIds(client.get("SYNO.Foto.Browse.Category", 1, "get")) }
+                    catch (e: CancellationException) { throw e }
+                    catch (e: Exception) { categoryError = "NAS 自动相册首页设置未载入，以下按空间接口显示。" }
+                }
+            }
+            val choices = DiscoveryCategory.entries.sortedBy {
+                featured?.indexOf(it.serverId)?.takeIf { i -> i >= 0 } ?: Int.MAX_VALUE
+            }
+            LazyVerticalGrid(GridCells.Fixed(2), contentPadding = PaddingValues(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                categoryError?.let { msg -> item(span = { GridItemSpan(maxLineSpan) }) { Text(msg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) } }
+                items(choices) { choice ->
+                    val available = viewModel.repository.client.isApiAvailable("${space.apiPrefix}.Browse.${choice.browse}")
+                    Card(
+                        onClick = { kind = choice },
+                        enabled = available,
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                modifier = Modifier.size(42.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(choice.icon, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                                }
+                            }
+                            Text(choice.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            val subtitle = if (!available) "此空间未提供" else if (choice == DiscoveryCategory.MAP) "离线底图"
+                                else if (featured?.contains(choice.serverId) == false) "未列入 NAS 首页" else "点击浏览"
+                            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+        } else {
+            Column(Modifier.fillMaxSize()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = up) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回上一级") }
+                    Text(
+                        if (groupId == null) category.title else groupTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                key(category, groupId) {
+                    val repo = viewModel.repository
+                    val selectedGroup = groupId
+                    if (category == DiscoveryCategory.MAP) PhotoPlacesMap(viewModel, space, onOpenItem)
+                    else if (category == DiscoveryCategory.SIMILAR) PhotoSimilarStacks(viewModel, space, baseUrl, imageLoader, onOpenItem)
+                    else if (category.filter != null && selectedGroup == null) {
+                        val empty = when (category) {
+                            DiscoveryCategory.PEOPLE -> "此空间尚无人脸识别结果"
+                            DiscoveryCategory.CONCEPTS -> "此空间尚无主题识别结果"
+                            else -> "此空间暂无${category.title}"
+                        }
+                        DiscoveryGroupsManager(repo, space, category) { showHidden, revision, mergeSource, selectTarget, menu ->
+                            key(showHidden, revision) {
+                                DiscoveryGrid(2, space, category, empty, { g: DiscoveryGroup -> g.id }, { offset, limit ->
+                                    parseDiscoveryGroups(repo.discoveryPage(discoveryRequest(space, category, null, offset, limit, showHidden)), category)
+                                }) { _, _, group ->
+                                    Card(
+                                        onClick = {
+                                            if (mergeSource != null) selectTarget(group) else { groupId = group.id; groupTitle = group.title }
+                                        },
+                                        shape = RoundedCornerShape(16.dp),
+                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+                                    ) {
+                                        Column {
+                                            Box(
+                                                Modifier
+                                                    .fillMaxWidth()
+                                                    .aspectRatio(1.3f)
+                                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(category.icon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(30.dp))
+                                                val cover = group.coverId
+                                                if (cover != null && repo.client.isApiAvailable("${space.apiPrefix}.Thumbnail")) {
+                                                    val url = repo.client.buildDirectUrl("${space.apiPrefix}.Thumbnail", 2, "get",
+                                                        buildMap {
+                                                            put("id", cover.toString()); put("type", group.coverType); put("size", "sm")
+                                                            if (group.cacheKey.isNotBlank()) put("cache_key", group.cacheKey)
+                                                        }, baseUrl)
+                                                    AsyncImage(url, null, imageLoader = imageLoader, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                                }
+                                                if (!group.visible) {
+                                                    Surface(
+                                                        color = Color.Black.copy(alpha = 0.6f),
+                                                        shape = RoundedCornerShape(999.dp),
+                                                        modifier = Modifier.align(Alignment.TopStart).padding(8.dp)
+                                                    ) {
+                                                        Text("已隐藏", color = Color.White, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
+                                                    }
+                                                }
+                                            }
+                                            Row(Modifier.padding(start = 10.dp, end = 2.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                Column(Modifier.weight(1f)) {
+                                                    Text(group.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                    group.count?.let {
+                                                        Text("$it 项", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                    }
+                                                }
+                                                menu(group)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        DiscoveryGrid(3, space, category, "此分类暂无媒体", { photo: PhotoItem -> photo.id }, { offset, limit ->
+                            val page = repo.discoveryPage(discoveryRequest(space, category, selectedGroup, offset, limit))
+                            check(page.arr("list") != null) { "Photos 未返回媒体列表" }
+                            parsePhotoItems(page, space)
+                        }) { rows, index, photo ->
+                            Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(4.dp)).clickable { onOpenItem(rows, index) }) {
+                                AsyncImage(viewModel.thumbUrl(photo, false, baseUrl), photo.filename, imageLoader = imageLoader,
+                                    contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                if (photo.isVideo) Surface(
+                                    color = Color.Black.copy(alpha = 0.65f),
+                                    shape = RoundedCornerShape(999.dp),
+                                    modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp)
+                                ) {
+                                    Icon(Icons.Outlined.PlayCircle, "视频", tint = Color.White, modifier = Modifier.padding(3.dp).size(14.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DiscoveryGroupsManager(
+    repo: PhotosRepository, space: PhotoSpace, kind: DiscoveryCategory,
+    content: @Composable (showHidden: Boolean, revision: Int, mergeSource: DiscoveryGroup?,
+        selectTarget: (DiscoveryGroup) -> Unit, menu: @Composable (DiscoveryGroup) -> Unit) -> Unit
+) {
+    val managed = kind == DiscoveryCategory.PEOPLE || kind == DiscoveryCategory.CONCEPTS
+    var showHidden by rememberSaveable { mutableStateOf(false) }
+    var revision by remember { mutableIntStateOf(0) }
+    var source by remember { mutableStateOf<DiscoveryGroup?>(null) }
+    var edit by remember { mutableStateOf<DiscoveryEdit?>(null) }
+    var failure by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    if (managed) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically) {
+            Text(if (source != null) "选择要保留的目标人物" else "包含已隐藏的${kind.title}")
+            if (source != null) TextButton(onClick = { source = null }) { Text("取消合并") }
+            else Switch(checked = showHidden, onCheckedChange = { showHidden = it })
+        }
+    }
+    content(showHidden, revision, source, { target ->
+        val from = source
+        if (from != null && target.id != from.id) {
+            edit = DiscoveryEdit.Merge(from, target)
+            failure = null
+        }
+    }) { group ->
+        if (managed && source == null) {
+            var menuOpen by remember(group.id) { mutableStateOf(false) }
+            Box {
+                IconButton(onClick = { menuOpen = true }) { Icon(Icons.Outlined.MoreVert, "管理${group.title}") }
+                DropdownMenu(menuOpen, onDismissRequest = { menuOpen = false }) {
+                    if (kind == DiscoveryCategory.PEOPLE) {
+                        DropdownMenuItem(text = { Text("人物命名") }, onClick = {
+                            edit = DiscoveryEdit.Rename(group, group.name); failure = null; menuOpen = false
+                        })
+                        DropdownMenuItem(text = { Text("合并到其他人物") }, onClick = { source = group; menuOpen = false })
+                    }
+                    DropdownMenuItem(text = { Text(if (group.visible) "隐藏" else "恢复显示") }, onClick = {
+                        edit = DiscoveryEdit.Visibility(group); failure = null; menuOpen = false
+                    })
+                }
+            }
+        }
+    }
+    val change = edit ?: return
+    val action = when (change) {
+        is DiscoveryEdit.Rename -> "人物命名"
+        is DiscoveryEdit.Merge -> "合并人物"
+        is DiscoveryEdit.Visibility -> if (change.group.visible) "隐藏${kind.title}" else "恢复显示"
+    }
+    AlertDialog(onDismissRequest = { if (!busy) edit = null }, title = { Text(action) }, text = {
+        Column {
+            when (change) {
+                is DiscoveryEdit.Rename -> OutlinedTextField(value = change.name, onValueChange = { edit = change.copy(name = it) },
+                    singleLine = true, label = { Text("姓名") }, enabled = !busy)
+                is DiscoveryEdit.Merge -> Text("将「${change.source.title}」合并到「${change.target.title}」？两组照片将归入目标人物。")
+                is DiscoveryEdit.Visibility -> Text(if (change.group.visible)
+                    "隐藏「${change.group.title}」？照片仍会保留，可以在“包含已隐藏的${kind.title}”中恢复。"
+                    else "重新显示「${change.group.title}」？")
+            }
+            failure?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        }
+    }, confirmButton = {
+        TextButton(enabled = !busy && (change !is DiscoveryEdit.Rename || change.name.isNotBlank()), onClick = {
+            busy = true; failure = null
+            scope.launch {
+                try {
+                    val write = discoveryWrite(space, kind, change)
+                    repo.client.post(write.api, write.version, write.method, write.params)
+                    edit = null; source = null; revision++
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    failure = discoveryError(e, space, kind)
+                } finally { busy = false }
+            }
+        }) { Text(if (busy) "正在保存…" else "确认") }
+    }, dismissButton = { TextButton(enabled = !busy, onClick = { edit = null }) { Text("取消") } })
+}
+
+@Composable
+internal fun <T> DiscoveryGrid(columns: Int, space: PhotoSpace, category: DiscoveryCategory, empty: String, id: (T) -> Long,
+    load: suspend (offset: Int, limit: Int) -> List<T>, cell: @Composable (List<T>, Int, T) -> Unit) {
+    val pageSize = 48
+    var rows by remember { mutableStateOf(emptyList<T>()) }
+    var offset by remember { mutableIntStateOf(0) }
+    var next by remember { mutableIntStateOf(0) }
+    var retry by remember { mutableIntStateOf(0) }
+    var more by remember { mutableStateOf(false) }
+    var loading by remember { mutableStateOf(true) }
+    var failure by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(offset, retry) {
+        loading = true; failure = null
+        try {
+            val result = load(offset, pageSize)
+            rows = (rows + result).distinctBy(id)
+            next = offset + result.size
+            more = result.size >= pageSize
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            failure = discoveryError(e, space, category)
+        } finally {
+            loading = false
+        }
+    }
+    LazyVerticalGrid(GridCells.Fixed(columns), contentPadding = PaddingValues(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        itemsIndexed(rows, key = { _, entry -> id(entry) }) { index, entry -> cell(rows, index, entry) }
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Column(Modifier.fillMaxWidth().padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                when {
+                    loading -> CircularProgressIndicator(Modifier.size(24.dp))
+                    failure != null -> {
+                        Text(failure!!, color = MaterialTheme.colorScheme.error)
+                        TextButton(onClick = { retry++ }) { Text("重试") }
+                    }
+                    rows.isEmpty() -> Text(empty, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    more -> OutlinedButton(onClick = { offset = next }) { Text("加载更多") }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,9 @@
+:root { color-scheme: light dark; font: 17px/1.65 system-ui, sans-serif; }
+body { margin: 0; }
+main { max-width: 36rem; padding: 2rem 1.25rem; margin: auto; }
+header { font-weight: 700; color: #478abe; }
+ol { padding-left: 1.5rem; }
+li { margin-bottom: .7rem; }
+button { padding: .7rem 1.2rem; font: inherit; background: #155478; color: white; border: 0; border-radius: .5rem; cursor: pointer; }
+button:disabled { opacity: .6; }
+#status { font-weight: 600; }

@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+# DSM appvar survives uninstall. Discard just our pairing on a real uninstall;
+# the same hook can also run during upgrade, when the family must stay paired.
+[ "${SYNOPKG_PKG_STATUS:-}" = UNINSTALL ] || exit 0
+cd "${SYNOPKG_PKGVAR:?}"
+rm -f identity server.toml client.toml easytier.pid core-error.log

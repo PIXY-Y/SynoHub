@@ -1,0 +1,205 @@
+package com.synohub.core.dsm
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.FormBody
+import okhttp3.OkHttpClient
+import okhttp3.Request
+
+/**
+ * Owns single-sign-on DSM `sid` and transparent re-authentication when switching routes.
+ */
+class DsmSessionManager(
+    private val profileRepository: ProfileRepository,
+    private val apiRegistry: DsmApiRegistry,
+    private val baseUrlProvider: () -> String,
+    private val httpClientProvider: () -> OkHttpClient
+) {
+    private val mutex = Mutex()
+    private val json = Json { ignoreUnknownKeys = true }
+
+    private val _sid = MutableStateFlow<String?>(null)
+    val sid: StateFlow<String?> = _sid.asStateFlow()
+
+    suspend fun ensureApiRegistry() = withContext(Dispatchers.IO) {
+        if (apiRegistry.isPopulated()) return@withContext
+        val url = "${baseUrlProvider()}/webapi/query.cgi?api=SYNO.API.Info&version=1&method=query&query=all"
+        val request = Request.Builder().url(url).get().build()
+        httpClientProvider().newCall(request).execute().use { resp ->
+            check(resp.isSuccessful) { "获取 SYNO.API.Info 失败: HTTP ${resp.code}" }
+            val body = resp.body?.string() ?: error("SYNO.API.Info 响应为空")
+            apiRegistry.loadFromJson(body)
+        }
+    }
+
+    suspend fun login(
+        profile: ServerProfile,
+        otpCode: String? = null,
+        rememberDevice: Boolean = true
+    ): String = mutex.withLock {
+        apiRegistry.clear()
+        ensureApiRegistry()
+        val authEndpoint = apiRegistry.resolve("SYNO.API.Auth", preferredMaxVersion = 7)
+            ?: ResolvedEndpoint("SYNO.API.Auth", "entry.cgi", 3)
+
+        val account = profile.username.trim()
+        var effectivePassword = profile.password
+        val (newSid, newDid) = try {
+            executeLoginRequest(
+                authEndpoint = authEndpoint,
+                account = account,
+                passwd = effectivePassword,
+                otpCode = otpCode,
+                rememberDevice = rememberDevice,
+                deviceId = profile.deviceId
+            )
+        } catch (ex: DsmException) {
+            val trimmedPassword = effectivePassword.trim()
+            if (ex.code == DsmException.CODE_INVALID_CREDENTIALS &&
+                effectivePassword != trimmedPassword &&
+                trimmedPassword.isNotEmpty()
+            ) {
+                effectivePassword = trimmedPassword
+                executeLoginRequest(
+                    authEndpoint = authEndpoint,
+                    account = account,
+                    passwd = effectivePassword,
+                    otpCode = otpCode,
+                    rememberDevice = rememberDevice,
+                    deviceId = profile.deviceId
+                )
+            } else {
+                throw ex
+            }
+        }
+
+        val updatedProfile = profile.copy(
+            username = account,
+            password = effectivePassword,
+            deviceId = if (!newDid.isNullOrBlank()) newDid else profile.deviceId
+        )
+        profileRepository.save(updatedProfile)
+        _sid.value = newSid
+        newSid
+    }
+
+    private suspend fun executeLoginRequest(
+        authEndpoint: ResolvedEndpoint,
+        account: String,
+        passwd: String,
+        otpCode: String?,
+        rememberDevice: Boolean,
+        deviceId: String
+    ): Pair<String, String?> {
+        val form = FormBody.Builder()
+            .add("api", authEndpoint.api)
+            .add("version", authEndpoint.version.toString())
+            .add("method", "login")
+            .add("account", account)
+            .add("passwd", passwd)
+            .add("session", SESSION_NAME)
+            .add("format", "sid")
+
+        if (!otpCode.isNullOrBlank()) {
+            form.add("otp_code", otpCode.trim())
+            if (rememberDevice) {
+                form.add("enable_device_token", "yes")
+                form.add("device_name", SESSION_NAME)
+            }
+        } else if (deviceId.isNotBlank()) {
+            form.add("device_id", deviceId)
+        }
+
+        val request = Request.Builder()
+            .url("${baseUrlProvider()}/webapi/${authEndpoint.path}")
+            .post(form.build())
+            .build()
+
+        return withContext(Dispatchers.IO) {
+            httpClientProvider().newCall(request).execute().use { resp ->
+                check(resp.isSuccessful) { "登录请求失败: HTTP ${resp.code}" }
+                val raw = resp.body?.string() ?: error("登录响应为空")
+                val root = json.parseToJsonElement(raw).jsonObject
+                if (root["success"]?.jsonPrimitive?.booleanOrNull != true) {
+                    val code = root["error"]?.jsonObject?.get("code")?.jsonPrimitive?.intOrNull ?: 100
+                    throw DsmException.fromCode(code)
+                }
+                val data = root["data"]!!.jsonObject
+                val sidValue = data["sid"]?.jsonPrimitive?.content ?: error("登录响应缺少 sid")
+                val didValue = data["did"]?.jsonPrimitive?.content
+                sidValue to didValue
+            }
+        }
+    }
+
+    suspend fun refreshSession(): String = mutex.withLock {
+        val profile = profileRepository.load()
+            ?: throw IllegalStateException("没有已保存的登录信息")
+        val authEndpoint = apiRegistry.resolve("SYNO.API.Auth", preferredMaxVersion = 7)
+            ?: ResolvedEndpoint("SYNO.API.Auth", "entry.cgi", 3)
+
+        val form = FormBody.Builder()
+            .add("api", authEndpoint.api)
+            .add("version", authEndpoint.version.toString())
+            .add("method", "login")
+            .add("account", profile.username)
+            .add("passwd", profile.password)
+            .add("session", SESSION_NAME)
+            .add("format", "sid")
+
+        if (profile.deviceId.isNotBlank()) {
+            form.add("device_id", profile.deviceId)
+        }
+
+        val request = Request.Builder()
+            .url("${baseUrlProvider()}/webapi/${authEndpoint.path}")
+            .post(form.build())
+            .build()
+
+        val refreshedSid = withContext(Dispatchers.IO) {
+            httpClientProvider().newCall(request).execute().use { resp ->
+                check(resp.isSuccessful) { "刷新会话失败: HTTP ${resp.code}" }
+                val raw = resp.body?.string() ?: error("刷新会话响应为空")
+                val root = json.parseToJsonElement(raw).jsonObject
+                if (root["success"]?.jsonPrimitive?.booleanOrNull != true) {
+                    val code = root["error"]?.jsonObject?.get("code")?.jsonPrimitive?.intOrNull ?: 100
+                    throw DsmException.fromCode(code)
+                }
+                root["data"]!!.jsonObject["sid"]!!.jsonPrimitive.content
+            }
+        }
+        _sid.value = refreshedSid
+        refreshedSid
+    }
+
+    suspend fun logout() = mutex.withLock {
+        val currentSid = _sid.value
+        _sid.value = null
+        if (currentSid != null) {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val authEndpoint = apiRegistry.resolve("SYNO.API.Auth", preferredMaxVersion = 7)
+                        ?: ResolvedEndpoint("SYNO.API.Auth", "entry.cgi", 3)
+                    val url = "${baseUrlProvider()}/webapi/${authEndpoint.path}" +
+                        "?api=${authEndpoint.api}&version=${authEndpoint.version}&method=logout&session=$SESSION_NAME&_sid=$currentSid"
+                    httpClientProvider().newCall(Request.Builder().url(url).get().build()).execute().close()
+                }
+            }
+        }
+        apiRegistry.clear()
+    }
+
+    companion object {
+        const val SESSION_NAME = "SynoHub"
+    }
+}

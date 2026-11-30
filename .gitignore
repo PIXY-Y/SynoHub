@@ -1,0 +1,31 @@
+# Local SDK, build products, Android Studio
+/local.properties
+.gradle/
+.kotlin/
+.idea/
+*.iml
+build/
+.cxx/
+.externalNativeBuild/
+__pycache__/
+
+# Upload installers as Release assets, not as source.
+/releases/
+*.apk
+*.aab
+*.spk
+*.idsig
+
+# Local signing credentials and private NAS pairing exports
+.env
+.env.*
+*.jks
+*.keystore
+key.properties
+keystore.properties
+synohub-pairing*.json
+synohub-config*.json
+!synohub-config.example.json
+client.toml
+server.toml
+*.log

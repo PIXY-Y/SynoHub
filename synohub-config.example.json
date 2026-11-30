@@ -1,0 +1,23 @@
+{
+  "name": "我的群晖",
+  "useHttps": false,
+  "trustSelfSigned": true,
+  "lanHost": "192.0.2.10",
+  "lanPort": 5000,
+  "username": "你的群晖账号",
+  "password": "你的群晖密码",
+  "routePreference": "AUTO",
+  "easyTier": {
+    "enabled": true,
+    "networkName": "你的EasyTier网络名",
+    "networkSecret": "你的EasyTier网络密钥",
+    "nasVirtualIp": "10.126.126.2",
+    "nasPort": 5000,
+    "localForwardPort": 15000,
+    "ipv4": "",
+    "peers": [
+      "tcp://public.easytier.top:11010"
+    ],
+    "extraForwards": []
+  }
+}

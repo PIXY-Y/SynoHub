@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>SynoHub Connect · 手机配对</title>
+<link rel="stylesheet" href="pairing.css">
+<script src="pairing.js" defer></script>
+<main>
+  <header>SynoHub Connect</header>
+  <h1>连接你的手机</h1>
+  <ol>
+    <li>手机连家里的 Wi-Fi，通过群晖局域网 <strong>HTTPS 地址</strong>登录 DSM 管理员账号，打开本页。</li>
+    <li>下载配对文件，打开安卓 SynoHub。在登录页点「高级设置 → 导入文件」，选择 <strong>synohub-pairing.json</strong>。</li>
+    <li>用你自己的 DSM 账号登录，再切到流量，在 SynoHub 中打开一个 NAS 上的文件，验证异地连接。</li>
+  </ol>
+  <button id="download" type="button">下载手机配对文件</button>
+  <p id="status" role="status" aria-live="polite"></p>
+  <p>此文件不含 DSM 密码，但含私网密钥；请只交给受信任的家人，不要贴到群聊或公开仓库。电脑上下载时，需私下传到手机。</p>
+</main>
+</html>

@@ -1,0 +1,17 @@
+SynoHub Connect includes unmodified Linux x86_64 EasyTier executables
+(easytier-core and easytier-cli) from the EasyTier v2.6.4 release.
+SynoHub for Android includes the aarch64 and x86_64 easytier-core
+executables from the same release. They are decompressed with UPX and
+stored as libeasytier_core.so for Android packaging; each runs as a
+separate process, not a linked JNI library. SHA-256 after decompression:
+  arm64-v8a: 354801250afa6482880616a9b18af83ba012b6e331270c4374faf8f7159879e1
+  x86_64:    012c4a856fe95bb215440063f4c9e73727dd87ecdd3e9bba72d3c77593687d0c
+Copyright EasyTier contributors. License: GNU LGPL version 3; see
+EasyTier-LICENSE.txt and GPL-3.0.txt. SynoHub is an independent project.
+
+Upstream: https://github.com/EasyTier/EasyTier
+Original binary distribution: https://github.com/EasyTier/EasyTier/releases/tag/v2.6.4
+Source revision: 8428a89d2dabc94c97d370ec607c6ca142473626
+Corresponding upstream sources and build files:
+https://github.com/EasyTier/EasyTier/tree/8428a89d2dabc94c97d370ec607c6ca142473626
+The distribution bundle includes EasyTier-v2.6.4-source.tar.gz next to the installers.

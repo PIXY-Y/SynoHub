@@ -1,0 +1,12 @@
+{
+  ".url": {
+    "SYNO.SDS.SynoHubConnect.Application": {
+      "type": "url",
+      "title": "SynoHub Connect",
+      "desc": "为 SynoHub 手机客户端导出配对文件",
+      "icon": "images/icon_{0}.png",
+      "url": "3rdparty/SynoHubConnect/index.html",
+      "allUsers": false
+    }
+  }
+}
