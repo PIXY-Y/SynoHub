@@ -14,9 +14,10 @@ A minimalist third-party Android client built for everyday Synology workflows. I
 
 | NAS dashboard | Files | Photo timeline |
 | :---: | :---: | :---: |
-| [![NAS status and power controls on the dashboard](docs/screenshots/dashboard.png)](docs/screenshots/dashboard.png) | [![Demo files and folders in the file browser](docs/screenshots/files.png)](docs/screenshots/files.png) | [![Sample images in the photo timeline](docs/screenshots/photos.png)](docs/screenshots/photos.png) |
+| <a href="https://raw.githubusercontent.com/PIXY-Y/SynoHub/main/docs/screenshots/dashboard.png"><img src="docs/screenshots/dashboard.png" alt="NAS status and power controls on the dashboard"></a> | <a href="https://raw.githubusercontent.com/PIXY-Y/SynoHub/main/docs/screenshots/files.png"><img src="docs/screenshots/files.png" alt="Demo files and folders in the file browser"></a> | <a href="https://raw.githubusercontent.com/PIXY-Y/SynoHub/main/docs/screenshots/photos.png"><img src="docs/screenshots/photos.png" alt="Sample images in the photo timeline"></a> |
+| [Open full size](https://raw.githubusercontent.com/PIXY-Y/SynoHub/main/docs/screenshots/dashboard.png) | [Open full size](https://raw.githubusercontent.com/PIXY-Y/SynoHub/main/docs/screenshots/files.png) | [Open full size](https://raw.githubusercontent.com/PIXY-Y/SynoHub/main/docs/screenshots/photos.png) |
 
-Captured in the Android release using demo files and images. Select a screenshot to see it full size.
+Captured in the Android release using demo files and images. Select a screenshot or **Open full size** beneath it to open the original PNG.
 
 ## Why Built-in P2P Hole-Punching?
 

@@ -14,9 +14,10 @@
 
 | NAS 状态 | 文件管理 | 相册时间轴 |
 | :---: | :---: | :---: |
-| [![首页的 NAS 状态与电源入口](docs/screenshots/dashboard.png)](docs/screenshots/dashboard.png) | [![文件页中的演示文件与文件夹](docs/screenshots/files.png)](docs/screenshots/files.png) | [![相册时间轴中的示例图片](docs/screenshots/photos.png)](docs/screenshots/photos.png) |
+| <a href="https://raw.githubusercontent.com/PIXY-Y/SynoHub/main/docs/screenshots/dashboard.png"><img src="docs/screenshots/dashboard.png" alt="首页的 NAS 状态与电源入口"></a> | <a href="https://raw.githubusercontent.com/PIXY-Y/SynoHub/main/docs/screenshots/files.png"><img src="docs/screenshots/files.png" alt="文件页中的演示文件与文件夹"></a> | <a href="https://raw.githubusercontent.com/PIXY-Y/SynoHub/main/docs/screenshots/photos.png"><img src="docs/screenshots/photos.png" alt="相册时间轴中的示例图片"></a> |
+| [查看原图](https://raw.githubusercontent.com/PIXY-Y/SynoHub/main/docs/screenshots/dashboard.png) | [查看原图](https://raw.githubusercontent.com/PIXY-Y/SynoHub/main/docs/screenshots/files.png) | [查看原图](https://raw.githubusercontent.com/PIXY-Y/SynoHub/main/docs/screenshots/photos.png) |
 
-截图来自 Android 正式版，使用演示文件和图片。点任意一张可看大图。
+截图来自 Android 正式版，使用演示文件和图片。点图片或下方的「查看原图」，即可打开原始 PNG。
 
 ## 为什么内置打洞穿透？
 
