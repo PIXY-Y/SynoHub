@@ -29,6 +29,7 @@ jobs:
           set -euo pipefail
           [[ "$SHA" =~ ^[0-9a-fA-F]{64}$ ]]
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$BASE" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$BASE" != "$TAG" ]]
+          echo "Locate destination draft: $GITHUB_REPOSITORY@$TAG"
           repo="repos/$GITHUB_REPOSITORY"
           drafts="$(gh api --paginate --slurp "$repo/releases?per_page=100")"
           ID="$(jq -er --arg t "$TAG" '[.[][] | select(.draft == true and .tag_name == $t)] | select(length == 1) | .[0].id' <<< "$drafts")"
@@ -36,6 +37,7 @@ jobs:
           get_draft() { gh api "$repo/releases/$ID" | jq -e --arg t "$TAG" 'select(.tag_name==$t and .draft==true)'; }
           draft="$(get_draft)"
           aid="$(jq -er '[.assets[]|select(.name=="transport.zip" and .state=="uploaded")]|select(length==1)|.[0].id' <<< "$draft")"
+          echo "Restore release assets from $BASE and verify their SHA-256 digests"
           gh api -H 'Accept: application/octet-stream' "$repo/releases/assets/$aid" > transport.zip
           gh api -H 'Accept: application/vnd.github.raw+json' "$repo/contents/deploy/release/release_delta.py?ref=$GITHUB_SHA" > release_delta.py
           gh release download "$BASE" -R "$GITHUB_REPOSITORY" -D previous
@@ -43,20 +45,39 @@ jobs:
           shopt -s nullglob
           apks=(ready/*.apk)
           [[ ${#apks[@]} == 2 ]]
-          verifier="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
+          echo "Verify both APKs with Android Build Tools 36.0.0 and JDK 17"
+          export JAVA_HOME="${JAVA_HOME_17_X64:?runner JDK 17 not found}"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          java -version
+          verifier="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          if [[ ! -x "$verifier" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" 'build-tools;36.0.0'
+          fi
+          "$verifier" version
           cert=11395b2584746ce7e3a8af47c77ddfecda9831d620bf67903eacfac541c8bcf5
           for apk in "${apks[@]}"; do
-            output="$("$verifier" verify --print-certs "$apk")"
-            [[ "$(sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p' <<< "$output")" == "$cert" ]]
+            echo "Verify ${apk##*/}; expected single release certificate SHA-256: $cert"
+            "$verifier" verify --verbose --print-certs "$apk" | tee verified-signer.txt
+            python - "$apk" "$cert" <<'PY'
+          import pathlib, re, sys
+          lines = pathlib.Path('verified-signer.txt').read_text().splitlines()
+          fingerprints = [m[1].lower() for line in lines if (m := re.fullmatch(r'Signer #\d+ certificate SHA-256 digest: ([0-9a-fA-F]{64})', line.strip()))]
+          if fingerprints != [sys.argv[2]] or [s.strip() for s in lines if s.startswith('Number of signers:')] != ['Number of signers: 1']:
+              sys.exit(f'::error::{pathlib.Path(sys.argv[1]).name}: expected exactly one signer with the official certificate.')
+          PY
           done
           # Resumable. Never clobber an unexpected same-name asset.
+          draft="$(get_draft)"
+          echo "Attach verified files to draft $ID ($TAG)"
           for f in ready/*; do
             n="${f##*/}"; sum="sha256:$(sha256sum "$f"|cut -d' ' -f1)"
             existing="$(jq -r --arg n "$n" '.assets[]|select(.name==$n)|.digest' <<< "$draft")"
-            if [[ -n "$existing" ]]; then [[ "$sum" == "$existing" ]]; else
+            if [[ -n "$existing" ]]; then echo "Check existing $n"; [[ "$sum" == "$existing" ]]; else
+              echo "Upload $n to $GITHUB_REPOSITORY@$TAG"
               gh release upload "$TAG" -R "$GITHUB_REPOSITORY" "$f"
             fi
           done
+          echo "Verify all uploaded asset digests, then remove the transport from the draft"
           get_draft > confirmed.json
           python - <<'PY'
           from pathlib import Path
