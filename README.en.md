@@ -17,8 +17,8 @@ A minimalist third-party Android client built for everyday Synology workflows. I
 | What you want to do | Where to do it |
 | --- | --- |
 | Connect from outside your home | Set up EasyTier on home Wi-Fi and share a family join code privately. The app tries P2P first and can fall back to a relay. |
-| Move files between a cloud drive and your NAS | Pick a folder on either side. WebDAV and Quark Drive have been tested. Track cloud, NAS and BT transfers in one place. |
-| Download a torrent | Open a magnet link or a `.torrent`. Choose your default in **BT Downloads**, change it anytime, or override it for one task. No Download Station required. |
+| Move files between a cloud drive and your NAS | Transfers between Quark Drive and the NAS were verified on real hardware in both directions. WebDAV transfers have also been tested. Pick a folder on either side. Track cloud, NAS and BT transfers in one place. |
+| Download a torrent | Standalone BT downloads were verified on real hardware. Open a magnet link or a `.torrent`. Choose your default in **BT Downloads**, change it anytime, or override it for one task. No Download Station required. |
 | Back up photos or recover deleted files | Schedule photo backups for Wi-Fi or charging, check for duplicates by content, and restore files in batches from the optional recycle bin. |
 
 Also new: password-protected ZIP/7z archives, hardware controls on compatible NAS models, and light and dark Liquid Glass layouts for phones and foldables. [Full release notes →](docs/releases/0.1.33.en.md)
@@ -47,7 +47,7 @@ So SynoHub builds **EasyTier P2P hole-punching** straight into the app: stay on 
 - **Built-in Video Player**: Play videos directly from Files and Photos with fullscreen, playback speed, gesture controls, resume playback, and external subtitles (`.srt`, `.ass`, `.ssa`, `.vtt`, auto-matched or picked from NAS / local storage, plus audio track switching), alongside direct handoff to external players.
 - **Files & Transfer Queue**: Browse shared folders, search directories, upload, download, rename, and batch move/copy, with a live transfer queue in the top bar.
 - **Native Family Chat**: Channel and direct messaging with photo/file uploads, full-screen image previews without saving a file to Downloads, and in-app Chat avatar cropping/upload or reset.
-- **NAS Dashboard & Power Control**: Monitor CPU load, memory usage, drive temperatures, storage volumes, and live transfer speeds, with quick shortcuts to DSM Web, network routing, confirmation-guarded remote reboot & shutdown, and **scheduled power on/off** (newly added and not yet fully tested on device — feedback welcome). To wake a powered-down NAS manually, use **Wake-on-LAN** from its local network. Enable WOL in DSM first, and leave the power and Ethernet cables connected. A powered-down NAS cannot receive EasyTier traffic.
+- **NAS Dashboard & Power Control**: Monitor CPU load, memory usage, drive temperatures, storage volumes, and live transfer speeds, with quick shortcuts to DSM Web, network routing, confirmation-guarded remote reboot & shutdown, and **scheduled power on/off**. To wake a powered-down NAS manually, use **Wake-on-LAN** from its local network. Enable WOL in DSM first, and leave the power and Ethernet cables connected. A powered-down NAS cannot receive EasyTier traffic.
 - **Monochrome & Bilingual UI**: Minimalist pure black/white Material 3 design with instant Light / Dark / System theme switching and System / 中文 / English language switching.
 - **Zero-Hassle Remote Access (Optional)**: Prefers home LAN automatically and connects over built-in EasyTier when out, scoped cleanly to your paired DSM HTTPS endpoint. Don’t need hole-punching? Use it straight as a lightweight local NAS manager.
 
@@ -81,7 +81,7 @@ So SynoHub builds **EasyTier P2P hole-punching** straight into the app: stay on 
 
 #### Optional: enable IPv6 for another chance at a direct connection
 
-**Already seeing P2P? No changes are needed for this reason.** IPv4 can connect directly when both networks allow hole-punching. IPv6 adds a possible route, not a guarantee against relay.
+**Already seeing P2P? No changes are needed for this reason.** IPv4 can connect directly when both networks allow hole-punching. IPv6 gives the devices another route to try for a direct connection.
 
 1. **Home router:** Open **Internet / IPv6**. Enable the native IPv6 mode specified by your ISP (often **Auto / Native**), request a delegated prefix for the LAN (**DHCPv6-PD**), and enable automatic LAN addressing with **Router Advertisements (RA / SLAAC)**. An IPv6 WAN address alone is not enough. [Router setup example (ASUS)](https://www.asus.com/support/faq/113990/)
 2. **NAS:** In DSM, open **Control Panel → Network → Network Interface → select the active LAN → Edit → IPv6 → Auto → Apply**. Check that it receives a global IPv6 address, not just a link-local address starting with `fe80:`. [Synology’s IPv6 setup guide](https://kb.synology.com/en-in/DSM/help/DSM/AdminCenter/connection_network_lan)
@@ -105,7 +105,7 @@ Keep the router and DSM firewalls on. Leave UPnP and port forwarding off; do not
 - **NAS**: Synology DS225+ (Intel Celeron J4125 x86_64, 10 GB RAM), DSM 7.4.1-90080 Update 2, Synology Photos 1.9.1
 - **Android**: Samsung Galaxy Z Fold8 (SM-F9710, Android 17), verified on device across monochrome themes, Photos/Chat, avatar upload, and the built-in video & subtitle player
 
-> These are development devices, not a compatibility matrix. Power scheduling and Wake-on-LAN were exercised with isolated API and packet tests; we did not power down the user’s NAS. Verify a fresh installation with the mobile-data test above. A working remote session does not guarantee P2P on every network.
+The author tested most everyday features on these devices, including standalone BT downloads and transfers in both directions between Quark Drive and the NAS. Additional Android 16 emulator checks covered changing the default download folder and using it on a narrow screen.
 
 ## Feature Requests & Troubleshooting
 
@@ -126,7 +126,7 @@ To be upfront, here are the actual risks worth keeping in mind:
 
 - **Pairing file & family share-code secrecy**: Neither `synohub-pairing.json` nor the family share code contains your DSM password, but they *do* contain the private network key for your tunnel. Share them privately only — never post them in public chats, issues, or GitHub. If a key ever leaks, **uninstall and reinstall SynoHub Connect** in DSM Package Center to rotate and revoke the old key immediately (changing your DSM password alone does not revoke an existing tunnel key).
 - **Public relay fallback when P2P fails**: Depending on ISP NAT types and firewalls, P2P hole-punching may occasionally fall back to EasyTier public relay nodes. Traffic stays encrypted inside the EasyTier tunnel and DSM HTTPS, though relay speed and uptime depend on those nodes (power users can point to their own self-hosted relay).
-- **Unofficial indie client stability**: Full disclosure — my own coding skills peak at `if / else`, and this project was built through endless back-and-forth with AI. Please go easy on me if you hit a bug; I genuinely tested it as thoroughly as I could on real hardware. Because the app can manage files and trigger NAS reboot/shutdown, keep normal backups of important data and consider using a non-admin DSM account with 2FA for daily use. If something breaks, feel free to open an issue with logs (or send a PR to save the day).
+- **Accounts and data**: Use a regular DSM account with two-factor authentication for everyday tasks. Switch to an administrator account when installing packages or changing hardware settings. Keep backups of important files, and remove account names, addresses and keys from logs before sharing them in an issue.
 
 ## Build from source
 
