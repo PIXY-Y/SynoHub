@@ -10,6 +10,10 @@
 
 为日常高频使用群晖而做的极简第三方安卓客户端——在家直连局域网，出门通过内置 EasyTier 自动穿透或中转直达，不用为了用一台 NAS 在手机上装一排 App，也不必先连系统 VPN 或向公网开放 DSM 端口。
 
+## 0.1.34：修复 EasyTier 首次配对
+
+之前有些手机在家里已登录 DSM，点「从群晖自动读取 EasyTier 配置」仍找不到配置。现在会先向已安装的 SynoHubConnect 读取配对信息；已有配置也可以重新配对，不必清空 App。已在 **DS225+ 和 Galaxy Z Fold8** 上清除手机数据、卸载配对套件后，实测从零安装配对成功。
+
 ## 0.1.33 有什么新功能？
 
 **手机选好，群晖接着干。** 网盘互传和 BT 下载交给 NAS 后，划掉 App 也会继续，文件不用从手机绕一圈。
@@ -60,10 +64,10 @@
 
 | 选哪个 | 适合谁 |
 | --- | --- |
-| [**完整版 APK**](https://github.com/PIXY-Y/SynoHub/releases/download/v0.1.33/SynoHub-Full-0.1.33.apk) | 第一次部署。内含四个 NAS 套件，管理员可在 App 内按需一键安装。 |
-| [**Light 版 APK**](https://github.com/PIXY-Y/SynoHub/releases/download/v0.1.33/SynoHub-Light-0.1.33.apk) | NAS 已配好，或给家人安装。保留手机端全部功能和 EasyTier，不内置 NAS 安装包。 |
+| [**完整版 APK**](https://github.com/PIXY-Y/SynoHub/releases/download/v0.1.34/SynoHub-Full-0.1.34.apk) | 第一次部署。内含四个 NAS 套件，管理员可在 App 内按需一键安装。 |
+| [**Light 版 APK**](https://github.com/PIXY-Y/SynoHub/releases/download/v0.1.34/SynoHub-Light-0.1.34.apk) | NAS 已配好，或给家人安装。保留手机端全部功能和 EasyTier，不内置 NAS 安装包。 |
 
-[手动安装用的套件、原生库源码与校验值](https://github.com/PIXY-Y/SynoHub/releases/tag/v0.1.33)。Light 提示缺少套件时，管理员下载对应 `.spk`，在 DSM「套件中心 → 手动安装」装好后回 App 刷新。
+[手动安装用的套件、原生库源码与校验值](https://github.com/PIXY-Y/SynoHub/releases/tag/v0.1.34)。Light 提示缺少套件时，管理员下载对应 `.spk`，在 DSM「套件中心 → 手动安装」装好后回 App 刷新。
 
 ### 第二步：按你的需求二选一
 
@@ -75,7 +79,7 @@
 
 #### 方式 B：想出门用流量也无感连回家（完整安装 + 一次配对）
 
-1. 手机连家里 Wi-Fi，用完整版和 DSM 管理员账号登录群晖，打开「工作台 → 网络调度 → 一键配置 EasyTier 远程连接」，按提示配置。Light 用户先手动安装 SynoHubConnect 即可。
+1. 手机连家里 Wi-Fi，用完整版和 DSM 管理员账号登录群晖，打开「工作台 → 网络调度 → 一键配置 EasyTier 远程连接」，按提示安装 SynoHubConnect 并配对。NAS 已装套件时，点「从群晖自动读取 EasyTier 配置」即可；Light 用户请先在 DSM 手动安装对应套件。
 2. 给在外面的家人加手机时，私下发家庭分享码，对方在登录页导入，用自己的 DSM 账号登录。分享码含组网密钥，不含 DSM 密码。
 3. 手机关掉家里 Wi-Fi，用流量打开 NAS 上的文件。在网络状态里看 **P2P / 中转（Relay）**，就知道这次走的是哪条线路。
 

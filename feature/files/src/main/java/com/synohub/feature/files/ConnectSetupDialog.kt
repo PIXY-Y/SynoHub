@@ -12,7 +12,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.*
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
-internal fun EasyTierConfig.hasPairing() = networkName.isNotBlank() || networkSecret.isNotBlank() || nasVirtualIp.isNotBlank()
 private val obsoleteBundledPeers = listOf("tcp://public.easytier.top:11010")
 private fun CloudPkgStatus.suppliesNewPeers() = status=="running" && (version=="0.1.0-4" || canUpgradeBundled("0.1.0-4",version))
 
@@ -44,13 +43,6 @@ suspend fun refreshBundledConnectPeers(client:DsmClient,profiles:ProfileReposito
     } catch(e:CancellationException){ throw e } catch(_:Exception){ null }
 }
 
-internal fun connectProfile(text:String, current:ServerProfile):ServerProfile {
-    check(!current.easyTier.hasPairing()) { bi("已有 EasyTier 配置，已保留。","Existing EasyTier settings were preserved.") }
-    val cfg=ProfileImportParser.parseAndMerge(text,ServerProfile()).profile.easyTier
-    check(cfg.isConfigured() && cfg.networkSecret.isNotBlank() && cfg.peers.isNotEmpty()) { bi("套件尚未返回完整配对资料。","The package did not return a complete pairing profile.") }
-    return current.copy(easyTier=cfg)
-}
-
 @Composable
 fun ConnectSetupDialog(client:DsmClient, profiles:ProfileRepository, onConfigured:(ServerProfile)->Unit, onDismiss:()->Unit) {
     val who=remember { profiles.load()?.loginKey() }
@@ -58,38 +50,42 @@ fun ConnectSetupDialog(client:DsmClient, profiles:ProfileRepository, onConfigure
     var step by remember { mutableStateOf("check") }
     var state by remember { mutableStateOf(CloudPkgStatus()) }
     var note by remember { mutableStateOf("") }
+    var offer by remember { mutableStateOf<ConnectPairRead.DifferentNetwork?>(null) }
+    var offeredFor by remember { mutableStateOf<ServerProfile?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
     fun current():ServerProfile {
         val p=profiles.load()
         check(p!=null && p.loginKey()==who && client.sessionManager.packageLanIdentity()!=null && client.activeBaseUrl()==base) { bi("首次配对请连接 NAS 局域网并登录 DSM。","First connect to the NAS on your LAN and sign in to DSM.") }
-        check(base.toHttpUrlOrNull()?.isHttps==true && (!p.trustSelfSigned || !p.pinnedCertSha256.isNullOrBlank())) { bi("配对需要经过验证的 DSM HTTPS：请在「修改配置」选择 HTTPS 并确认该 NAS 的证书后重试。","Use verified DSM HTTPS for first pairing. Select HTTPS in Edit Server and confirm this NAS certificate.") }
+        requireConnectHttps(base, p)
         return p
     }
     LaunchedEffect(step,attempt) {
         try {
-            if(step=="check"){
+            if(step=="check" || step=="confirm"){
                 val p=current()
-                if(p.easyTier.hasPairing()){note=bi("这台手机已有 EasyTier 配置，已保留，无需安装。","Existing EasyTier settings on this phone were left intact.");step="done";return@LaunchedEffect}
-                check(client.packageInstallAdmin()==true) {bi("请切换 DSM 管理员账号后配置。","Switch to a DSM administrator to set up remote access.")}
-                state=client.cloudPackageStatus(NasInstallPackage.CONNECT)
-                if(state.status=="non_installed"){
-                    val legacy=EasyTierAutoDetector(client).detect(p.lanPort)
-                    if(legacy!=null && legacy.config.isConfigured() && legacy.config.networkSecret.isNotBlank()){
-                        val latest=current()
-                        check(!latest.easyTier.hasPairing()){bi("已有配置，已保留。","Existing settings preserved.")}
-                        val updated=latest.copy(easyTier=legacy.config)
-                        profiles.save(updated);onConfigured(updated)
-                        note=bi("已从已有的 EasyTier 配置完成配对，未安装新套件。","Paired with the existing EasyTier installation; no new package installed.");step="done";return@LaunchedEffect
+                val confirmed=if(step=="confirm"){
+                    check(p==offeredFor && offer!=null){bi("账号或配置已更改，请重试。","The account or configuration changed. Please retry.")}
+                    offer
+                }else null
+                when(val read=readBoundConnectPairing(client,profiles,p,confirmed)) {
+                    is ConnectPairRead.Found -> {
+                        check(current()==p){bi("账号或配置已更改，请重试。","The account or configuration changed. Please retry.")}
+                        if(read.profile!=p) profiles.save(read.profile)
+                        onConfigured(read.profile)
+                        note=bi("已从群晖读取并核对 EasyTier 配置。","EasyTier settings were read and verified against this NAS.")
+                        step="done"
+                    }
+                    is ConnectPairRead.DifferentNetwork -> {
+                        offeredFor=p;offer=read
+                        note=bi("群晖返回的 EasyTier 网络与手机配置不同。要将这台手机改配到此群晖的网络吗？DSM 登录信息不变。","This NAS returned a different EasyTier network. Switch this phone to that network? Your DSM sign-in will stay the same.")
+                        step="different"
+                    }
+                    is ConnectPairRead.NeedsSetup -> {
+                        offer=null;offeredFor=null
+                        state=CloudPkgStatus(read.version,read.status)
+                        step="install"
                     }
                 }
-                step=if(state.status=="running" && !canUpgradeBundled(state.version,NasInstallPackage.CONNECT.version)) "pair" else "install"
-            }else if(step=="pair"){
-                current()
-                val scope=checkNotNull(client.sessionManager.gatewayAccountScope())
-                val profile=NasDriveControl(client,scope,base,PackageControlEndpoint.CONNECT).call("pair").jsonPrimitive.content
-                val updated=connectProfile(profile,current())
-                profiles.save(updated);onConfigured(updated)
-                note=bi("已配对到当前 NAS 账号。离开局域网后会按网络策略使用 EasyTier。","Paired with this NAS account. EasyTier is available away from your LAN.");step="done"
             }
         } catch(e:CancellationException){throw e}
         catch(e:Exception){note=e.localizedMessage ?: bi("配置失败，请重试。","Setup failed. Please retry.");step="error"}
@@ -99,13 +95,16 @@ fun ConnectSetupDialog(client:DsmClient, profiles:ProfileRepository, onConfigure
             when(step){
                 "install" -> { NativeInstallButton(client,base,NasInstallPackage.CONNECT,
                     stopped=state.status=="stopped" && !canUpgradeBundled(state.version,NasInstallPackage.CONNECT.version),
-                    upgradeFrom=state.version.takeIf { canUpgradeBundled(it,NasInstallPackage.CONNECT.version) }) {step="pair"}
+                    upgradeFrom=state.version.takeIf { canUpgradeBundled(it,NasInstallPackage.CONNECT.version) }) {step="check"}
                     if (!androidx.compose.ui.platform.LocalContext.current.resources.getBoolean(com.synohub.core.dsm.R.bool.synohub_bundles_nas_packages))
                         TextButton({step="check"}) {Text(bi("刷新安装状态","Refresh package status"))}
                 }
-                "done","error" -> Text(note)
+                "done","error","different" -> Text(note)
                 else -> {LinearProgressIndicator(Modifier.fillMaxWidth());Text(if(step=="check")bi("正在核对当前账号和已有配置…","Checking this NAS account and existing configuration…") else bi("正在通过 DSM HTTPS 配对…","Pairing over DSM HTTPS…"))}
             }
         }
-    },confirmButton={TextButton(onClick=onDismiss){Text(bi("关闭","Close"))}},dismissButton={if(step=="error")TextButton(onClick={attempt++;step="check"}){Text(bi("重试","Retry"))}})
+    },confirmButton={if(step=="different") TextButton(onClick={step="confirm"}){Text(bi("改用此群晖的网络","Use this NAS network"))}
+        else TextButton(onClick=onDismiss){Text(bi("关闭","Close"))}},
+        dismissButton={if(step=="different") TextButton(onClick=onDismiss){Text(bi("保留原配置","Keep current settings"))}
+            else if(step=="error")TextButton(onClick={attempt++;step="check"}){Text(bi("重试","Retry"))}})
 }

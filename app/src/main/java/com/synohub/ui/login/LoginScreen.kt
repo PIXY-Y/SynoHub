@@ -53,7 +53,7 @@ fun LoginScreen(
     onDismissOtp: () -> Unit,
     onSavedAccounts: (() -> Unit)? = null
 ) {
-    var currentBase by remember { mutableStateOf(initialProfile ?: ServerProfile()) }
+    var currentBase by remember { mutableStateOf(initialProfile ?: ServerProfile(useHttps=true,lanPort=5001)) }
     val isEnglish by AppLocale.isEnglishFlow.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -79,6 +79,7 @@ fun LoginScreen(
     }
 
     var manualMode by remember { mutableStateOf(false) }
+    var discoveryPicked by remember { mutableStateOf(false) }
     var endpointVerified by remember { mutableStateOf(currentBase.lanHost.isNotBlank()) }
     var probingManual by remember { mutableStateOf(false) }
     var probeFeedback by remember { mutableStateOf<String?>(null) }
@@ -110,13 +111,15 @@ fun LoginScreen(
         withTimeoutOrNull(4_500L) {
             lanDiscovery.discover().collect { list ->
                 discoveredList = list
-                if (lanHost.isBlank() && list.isNotEmpty()) {
-                    val first = list.first()
+                val first=if(lanHost.isBlank()) list.firstOrNull() else
+                    list.firstOrNull { discoveryPicked && !manualMode && !useHttps && it.host==lanHost && it.useHttps }
+                if (first!=null) {
                     lanHost = first.host
                     lanPortText = first.port.toString()
                     useHttps = first.useHttps
                     endpointVerified = true
                     manualMode = false
+                    discoveryPicked=true
                 }
             }
         }
@@ -129,6 +132,7 @@ fun LoginScreen(
         useHttps = nas.useHttps
         endpointVerified = true
         manualMode = false
+        discoveryPicked=true
         probeFeedback = null
     }
 
@@ -136,10 +140,12 @@ fun LoginScreen(
         val port = lanPortText.toIntOrNull() ?: if (useHttps) 5001 else 5000
         val peers = etPeersText.lines().map { it.trim() }.filter { it.isNotEmpty() }
         val cleanUser = username.trim()
-        val sameAccount = cleanUser == initialProfile?.username?.trim()
+        val sameEndpoint=currentBase.lanHost.trim().equals(lanHost.trim(),true) && currentBase.lanPort==port && currentBase.useHttps==useHttps
+        val sameAccount = cleanUser == initialProfile?.username?.trim() && sameEndpoint
         return currentBase.copy(
             useHttps = useHttps,
             trustSelfSigned = trustSelfSigned,
+            pinnedCertSha256=if(sameEndpoint)currentBase.pinnedCertSha256 else "",
             lanHost = lanHost.trim(),
             lanPort = port,
             username = cleanUser,

@@ -15,6 +15,13 @@ class OnboardingRouteTest {
         assertEquals(AUTO, lan.onboardingRoute(AUTO)?.routePreference)
     }
 
+    @Test fun oldPrivateProfileWithNoKeyStaysOnWorkingLan() {
+        val partial=ServerProfile(routePreference=LAN_ONLY, easyTier=EasyTierConfig(
+            networkName="family", nasVirtualIp="10.77.0.1", enabled=true))
+        assertTrue(partial.hasEasyTierSettings())
+        assertNull(partial.onboardingRoute(EASYTIER_ONLY))
+    }
+
     @Test fun manualSettingsArePreservedEvenWhileDisabledOrIncomplete() {
         val partial = ServerProfile(easyTier=EasyTierConfig(networkName="manual"))
         assertTrue(partial.hasEasyTierSettings())

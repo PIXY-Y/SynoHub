@@ -13,6 +13,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.serialization.json.*
 import okhttp3.Request
 import java.net.Inet4Address
 import java.net.InetSocketAddress
@@ -26,23 +27,37 @@ data class DiscoveredNas(
     val displayName: String
 )
 
+internal fun preferredDsmEndpoint(host:String,hintPort:Int,secureHint:Boolean,name:String,
+    verify:(String,Int,Boolean)->Boolean):DiscoveredNas? {
+    val securePort=if(secureHint)hintPort else 5001
+    if(verify(host,securePort,true)) return DiscoveredNas(host,securePort,true,name)
+    if(!secureHint && verify(host,hintPort,false)) return DiscoveredNas(host,hintPort,false,name)
+    return null
+}
+
+internal fun verifiedDsmDiscoveryResponse(body:String):Boolean = runCatching {
+    val root=Json.parseToJsonElement(body).jsonObject
+    root["success"]?.jsonPrimitive?.booleanOrNull==true && root["data"]?.jsonObject?.get("SYNO.API.Auth") is JsonObject
+}.getOrDefault(false)
+
 class LanNasDiscovery(
     private val context: Context
 ) {
-    private val probeClient = HttpClientFactory.create(
-        trustSelfSigned = true,
+    private val httpProbe = HttpClientFactory.create(
+        trustSelfSigned = false,
         connectTimeoutMs = 700L,
         readTimeoutMs = 700L
-    )
+    ).newBuilder().followRedirects(false).followSslRedirects(false).build()
 
     fun discover(): Flow<List<DiscoveredNas>> = channelFlow {
         val mutex = Mutex()
         val found = LinkedHashMap<String, DiscoveredNas>()
 
         suspend fun recordIfNew(nas: DiscoveredNas) {
-            val key = "${nas.host}:${nas.port}"
+            val key = nas.host
             val snapshot = mutex.withLock {
-                if (found.containsKey(key)) return@withLock null
+                val old=found[key]
+                if (old!=null && (old.useHttps || !nas.useHttps)) return@withLock null
                 found[key] = nas
                 found.values.sortedWith(compareBy({ it.host }, { it.port }))
             }
@@ -61,9 +76,7 @@ class LanNasDiscovery(
                     isHttps = isHttps,
                     onResolved = { host, port, name ->
                         launch(Dispatchers.IO) {
-                            if (verifyDsm(host, port, isHttps)) {
-                                recordIfNew(DiscoveredNas(host, port, isHttps, name))
-                            }
+                            preferredDsmEndpoint(host,port,isHttps,name,::verifyDsm)?.let { recordIfNew(it) }
                         }
                     }
                 )
@@ -82,11 +95,7 @@ class LanNasDiscovery(
                     val ip = "$prefix.$octet"
                     launch {
                         semaphore.withPermit {
-                            if (tcpOpen(ip, 5000) && verifyDsm(ip, 5000, useHttps = false)) {
-                                recordIfNew(DiscoveredNas(ip, 5000, useHttps = false, displayName = "Synology NAS ($ip)"))
-                            } else if (tcpOpen(ip, 5001) && verifyDsm(ip, 5001, useHttps = true)) {
-                                recordIfNew(DiscoveredNas(ip, 5001, useHttps = true, displayName = "Synology NAS ($ip)"))
-                            }
+                            preferredDsmEndpoint(ip,5000,false,"Synology NAS ($ip)",::verifyDsm)?.let { recordIfNew(it) }
                         }
                     }
                 }
@@ -162,12 +171,19 @@ class LanNasDiscovery(
     }.getOrDefault(false)
 
     private fun verifyDsm(host: String, port: Int, useHttps: Boolean): Boolean = runCatching {
+        if(!tcpOpen(host,port)) return false
         val scheme = if (useHttps) "https" else "http"
-        val url = "$scheme://$host:$port/webapi/query.cgi?api=SYNO.API.Info&version=1&method=query&query=SYNO.API.Auth"
+        val authority=if(host.contains(':')) "[$host]" else host
+        val url = "$scheme://$authority:$port/webapi/query.cgi?api=SYNO.API.Info&version=1&method=query&query=SYNO.API.Auth"
+        // Anonymous capability probe only. A self-signed LAN NAS may not have the IP in its
+        // certificate. Keep its temporary pin confined to this host/request, never the login store.
+        val probeClient=if(useHttps) HttpClientFactory.create(trustSelfSigned=true,
+            allowedPinnedHosts=setOf(host),connectTimeoutMs=900L,readTimeoutMs=900L).newBuilder()
+            .followRedirects(false).followSslRedirects(false).build() else httpProbe
         probeClient.newCall(Request.Builder().url(url).get().build()).execute().use { resp ->
             if (!resp.isSuccessful) return@use false
             val body = resp.body?.string().orEmpty()
-            body.contains("\"success\":true") && body.contains("SYNO.API.Auth")
+            verifiedDsmDiscoveryResponse(body)
         }
     }.getOrDefault(false)
 }

@@ -18,6 +18,8 @@ import okhttp3.FormBody
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import com.synohub.core.network.HttpClientFactory
+import java.security.cert.X509Certificate
 
 /**
  * Owns single-sign-on DSM `sid` and transparent re-authentication when switching routes.
@@ -81,7 +83,7 @@ class DsmSessionManager(
 
         val account = profile.username.trim()
         var effectivePassword = profile.password
-        val (newSid, newDid) = try {
+        val reply = try {
             executeLoginRequest(
                 authEndpoint = authEndpoint,
                 account = account,
@@ -110,16 +112,19 @@ class DsmSessionManager(
             }
         }
 
-        val updatedProfile = profile.copy(
+        val checkedProfile=if(reply.origin!=null && reply.origin.toHttpUrlOrNull()==baseUrlProvider().toHttpUrlOrNull())
+            profile.withVerifiedLoginPin(profileRepository.load(),reply.origin,reply.tlsPin) else profile
+        val updatedProfile = checkedProfile.copy(
             username = account,
             password = effectivePassword,
-            deviceId = if (!newDid.isNullOrBlank()) newDid else profile.deviceId
+            deviceId = reply.deviceId?.takeIf { it.isNotBlank() } ?: profile.deviceId
         )
         profileRepository.save(updatedProfile)
-        _sid.value = newSid
-        newSid
+        _sid.value = reply.sid
+        reply.sid
     }
 
+    private class LoginReply(val sid:String,val deviceId:String?,val origin:String?,val tlsPin:String?)
     private suspend fun executeLoginRequest(
         authEndpoint: ResolvedEndpoint,
         account: String,
@@ -127,7 +132,7 @@ class DsmSessionManager(
         otpCode: String?,
         rememberDevice: Boolean,
         deviceId: String
-    ): Pair<String, String?> {
+    ): LoginReply {
         val form = FormBody.Builder()
             .add("api", authEndpoint.api)
             .add("version", authEndpoint.version.toString())
@@ -164,7 +169,13 @@ class DsmSessionManager(
                 val data = root["data"]!!.jsonObject
                 val sidValue = data["sid"]?.jsonPrimitive?.content ?: error(bi("登录响应缺少 sid", "The sign-in response has no session ID"))
                 val didValue = data["did"]?.jsonPrimitive?.content
-                sidValue to didValue
+                // Read only the verified TLS connection that actually accepted the credentials;
+                // never learn a certificate from an HTTP origin or redirected login.
+                val u=request.url
+                val origin=if(u.isHttps && resp.priorResponse==null && resp.request.url==u)
+                    u.newBuilder().encodedPath("/").query(null).fragment(null).build().toString().trimEnd('/') else null
+                val cert=if(origin!=null)resp.handshake?.peerCertificates?.firstOrNull() as? X509Certificate else null
+                LoginReply(sidValue,didValue,origin,cert?.let(HttpClientFactory::certSha256Hex))
             }
         }
     }

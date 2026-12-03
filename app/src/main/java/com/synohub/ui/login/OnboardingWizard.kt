@@ -1,5 +1,6 @@
 package com.synohub.ui.login
 
+import com.synohub.feature.files.hasUsablePairing
 import android.content.Context
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
@@ -78,7 +79,7 @@ internal fun ServerProfile.hasEasyTierSettings() = with(easyTier) {
 /** Null means keep the working route until the user has paired or supplied a usable profile. */
 internal fun ServerProfile.onboardingRoute(pref: RoutePreference): ServerProfile? {
     val tunnel = easyTier.copy(enabled = pref != RoutePreference.LAN_ONLY)
-    return if (pref == RoutePreference.EASYTIER_ONLY && !tunnel.isConfigured()) null
+    return if (pref == RoutePreference.EASYTIER_ONLY && !tunnel.hasUsablePairing()) null
     else copy(routePreference = pref, easyTier = tunnel)
 }
 
@@ -196,14 +197,14 @@ internal fun OnboardingSetupSteps(
                                             }
                                         } else {
                                             Text(
-                                                if (profile.easyTier.isConfigured()) {
+                                                easyTierDetectStatus ?: if (profile.easyTier.enabled && profile.easyTier.hasUsablePairing()) {
                                                     bi("EasyTier 已配置就绪：${profile.easyTier.networkName} (${profile.easyTier.nasVirtualIp})",
                                                         "EasyTier ready: ${profile.easyTier.networkName} (${profile.easyTier.nasVirtualIp})")
                                                 } else {
-                                                    easyTierDetectStatus ?: bi("等待从群晖读取 EasyTier 配置", "Ready to auto-configure EasyTier from NAS")
+                                                    bi("等待从群晖读取 EasyTier 配置", "Ready to auto-configure EasyTier from NAS")
                                                 },
                                                 style = MaterialTheme.typography.bodySmall,
-                                                color = if (profile.easyTier.isConfigured()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                                color = if (profile.easyTier.enabled && profile.easyTier.hasUsablePairing()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                                 OutlinedButton(onClick = onRetryEasyTierDetect) {
@@ -214,9 +215,9 @@ internal fun OnboardingSetupSteps(
                                                 }
                                             }
                                         }
-                                        if (!profile.hasEasyTierSettings()) {
+                                        if (!isDetectingEasyTier) {
                                             FilledTonalButton(onClick = onInstallAndPair) {
-                                                Text(if (androidx.compose.ui.platform.LocalContext.current.resources.getBoolean(com.synohub.core.dsm.R.bool.synohub_bundles_nas_packages))
+                                                Text(if (profile.easyTier.hasUsablePairing()) bi("重新配对 EasyTier", "Pair EasyTier again") else if (androidx.compose.ui.platform.LocalContext.current.resources.getBoolean(com.synohub.core.dsm.R.bool.synohub_bundles_nas_packages))
                                                     bi("一键安装并配对", "Install and pair") else bi("检查套件并配对", "Check package and pair"))
                                             }
                                         }

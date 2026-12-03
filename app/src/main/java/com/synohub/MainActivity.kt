@@ -3,7 +3,6 @@ package com.synohub
 import android.os.Bundle
 import com.synohub.core.dsm.storageNamespace
 import com.synohub.core.dsm.loginKey
-import android.util.Log
 import android.webkit.CookieManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -39,6 +38,9 @@ import com.synohub.core.dsm.ServerProfile
 import com.synohub.core.dsm.bi
 import com.synohub.core.network.ConnectionState
 import com.synohub.core.network.RoutePreference
+import com.synohub.feature.files.ConnectPairRead
+import com.synohub.feature.files.hasUsablePairing
+import com.synohub.feature.files.readConnectPairing
 import com.synohub.ui.MainScreen
 import com.synohub.ui.SavedAccountsScreen
 import com.synohub.ui.cacheWakeMac
@@ -178,46 +180,41 @@ class MainActivity : ComponentActivity() {
                 }
 
                 suspend fun syncEasyTierFromNas(profile: ServerProfile, silent: Boolean) {
+                    if (isDetectingEasyTier) return
                     val generation = sessionGeneration
+                    fun sameSession(): Boolean = generation == sessionGeneration &&
+                        container.sessionManager.sid.value != null && container.profileStore.load()?.loginKey() == profile.loginKey()
                     isDetectingEasyTier = true
-                    if (!silent) {
-                        easyTierDetectStatus = bi("正在扫描群晖 Docker / Compose / 计划任务...", "Checking Docker, Compose and scheduled tasks on the NAS…")
-                    }
+                    if (!silent) easyTierDetectStatus = bi("正在从当前群晖读取 EasyTier 配对资料…", "Reading EasyTier pairing details from this NAS…")
                     try {
-                        val report = container.easyTierAutoDetector.detectWithReport(profile.lanPort)
-                        val currentProfile = container.profileStore.load() ?: return
-                        if (generation != sessionGeneration || currentProfile.loginKey() != profile.loginKey() ||
-                            currentProfile.easyTier != profile.easyTier ||
-                            container.sessionManager.sid.value == null) return
-                        Log.i("SynoHub-AutoDetect", "trace=${report.trace}, hit=${report.result?.source}, debug=${report.debugSummary}")
-                        val detected = report.result
-                        if (detected != null) {
-                            val mergedEt = detected.config.let { cfg ->
-                                if (cfg.nasVirtualIp.isBlank() && currentProfile.easyTier.nasVirtualIp.isNotBlank()) {
-                                    cfg.copy(
-                                        nasVirtualIp = currentProfile.easyTier.nasVirtualIp,
-                                        enabled = true
-                                    )
-                                } else {
-                                    cfg
-                                }
+                        val read = readConnectPairing(container.dsmClient, container.profileStore, profile)
+                        val current = container.profileStore.load() ?: return
+                        if (!sameSession() || current.easyTier != profile.easyTier) return
+                        val message = when (read) {
+                            is ConnectPairRead.Found -> {
+                                val updated = current.copy(easyTier = read.profile.easyTier)
+                                container.profileStore.save(updated)
+                                container.router.configure(updated.toNetworkConfig())
+                                bi("已从 ${read.source} 读取并保存 EasyTier 配置。", "EasyTier settings read from ${read.source} and saved.")
                             }
-                            val updated = currentProfile.copy(easyTier = mergedEt)
-                            container.profileStore.save(updated)
-                            container.router.configure(updated.toNetworkConfig())
-                            val msg = if (mergedEt.nasVirtualIp.isNotBlank()) {
-                                bi("已从${detected.source}同步 EasyTier（${mergedEt.networkName} · ${mergedEt.nasVirtualIp}）", "Imported EasyTier from ${detected.source} (${mergedEt.networkName} · ${mergedEt.nasVirtualIp})")
-                            } else {
-                                bi("已从${detected.source}同步网络「${mergedEt.networkName}」，因群晖走 DHCP，请在「修改配置」补填一次群晖虚拟 IP", "Imported network ${mergedEt.networkName} from ${detected.source}. The NAS uses DHCP; enter its virtual IP under Edit configuration.")
+                            is ConnectPairRead.DifferentNetwork ->
+                                bi("此手机的配置与群晖不同，已保留原配置。要使用这台群晖的网络，请点「重新配对」。",
+                                    "Your saved settings differ from this NAS and were kept. Choose Pair again to switch.")
+                            is ConnectPairRead.NeedsSetup -> when (read.status) {
+                                "non_installed" -> bi("未安装 SynoHubConnect，也未找到可导入的旧配置。请点下方配置按钮，或导入家庭分享码。", "SynoHubConnect is not installed and no legacy profile was found. Use setup below or import a family code.")
+                                "stopped" -> bi("SynoHubConnect 已安装但未运行。请启动套件后重新读取。", "SynoHubConnect is installed but stopped. Start it, then read again.")
+                                else -> bi("请在配置窗口检查 SynoHubConnect 套件状态和版本，然后重新读取。", "Check the SynoHubConnect package status and version in setup, then read again.")
                             }
-                            easyTierDetectStatus = msg
-                            syncMessage = msg
-                        } else {
-                            val msg = bi("未读到已有 EasyTier 配置。可在局域网内安装并配对，或粘贴已有配置。", "No existing EasyTier configuration found. Install and pair on your LAN, or paste existing settings.")
-                            easyTierDetectStatus = msg
-                            if (!silent) {
-                                syncMessage = msg
-                            }
+                        }
+                        easyTierDetectStatus = message
+                        if (!silent) syncMessage = message
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        if (sameSession()) {
+                            val message = e.localizedMessage ?: bi("读取配对资料失败，请重试。", "Could not read pairing details. Please try again.")
+                            easyTierDetectStatus = message
+                            if (!silent) syncMessage = message
                         }
                     } finally {
                         isDetectingEasyTier = false
@@ -292,7 +289,7 @@ class MainActivity : ComponentActivity() {
                     statusText = null; errorText = null; requireOtp = false
                 }
                 fun addLogin() {
-                    val base = container.profileStore.load() ?: ServerProfile()
+                    val base = container.profileStore.load() ?: ServerProfile(useHttps = true, lanPort = 5001)
                     openLogin(base.copy(username = "", password = "", deviceId = ""))
                 }
                 fun switchLogin(profile: ServerProfile) {
@@ -365,7 +362,7 @@ class MainActivity : ComponentActivity() {
                                 if (updated == null) {
                                     // Stay connected over the working LAN while the package is installed and paired.
                                     pendingTunnel = true
-                                    if (!activeProfile.hasEasyTierSettings()) pairMode = pref
+                                    pairMode = pref
                                 } else {
                                     pendingTunnel = false
                                     container.profileStore.save(updated)
@@ -379,7 +376,7 @@ class MainActivity : ComponentActivity() {
                                 try {
                                     val parsed = ProfileImportParser.parseAndMerge(raw, activeProfile).profile
                                     val updated = parsed.copy(
-                                        routePreference = if (pendingTunnel && parsed.easyTier.isConfigured()) RoutePreference.EASYTIER_ONLY else parsed.routePreference,
+                                        routePreference = if (pendingTunnel && parsed.easyTier.hasUsablePairing()) RoutePreference.EASYTIER_ONLY else parsed.routePreference,
                                         lanHost = parsed.lanHost.ifBlank { activeProfile.lanHost },
                                         username = activeProfile.username,
                                         password = activeProfile.password

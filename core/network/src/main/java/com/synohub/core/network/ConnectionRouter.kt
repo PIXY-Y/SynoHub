@@ -29,7 +29,7 @@ class ConnectionRouter(
     private val probeTimeoutMs: Long = 800L,
     private val easyTierPollTimeoutMs: Long = 30_000L,
     private val easyTierPollIntervalMs: Long = 500L,
-    private val onPinCertificate: ((String) -> Unit)? = null
+    private val onPinCertificate: ((NetworkConfig,String) -> Unit)? = null
 ) {
 
     private val mutex = Mutex()
@@ -59,7 +59,7 @@ class ConnectionRouter(
     fun configure(newConfig: NetworkConfig) {
         if (config.trustSelfSigned != newConfig.trustSelfSigned ||
             config.pinnedCertSha256 != newConfig.pinnedCertSha256 ||
-            config.lanHost != newConfig.lanHost
+            config.lanHost != newConfig.lanHost || config.lanPort != newConfig.lanPort || config.useHttps != newConfig.useHttps
         ) {
             val allowedHosts = setOf("127.0.0.1", "localhost", newConfig.lanHost.trim().lowercase())
                 .filter { it.isNotEmpty() }
@@ -68,7 +68,7 @@ class ConnectionRouter(
                 trustSelfSigned = newConfig.trustSelfSigned,
                 pinnedCertSha256 = newConfig.pinnedCertSha256,
                 allowedPinnedHosts = allowedHosts,
-                onPinCertificate = onPinCertificate,
+                onPinCertificate = { pin -> onPinCertificate?.invoke(newConfig,pin) },
                 connectTimeoutMs = probeTimeoutMs,
                 readTimeoutMs = probeTimeoutMs
             )

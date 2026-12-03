@@ -8,7 +8,6 @@ import com.synohub.core.dsm.AppLanguageStore
 import com.synohub.core.dsm.DsmApiRegistry
 import com.synohub.core.dsm.DsmClient
 import com.synohub.core.dsm.DsmSessionManager
-import com.synohub.core.dsm.EasyTierAutoDetector
 import com.synohub.core.dsm.EncryptedServerProfileStore
 import com.synohub.core.dsm.ProfileRepository
 import com.synohub.core.dsm.TransferManager
@@ -34,38 +33,43 @@ class AppContainer(context: Context) {
     val profileStore = EncryptedServerProfileStore(appContext)
     val lanDiscovery = LanNasDiscovery(appContext)
     val easyTierEngine = EasyTierEngine(appContext)
-    val router = ConnectionRouter(easyTierEngine, onPinCertificate = ::persistPinnedCert)
+    val router = ConnectionRouter(easyTierEngine, onPinCertificate = { network,pin ->
+        persistPinnedCert(network.lanHost,network.lanPort,network.useHttps,pin)
+    })
     val apiRegistry = DsmApiRegistry()
 
     @Volatile
-    private var clientConfigKey: Triple<Boolean, String, String> = currentClientKey(profileStore.load())
+    private var clientConfigKey = currentClientKey(profileStore.load())
 
     @Volatile
     private var okHttpClient: OkHttpClient = buildHttpClient(clientConfigKey)
 
-    private fun currentClientKey(profile: com.synohub.core.dsm.ServerProfile?): Triple<Boolean, String, String> =
-        Triple(
+    private data class TlsScope(val selfSigned:Boolean,val pin:String,val host:String,val port:Int,val https:Boolean)
+    private fun currentClientKey(profile: com.synohub.core.dsm.ServerProfile?) =
+        TlsScope(
             profile?.trustSelfSigned ?: true,
             profile?.pinnedCertSha256?.trim().orEmpty(),
-            profile?.lanHost?.trim()?.lowercase().orEmpty()
+            profile?.lanHost?.trim()?.lowercase().orEmpty(),profile?.lanPort?:0,profile?.useHttps==true
         )
 
-    private fun buildHttpClient(key: Triple<Boolean, String, String>): OkHttpClient {
-        val allowedHosts = setOf("127.0.0.1", "localhost", key.third)
+    private fun buildHttpClient(key:TlsScope): OkHttpClient {
+        val allowedHosts = setOf("127.0.0.1", "localhost", key.host)
             .filter { it.isNotEmpty() }
             .toSet()
         return HttpClientFactory.create(
-            trustSelfSigned = key.first,
-            pinnedCertSha256 = key.second,
+            trustSelfSigned = key.selfSigned,
+            pinnedCertSha256 = key.pin,
             allowedPinnedHosts = allowedHosts,
-            onPinCertificate = ::persistPinnedCert
+            onPinCertificate = { pin -> persistPinnedCert(key.host,key.port,key.https,pin) }
         )
     }
 
-    private fun persistPinnedCert(sha256: String) {
+    private fun persistPinnedCert(host:String,port:Int,https:Boolean,sha256:String) {
         val current = profileStore.load() ?: return
+        if(!https || !current.useHttps || !current.trustSelfSigned ||
+            !host.trim().equals(current.lanHost.trim(),true) || port!=current.lanPort) return
         val normalized = sha256.trim().uppercase()
-        if (normalized.isNotBlank() && !current.pinnedCertSha256.equals(normalized, ignoreCase = true)) {
+        if (normalized.isNotBlank() && current.pinnedCertSha256.isBlank()) {
             profileStore.save(current.copy(pinnedCertSha256 = normalized))
         }
     }
@@ -109,7 +113,6 @@ class AppContainer(context: Context) {
         httpClientProvider = { currentHttpClient() }
     )
 
-    val easyTierAutoDetector = EasyTierAutoDetector(dsmClient)
     val transferManager = TransferManager(appContext, dsmClient)
 
     fun createDashboardRepository() = DashboardRepository(dsmClient)

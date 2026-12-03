@@ -1,5 +1,6 @@
 package com.synohub.ui
 
+import com.synohub.feature.files.hasUsablePairing
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
@@ -1532,8 +1533,8 @@ private fun NetworkControlSheet(
                     Text(bi("从群晖自动读取 EasyTier 配置", "Auto-detect EasyTier from NAS"))
                 }
             }
-            if (!profile.easyTier.isConfigured()) OutlinedButton(onClick=onInstallEasyTier, modifier=Modifier.fillMaxWidth()) {
-                Text(bi("一键配置 EasyTier 远程连接", "Set up EasyTier remote access"))
+            OutlinedButton(onClick=onInstallEasyTier, modifier=Modifier.fillMaxWidth()) {
+                Text(if (profile.easyTier.hasUsablePairing()) bi("重新配对 EasyTier", "Pair EasyTier again") else bi("一键配置 EasyTier 远程连接", "Set up EasyTier remote access"))
             }
 
             Surface(
@@ -1542,15 +1543,17 @@ private fun NetworkControlSheet(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    val summary = if (profile.easyTier.isConfigured()) {
+                    val summary = if (profile.easyTier.enabled && profile.easyTier.hasUsablePairing()) {
                         bi("EasyTier 已就绪：${profile.easyTier.networkName} → ${profile.easyTier.nasVirtualIp}:${profile.easyTier.nasPort}", "EasyTier ready: ${profile.easyTier.networkName} → ${profile.easyTier.nasVirtualIp}:${profile.easyTier.nasPort}")
+                    } else if (profile.easyTier.hasUsablePairing()) {
+                        bi("EasyTier 配置已保存，当前未启用", "EasyTier settings are saved but the tunnel is disabled")
                     } else {
                         bi("EasyTier 尚未配置完成", "EasyTier is not configured yet")
                     }
                     Text(
                         summary,
                         style = MaterialTheme.typography.labelMedium,
-                        color = if (profile.easyTier.isConfigured()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (profile.easyTier.enabled && profile.easyTier.hasUsablePairing()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     if (!easyTierDetectStatus.isNullOrBlank()) {
                         Text(
@@ -1562,7 +1565,7 @@ private fun NetworkControlSheet(
                 }
             }
 
-            if (profile.easyTier.isConfigured()) {
+            if (profile.easyTier.enabled && profile.easyTier.hasUsablePairing()) {
                 Button(
                     onClick = {
                         copiedInlineNotice = true
