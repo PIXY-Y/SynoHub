@@ -14,6 +14,8 @@ A minimalist third-party Android client built for everyday Synology workflows. I
 
 Some phones could sign in to DSM on home Wi-Fi but still find nothing when asked to read the EasyTier configuration. SynoHub now checks the installed SynoHubConnect package first. You can also pair again without clearing the app. We verified a fresh setup on a **DS225+ and Galaxy Z Fold8**, after clearing the phone’s app data and uninstalling the pairing package from the NAS.
 
+[0.1.34 release notes](docs/releases/0.1.34.en.md) · [Test results](docs/releases/0.1.34.verification.md)
+
 ## New in 0.1.33
 
 **Start the task on your phone; let your NAS finish it.** Close SynoHub after you queue a cloud transfer or BT download. The bytes travel between the NAS and the remote service, not through your phone.
