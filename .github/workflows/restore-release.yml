@@ -1,0 +1,69 @@
+name: Restore a signed SynoHub draft
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Exact new tag, e.g. v0.1.35
+        required: true
+      base:
+        description: Exact older published tag, e.g. v0.1.34
+        required: true
+      bundle_sha256:
+        description: SHA-256 shown by the local pack command
+        required: true
+permissions:
+  contents: write
+jobs:
+  assemble:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Reconstitute all release assets and verify them (leave draft unpublished)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          BASE: ${{ inputs.base }}
+          SHA: ${{ inputs.bundle_sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$SHA" =~ ^[0-9a-fA-F]{64}$ ]]
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$BASE" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$BASE" != "$TAG" ]]
+          repo="repos/$GITHUB_REPOSITORY"
+          drafts="$(gh api --paginate --slurp "$repo/releases?per_page=100")"
+          ID="$(jq -er --arg t "$TAG" '[.[][] | select(.draft == true and .tag_name == $t)] | select(length == 1) | .[0].id' <<< "$drafts")"
+          [[ "$ID" =~ ^[0-9]+$ ]]
+          get_draft() { gh api "$repo/releases/$ID" | jq -e --arg t "$TAG" 'select(.tag_name==$t and .draft==true)'; }
+          draft="$(get_draft)"
+          aid="$(jq -er '[.assets[]|select(.name=="transport.zip" and .state=="uploaded")]|select(length==1)|.[0].id' <<< "$draft")"
+          gh api -H 'Accept: application/octet-stream' "$repo/releases/assets/$aid" > transport.zip
+          gh api -H 'Accept: application/vnd.github.raw+json' "$repo/contents/deploy/release/release_delta.py?ref=$GITHUB_SHA" > release_delta.py
+          gh release download "$BASE" -R "$GITHUB_REPOSITORY" -D previous
+          python release_delta.py restore previous transport.zip ready --bundle-sha256 "$SHA"
+          shopt -s nullglob
+          apks=(ready/*.apk)
+          [[ ${#apks[@]} == 2 ]]
+          verifier="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
+          cert=11395b2584746ce7e3a8af47c77ddfecda9831d620bf67903eacfac541c8bcf5
+          for apk in "${apks[@]}"; do
+            output="$("$verifier" verify --print-certs "$apk")"
+            [[ "$(sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p' <<< "$output")" == "$cert" ]]
+          done
+          # Resumable. Never clobber an unexpected same-name asset.
+          for f in ready/*; do
+            n="${f##*/}"; sum="sha256:$(sha256sum "$f"|cut -d' ' -f1)"
+            existing="$(jq -r --arg n "$n" '.assets[]|select(.name==$n)|.digest' <<< "$draft")"
+            if [[ -n "$existing" ]]; then [[ "$sum" == "$existing" ]]; else
+              gh release upload "$TAG" -R "$GITHUB_REPOSITORY" "$f"
+            fi
+          done
+          get_draft > confirmed.json
+          python - <<'PY'
+          from pathlib import Path
+          import json,hashlib
+          local={p.name:'sha256:'+hashlib.file_digest(p.open('rb'),'sha256').hexdigest() for p in Path('ready').iterdir()}
+          remote={a['name']:a['digest'] for a in json.loads(Path('confirmed.json').read_text())['assets'] if a['name']!='transport.zip'}
+          if local!=remote: raise SystemExit('Draft and local release sets / digests differ')
+          PY
+          gh api -X DELETE "$repo/releases/assets/$aid"
+          echo "Verified draft assets and removed the temporary transport. No release was published."

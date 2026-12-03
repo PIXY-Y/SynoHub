@@ -257,6 +257,18 @@ fun OpenListGatewayScreen(
     var picker by remember { mutableStateOf(false) }
     var supported by remember { mutableStateOf(emptySet<String>()) }
     var delete by remember { mutableStateOf<Drive?>(null) }
+    var expiredQuarkDrive by remember { mutableStateOf<Drive?>(null) }
+    var renewQuarkDrive by remember { mutableStateOf<Drive?>(null) }
+    var promptedExpiredQuarkIds by remember(session) { mutableStateOf(emptySet<Int>()) }
+
+    fun maybePromptQuarkExpired(err: String) {
+        if (!looksLikeQuarkCookieExpired(err)) return
+        val target = drives.firstOrNull { it.driver == "Quark" && path.startsWith(it.path) }
+            ?: drives.singleOrNull { it.driver == "Quark" }
+        if (target != null) {
+            expiredQuarkDrive = target
+        }
+    }
 
     val tasks by operations.tasks.collectAsStateWithLifecycle()
     val myTasks = tasks.filter { it.id.startsWith(session.queue + ":") }
@@ -274,7 +286,9 @@ fun OpenListGatewayScreen(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                message = e.message.orEmpty()
+                val err = e.message.orEmpty()
+                message = err
+                maybePromptQuarkExpired(err)
             } finally {
                 busy = false
             }
@@ -366,10 +380,83 @@ fun OpenListGatewayScreen(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            message = e.message.orEmpty()
+            val err = e.message.orEmpty()
+            message = err
+            maybePromptQuarkExpired(err)
         } finally {
             loading = false
         }
+    }
+
+    LaunchedEffect(drives) {
+        val newlyExpired = drives.firstOrNull { d ->
+            d.driver == "Quark" && !d.ready && d.id !in promptedExpiredQuarkIds
+        }
+        if (newlyExpired != null) {
+            promptedExpiredQuarkIds = promptedExpiredQuarkIds + newlyExpired.id
+            expiredQuarkDrive = newlyExpired
+        }
+    }
+
+    expiredQuarkDrive?.let { d ->
+        AlertDialog(
+            onDismissRequest = { expiredQuarkDrive = null },
+            title = {
+                Text(bi("夸克网盘 Cookie 已过期", "Quark Drive cookie expired"))
+            },
+            text = {
+                Text(
+                    bi(
+                        "「${d.name}」的夸克登录 Cookie 已过期或失效，需要重新登录续期后才能继续浏览与互传。续期仅更新 NAS 上的凭证，网盘与 NAS 文件不受影响。",
+                        "The Quark sign-in cookie for \"${d.name}\" has expired. Sign in again to renew the NAS connection—no files are affected."
+                    )
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        expiredQuarkDrive = null
+                        renewQuarkDrive = d
+                    }
+                ) {
+                    Text(bi("重新登录续期", "Sign in to renew"))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { expiredQuarkDrive = null }) {
+                    Text(bi("稍后再说", "Later"))
+                }
+            }
+        )
+    }
+
+    renewQuarkDrive?.let { d ->
+        QuarkWebImportDialog(
+            nasLabel = d.name,
+            onImported = { cookie ->
+                renewQuarkDrive = null
+                work {
+                    session.api.call("delete", buildJsonObject { put("id", d.id) })
+                    session.api.call(
+                        "add",
+                        buildJsonObject {
+                            put("driver", "Quark")
+                            put("name", d.name)
+                            put(
+                                "values",
+                                buildJsonObject {
+                                    put("cookie", cookie)
+                                }
+                            )
+                        }
+                    )
+                    promptedExpiredQuarkIds = promptedExpiredQuarkIds - d.id
+                    message = bi("夸克网盘「${d.name}」Cookie 已续期", "Quark Drive \"${d.name}\" renewed")
+                    refresh++
+                }
+            },
+            onDismiss = { renewQuarkDrive = null }
+        )
     }
 
     Column(
@@ -574,6 +661,7 @@ fun OpenListGatewayScreen(
                         }
 
                         items(drives, key = { it.path }) { d ->
+                            val isQuarkExpired = d.driver == "Quark" && !d.ready
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -583,7 +671,13 @@ fun OpenListGatewayScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clickable(enabled = d.ready) { path = d.path }
+                                        .clickable(enabled = d.ready || isQuarkExpired) {
+                                            if (isQuarkExpired) {
+                                                expiredQuarkDrive = d
+                                            } else {
+                                                path = d.path
+                                            }
+                                        }
                                         .padding(horizontal = 12.dp, vertical = 11.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -591,21 +685,33 @@ fun OpenListGatewayScreen(
                                     DriveProviderMark(d.driver)
                                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                         Text(
-                                            d.name + if (d.ready) "" else bi(" · 授权异常", " · Authorization failed"),
+                                            d.name + when {
+                                                d.ready -> ""
+                                                isQuarkExpired -> bi(" · Cookie 已过期", " · Cookie expired")
+                                                else -> bi(" · 授权异常", " · Authorization failed")
+                                            },
                                             style = MaterialTheme.typography.bodyMedium,
                                             fontWeight = FontWeight.SemiBold,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            if (d.ready) bi("已连接 · 点击浏览与互传", "Connected · tap to browse & transfer")
-                                            else bi("凭证可能已过期，建议移除后重连", "Credentials expired; remove and reconnect"),
+                                            when {
+                                                d.ready -> bi("已连接 · 点击浏览与互传", "Connected · tap to browse & transfer")
+                                                isQuarkExpired -> bi("Cookie 已过期，点击重新登录续期", "Cookie expired; tap to sign in and renew")
+                                                else -> bi("凭证可能已过期，建议移除后重连", "Credentials expired; remove and reconnect")
+                                            },
                                             style = MaterialTheme.typography.labelSmall,
                                             color = if (d.ready) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                          DriveAccountDetails(d.driver, driveMetadata[d.id], supportsDriveInfo, d.ready, driveName = d.name)
+                                    }
+                                    if (isQuarkExpired) {
+                                        TextButton(onClick = { renewQuarkDrive = d }) {
+                                            Text(bi("续期", "Renew"))
+                                        }
                                     }
                                     IconButton(onClick = { delete = d }) {
                                         Icon(Icons.Outlined.DeleteOutline, bi("移除网盘", "Remove drive"))

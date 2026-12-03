@@ -313,6 +313,61 @@ private fun clearWebViewSessionState() {
     }
 }
 
+private const val QUARK_DESKTOP_USER_AGENT =
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+/**
+ * Rewrites an Android WebView User-Agent into a desktop Chrome User-Agent so `pan.quark.cn`
+ * serves the web login portal instead of redirecting to the mobile app download landing page.
+ */
+internal fun desktopQuarkUserAgent(defaultUa: String): String {
+    val trimmed = defaultUa.trim()
+    if (trimmed.isEmpty()) return QUARK_DESKTOP_USER_AGENT
+    val rewritten = trimmed
+        .replace(Regex("""\([^)]*Android[^)]*\)""", RegexOption.IGNORE_CASE), "(X11; Linux x86_64)")
+        .replace("; wv)", ")")
+        .replace(Regex("""\s+Mobile(?=\s+Safari/)""", RegexOption.IGNORE_CASE), "")
+        .replace(Regex("""\s{2,}"""), " ")
+        .trim()
+    return if (
+        rewritten.isEmpty() ||
+        rewritten.contains("Android", ignoreCase = true) ||
+        !rewritten.contains("Mozilla/", ignoreCase = true)
+    ) {
+        QUARK_DESKTOP_USER_AGENT
+    } else {
+        rewritten
+    }
+}
+
+/**
+ * Detects backend/gateway error messages indicating that a mounted Quark Drive cookie has expired
+ * or become invalid and requires re-login renewal.
+ */
+internal fun looksLikeQuarkCookieExpired(message: String): Boolean {
+    val trimmed = message.trim()
+    if (trimmed.isEmpty()) return false
+    val lower = trimmed.lowercase()
+    return listOf(
+        "cookie",
+        "401",
+        "unauthorized",
+        "expired",
+        "invalid token",
+        "token invalid",
+        "not login",
+        "need login",
+        "please login",
+        "relogin",
+        "re-login",
+        "过期",
+        "失效",
+        "未登录",
+        "重新登录",
+        "凭证"
+    ).any { lower.contains(it) }
+}
+
 @Composable
 internal fun QuarkWebImportDialog(
     nasLabel: String,
@@ -320,9 +375,20 @@ internal fun QuarkWebImportDialog(
     onDismiss: () -> Unit
 ) {
     var progress by remember { mutableIntStateOf(0) }
-    var currentUrl by remember { mutableStateOf("https://pan.quark.cn/") }
+    var currentUrl by remember { mutableStateOf(QUARK_PAN_HOME_URL) }
     var errorNote by remember { mutableStateOf("") }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var downloadPaused by remember { mutableStateOf(false) }
+    val navigationClient = remember {
+        QuarkLoginWebViewClient(onAddress = { currentUrl = it }, onDownloadLoop = { downloadPaused = true })
+    }
+    fun retryDesktopHome() {
+        webViewRef?.let { view ->
+            downloadPaused = false
+            errorNote = ""
+            navigationClient.retryFromHome(view)
+        }
+    }
 
     DisposableEffect(Unit) {
         clearWebViewSessionState()
@@ -368,7 +434,7 @@ internal fun QuarkWebImportDialog(
                             maxLines = 1
                         )
                     }
-                    IconButton(onClick = { webViewRef?.reload() }) {
+                    IconButton(onClick = { if (downloadPaused) retryDesktopHome() else webViewRef?.reload() }) {
                         Icon(Icons.Outlined.Refresh, bi("刷新页面", "Reload"))
                     }
                     IconButton(onClick = onDismiss) {
@@ -426,18 +492,15 @@ internal fun QuarkWebImportDialog(
                                 builtInZoomControls = true
                                 displayZoomControls = false
                                 mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                                userAgentString = desktopQuarkUserAgent(userAgentString.orEmpty())
                             }
-                            webViewClient = object : WebViewClient() {
-                                override fun onPageFinished(view: WebView?, url: String?) {
-                                    currentUrl = url.orEmpty()
-                                }
-                            }
+                            webViewClient = navigationClient
                             webChromeClient = object : WebChromeClient() {
                                 override fun onProgressChanged(view: WebView?, newProgress: Int) {
                                     progress = newProgress
                                 }
                             }
-                            loadUrl("https://pan.quark.cn/")
+                            loadUrl(QUARK_PAN_HOME_URL)
                             webViewRef = this
                         }
                     }
@@ -450,7 +513,16 @@ internal fun QuarkWebImportDialog(
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (errorNote.isNotBlank()) {
+                    if (downloadPaused) {
+                        Text(
+                            bi("夸克再次跳向 App 下载页，已停止跳转。", "Quark tried to open the app download page again. Navigation has been stopped."),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                        TextButton(onClick = { retryDesktopHome() }) {
+                            Text(bi("重新打开夸克网页版", "Retry Quark web sign-in"))
+                        }
+                    } else if (errorNote.isNotBlank()) {
                         Text(
                             errorNote,
                             style = MaterialTheme.typography.bodySmall,
@@ -476,8 +548,7 @@ internal fun QuarkWebImportDialog(
                                         cm.getCookie("https://quark.cn"),
                                         cm.getCookie("https://uop.quark.cn"),
                                         cm.getCookie("https://pan.quark.cn"),
-                                        cm.getCookie("https://drive-pc.quark.cn"),
-                                        cm.getCookie(currentUrl)
+                                        cm.getCookie("https://drive-pc.quark.cn")
                                     )
                                 )
                                 if (!looksLikeQuarkAuthCookie(merged)) {

@@ -10,6 +10,10 @@ I bought a Synology before I really understood what a NAS could do. What I wante
 
 A minimalist third-party Android client built for everyday Synology workflows. It connects directly over your home LAN, and seamlessly switches to built-in EasyTier peer-to-peer (with relay fallback) when you’re away — no system VPN toggle and no exposed DSM router ports required.
 
+## [0.1.35](docs/releases/0.1.35.en.md)
+
+Fixed some bugs.
+
 ## 0.1.34: EasyTier first-time pairing
 
 Some phones could sign in to DSM on home Wi-Fi but still find nothing when asked to read the EasyTier configuration. SynoHub now checks the installed SynoHubConnect package first. You can also pair again without clearing the app. We verified a fresh setup on a **DS225+ and Galaxy Z Fold8**, after clearing the phone’s app data and uninstalling the pairing package from the NAS.
@@ -66,10 +70,10 @@ So SynoHub builds **EasyTier P2P hole-punching** straight into the app: stay on 
 
 | Edition | Best for |
 | --- | --- |
-| [**Full APK**](https://github.com/PIXY-Y/SynoHub/releases/download/v0.1.34/SynoHub-Full-0.1.34.apk) | First installation. Includes the four NAS packages for one-tap setup from SynoHub. |
-| [**Light APK**](https://github.com/PIXY-Y/SynoHub/releases/download/v0.1.34/SynoHub-Light-0.1.34.apk) | A configured NAS or another family phone. All mobile features and EasyTier stay; NAS installers are separate. |
+| [**Full APK**](https://github.com/PIXY-Y/SynoHub/releases/download/v0.1.35/SynoHub-Full-0.1.35.apk) | First installation. Includes the four NAS packages for one-tap setup from SynoHub. |
+| [**Light APK**](https://github.com/PIXY-Y/SynoHub/releases/download/v0.1.35/SynoHub-Light-0.1.35.apk) | A configured NAS or another family phone. All mobile features and EasyTier stay; NAS installers are separate. |
 
-[Manual NAS installers, native sources and checksums](https://github.com/PIXY-Y/SynoHub/releases/tag/v0.1.34). If Light prompts for a missing package, a DSM administrator can install its `.spk` in **Package Center → Manual Install**, then refresh SynoHub.
+[Manual NAS installers, native sources and checksums](https://github.com/PIXY-Y/SynoHub/releases/tag/v0.1.35). If Light prompts for a missing package, a DSM administrator can install its `.spk` in **Package Center → Manual Install**, then refresh SynoHub.
 
 ### Step 2: Pick Your Setup Mode
 

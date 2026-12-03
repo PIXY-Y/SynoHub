@@ -119,4 +119,45 @@ class CloudDriveAuthFlowsTest {
         val dark = bits.count { it }
         assertTrue(dark in 200..(64 * 64 - 200))
     }
+
+    @Test
+    fun desktopQuarkUserAgentStripsAndroidAndMobileTokens() {
+        val phoneWebViewUa =
+            "Mozilla/5.0 (Linux; Android 15; SM-F9710 Build/AP3A.240905.015.A2; wv) " +
+                "AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.6778.200 Mobile Safari/537.36"
+        val desktopUa = desktopQuarkUserAgent(phoneWebViewUa)
+
+        assertTrue(desktopUa.contains("X11; Linux x86_64"))
+        assertFalse(desktopUa.contains("Android", ignoreCase = true))
+        assertFalse(desktopUa.contains("; wv"))
+        assertFalse(desktopUa.contains(" Mobile "))
+        assertTrue(desktopQuarkUserAgent("").contains("X11; Linux x86_64"))
+    }
+
+    @Test
+    fun isQuarkMobileDownloadRedirectDetectsDownloadLandingAndAppSchemes() {
+        assertTrue(
+            isQuarkMobileDownloadRedirect(
+                "https://h5.sm.cn/blm/mobile-entry-97/index?utm_source=track&ref=a"
+            )
+        )
+        assertTrue(isQuarkMobileDownloadRedirect("quark://pan/home"))
+        assertTrue(isQuarkMobileDownloadRedirect("intent://pan.quark.cn/#Intent;end"))
+        assertTrue(isQuarkMobileDownloadRedirect("https://pan.quark.cn/download"))
+
+        assertFalse(isQuarkMobileDownloadRedirect("https://pan.quark.cn/"))
+        assertFalse(isQuarkMobileDownloadRedirect("https://pan.quark.cn/s/abc123"))
+        assertFalse(isQuarkMobileDownloadRedirect("https://drive.quark.cn/"))
+    }
+
+    @Test
+    fun looksLikeQuarkCookieExpiredDetectsAuthAndExpiryErrors() {
+        assertTrue(looksLikeQuarkCookieExpired("cookie expired, please login again"))
+        assertTrue(looksLikeQuarkCookieExpired("HTTP 401 Unauthorized"))
+        assertTrue(looksLikeQuarkCookieExpired("夸克凭证已失效，请重新登录"))
+        assertTrue(looksLikeQuarkCookieExpired("Token过期"))
+
+        assertFalse(looksLikeQuarkCookieExpired("网络连接超时，请重试"))
+        assertFalse(looksLikeQuarkCookieExpired(""))
+    }
 }
