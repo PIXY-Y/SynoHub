@@ -1,0 +1,52 @@
+#!/bin/sh
+set -eu
+umask 077
+var=${SYNOPKG_PKGVAR:?}
+bin=${SYNOPKG_PKGDEST:?}/bin/recycle-worker
+sock="$var/control.sock"
+pidfile="$var/recycle.pid"
+fail_start() {
+    printf '%s\n' "$1" >&2
+    if [ -n "${SYNOPKG_TEMP_LOGFILE:-}" ]; then
+        printf '%s\n' "$1" > "$SYNOPKG_TEMP_LOGFILE" || :
+    fi
+    exit 1
+}
+alive() {
+    [ -s "$pidfile" ] || return 1
+    read -r pid < "$pidfile" || return 1
+    case "$pid" in ''|*[!0-9]*) return 1;; esac
+    [ "$(readlink "/proc/$pid/exe" 2>/dev/null)" = "$(readlink -f "$bin")" ]
+}
+case "${1:-}" in
+start)
+    if alive; then [ -S "$sock" ]; exit; fi
+    # Traverse to the CGI socket, never list the private package state.
+    chmod 711 "$var" || fail_start 'SynoHubRecycle: could not prepare package data directory'
+    rm -f "$sock"
+    SYNOHUB_DSM_PORT=$(sed -n 's/^admin_port="\([0-9]*\)".*/\1/p' /etc/synoinfo.conf | head -1)
+    export SYNOHUB_DSM_PORT
+    cd "$var"
+    # Record only this invocation when reporting why the service never became ready.
+    log="$var/recycle.log"
+    printf 'SynoHubRecycle startup\n' >>"$log"
+    "$bin" </dev/null >>"$log" 2>&1 &
+    pid=$!; echo "$pid" > "$pidfile"
+    i=0; while [ ! -S "$sock" ]; do
+        if ! kill -0 "$pid" 2>/dev/null; then
+            rm -f "$pidfile"
+            msg=$(tail -n 3 "$log" | awk '/^SynoHubRecycle startup$/{msg=""} /^SynoHubRecycle: /{msg=substr($0,1,360)} END{print msg}')
+            fail_start "${msg:-SynoHubRecycle: worker exited before opening the package socket}"
+        fi
+        i=$((i+1)); if [ "$i" -ge 25 ]; then kill "$pid" 2>/dev/null || :; rm -f "$pidfile"; fail_start 'SynoHubRecycle: package socket did not become ready'; fi
+        sleep 1
+    done ;;
+stop)
+    if alive; then
+        kill "$pid"
+        i=0; while alive; do i=$((i+1)); [ "$i" -lt 25 ] || exit 1; sleep 1; done
+    fi
+    rm -f "$pidfile" "$sock" ;;
+status) alive && [ -S "$sock" ] ;;
+*) exit 1 ;;
+esac

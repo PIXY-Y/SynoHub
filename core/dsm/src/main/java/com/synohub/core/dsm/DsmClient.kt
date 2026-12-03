@@ -34,12 +34,23 @@ class DsmClient(
 ) {
     val json = Json { ignoreUnknownKeys = true }
 
+    data class LibraryFileChange(val account: String, val paths: Set<String>, val restored: Boolean)
+    private val _libraryFileChanges = kotlinx.coroutines.flow.MutableSharedFlow<LibraryFileChange>()
+    val libraryFileChanges: kotlinx.coroutines.flow.SharedFlow<LibraryFileChange> get() = _libraryFileChanges
+    suspend fun notifyLibraryFilesChanged(account: String?, paths: Set<String>, restored: Boolean = false) {
+        if (account != null && paths.isNotEmpty()) _libraryFileChanges.emit(LibraryFileChange(account, paths, restored))
+    }
+
     fun isApiAvailable(api: String): Boolean = apiRegistry.resolve(api, 1) != null
+
+    fun activeBaseUrl(): String = baseUrlProvider()
 
     /** Keep authenticated in-app media on the DSM client's TLS policy and network route. */
     fun mediaCallFactory(): okhttp3.Call.Factory = okhttp3.Call.Factory { request ->
         httpClientProvider().newCall(request)
     }
+
+    fun packageControlCalls():okhttp3.Call.Factory = httpClientProvider().newBuilder().followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).readTimeout(55,java.util.concurrent.TimeUnit.SECONDS).build()
 
     suspend fun get(
         api: String,
@@ -69,7 +80,10 @@ class DsmClient(
         preferredVersion: Int,
         method: String,
         params: Map<String, String> = emptyMap()
-    ): JsonObject = (executeWithRetry(api) { sid ->
+    ): JsonObject = postRaw(api, preferredVersion, method, params) as? JsonObject ?: JsonObject(emptyMap())
+
+    suspend fun postRaw(api: String, preferredVersion: Int, method: String,
+                        params: Map<String, String> = emptyMap()): JsonElement = executeWithRetry(api) { sid ->
         val endpoint = apiRegistry.require(api, preferredVersion)
         val form = FormBody.Builder()
             .add("api", endpoint.api)
@@ -81,14 +95,39 @@ class DsmClient(
             .url("${baseUrlProvider()}/webapi/${endpoint.path}")
             .post(form.build())
             .build()
-    } as? JsonObject) ?: JsonObject(emptyMap())
+    }
+
+    /** One Package Center wizard submission; never replay an install or upgrade on auth/transport errors. */
+    suspend fun submitPackageWizard(compound: JsonArray): JsonObject {
+        sessionManager.ensureApiRegistry()
+        val endpoint = apiRegistry.require("SYNO.Entry.Request", 1)
+        val sid = sessionManager.sid.value ?: sessionManager.refreshSession()
+        val form = FormBody.Builder()
+            .add("api", endpoint.api).add("version", endpoint.version.toString()).add("method", "request")
+            .add("_sid", sid).add("stop_when_error", "true").add("mode", "\"sequential\"")
+            .add("compound", compound.toString()).build()
+        val once = object : RequestBody() {
+            override fun contentType() = form.contentType()
+            override fun contentLength() = form.contentLength()
+            override fun isOneShot() = true
+            override fun writeTo(sink: BufferedSink) = form.writeTo(sink)
+        }
+        val req = Request.Builder().url("${baseUrlProvider()}/webapi/${endpoint.path}").post(once).build()
+        return withContext(Dispatchers.IO) {
+            httpClientProvider().newBuilder().retryOnConnectionFailure(false).followRedirects(false)
+                .readTimeout(1, java.util.concurrent.TimeUnit.HOURS).build().newCall(req).execute().use { resp ->
+                    check(resp.isSuccessful) { "DSM Package Center: HTTP ${resp.code}" }
+                    parseDsmData(resp.body?.string() ?: error(bi("DSM 响应为空", "DSM returned an empty response")), endpoint.api).jsonObject
+                }
+        }
+    }
 
     suspend fun uploadFile(
         destFolderPath: String,
         fileName: String,
         mimeType: String,
         contentLength: Long,
-        overwrite: Boolean = false,
+        overwrite: Boolean? = false,
         openStream: () -> InputStream
     ): JsonObject = postMultipart(
         api = "SYNO.FileStation.Upload",
@@ -96,9 +135,8 @@ class DsmClient(
         method = "upload",
         formFields = mapOf(
             "path" to destFolderPath,
-            "create_parents" to "true",
-            "overwrite" to overwrite.toString()
-        ),
+            "create_parents" to "true"
+        ) + (overwrite?.let { mapOf("overwrite" to it.toString()) } ?: emptyMap()),
         filePartName = "file",
         fileName = fileName,
         mimeType = mimeType,
@@ -161,7 +199,8 @@ class DsmClient(
             val form = multipartBuilder.build()
             return Request.Builder()
                 .url(url.build())
-                .post(if (api == "SYNO.FileStation.Upload") form.forFileStationUpload() else form)
+                .post(if (api == "SYNO.FileStation.Upload" || api == "SYNO.Core.Package.Installation" && method == "upload")
+                    form.forDsmUpload() else form)
                 .build()
         }
 
@@ -199,8 +238,8 @@ class DsmClient(
     ) = withContext(Dispatchers.IO) {
         val request = Request.Builder().url(url).get().build()
         httpClientProvider().newCall(request).execute().use { resp ->
-            check(resp.isSuccessful) { "下载失败: HTTP ${resp.code}" }
-            val body = resp.body ?: error("下载响应体为空")
+            if (!resp.isSuccessful) throw DsmDownloadHttpException(resp.code)
+            val body = resp.body ?: error(bi("下载响应体为空", "The download response was empty"))
             body.byteStream().use { stream ->
                 onBytes(stream, body.contentLength())
             }
@@ -223,10 +262,10 @@ class DsmClient(
     private suspend fun executeRaw(request: Request, api: String): JsonElement = withContext(Dispatchers.IO) {
         httpClientProvider().newCall(request).execute().use { resp ->
             check(resp.isSuccessful) {
-                if (resp.code == 401) "$api：HTTP 401，请求未通过身份认证"
+                if (resp.code == 401) bi("$api：HTTP 401，请求未通过身份认证", "$api: HTTP 401, authentication failed")
                 else "$api：HTTP ${resp.code}"
             }
-            val raw = resp.body?.string() ?: error("DSM 响应为空")
+            val raw = resp.body?.string() ?: error(bi("DSM 响应为空", "DSM returned an empty response"))
             parseDsmData(raw, api)
         }
     }

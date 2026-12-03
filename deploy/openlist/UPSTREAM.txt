@@ -1,0 +1,8 @@
+OpenList v4.2.10, unchanged official Linux x86_64 musl release.
+Project: https://github.com/OpenListTeam/OpenList
+Source revision: 7c26f1012c2951441233dce4ef309753fc76165d
+Source: https://github.com/OpenListTeam/OpenList/tree/7c26f1012c2951441233dce4ef309753fc76165d
+Release, binaries and source archives: https://github.com/OpenListTeam/OpenList/releases/tag/v4.2.10
+Archive: openlist-linux-musl-amd64.tar.gz
+SHA-256: d862094de34f8cca4a57dcee8fb21e4f935fc4fcbd6a561b66ab2e07852e7e82
+The separate OpenList executable is licensed by its upstream contributors under AGPLv3; SynoHub's own redistribution restrictions do not apply to OpenList.

@@ -1,0 +1,59 @@
+#!/bin/sh
+set -eu
+base=/var/packages/SynoHubBT
+bin="$base/target/bin/bt-worker"
+pidfile="$base/var/worker.pid"
+marker="$base/var/private/worker.ready"
+layoutfile="$base/var/private/bt-heartbeat-path"
+alive() {
+    [ -r "$pidfile" ] && read -r pid runid <"$pidfile" || return 1
+    case "$pid" in ''|*[!0-9]*) return 1;; esac
+    # On Linux a zombie no longer has an executable link.
+    [ "$(readlink "/proc/$pid/exe" 2>/dev/null)" = "$(readlink -f "$bin")" ]
+}
+ready() {
+    alive && [ -n "$runid" ] && [ -r "$marker" ] || return 1
+    [ "$(cat "$marker")" = "$pid:$runid" ] || return 1
+    [ -r "$layoutfile" ] && IFS= read -r heartbeat <"$layoutfile" || return 1
+    stamp=$(stat -c %Y "$heartbeat" 2>/dev/null) || return 1
+    now=$(date +%s)
+    [ "$stamp" -le "$now" ] && [ "$((now-stamp))" -le 90 ] && grep -q '"state":"ready"' "$heartbeat"
+}
+wait_ready() {
+    left=45
+    while [ "$left" -gt 0 ]; do
+        ready && return 0
+        # The first poll may race fork/exec while proc still points at the launcher shell.
+        if ! alive; then [ "$left" -eq 45 ] || return 1; fi
+        sleep 1
+        left=$((left-1))
+    done
+    return 1
+}
+case "$1" in
+start)
+    if alive; then wait_ready; exit $?; fi
+    "$bin" check
+    # Matching a fresh random launch ID prevents accepting even an old marker with a reused PID.
+    token=$(cat /proc/sys/kernel/random/uuid)
+    [ -n "$token" ]
+    rm -f "$marker"
+    SYNOHUB_RUN_ID="$token" "$bin" run </dev/null >/dev/null 2>"$base/var/private/startup.log" &
+    child=$!
+    (umask 077; printf '%s %s\n' "$child" "$token" >"$pidfile")
+    if wait_ready; then exit 0; fi
+    if alive && [ "$pid" = "$child" ]; then kill "$child" 2>/dev/null || :; fi
+    echo 'Worker did not become ready; see the private startup.log' >&2
+    exit 1
+    ;;
+stop)
+    if alive; then
+        kill "$pid"; remaining=35
+        while alive && [ "$remaining" -gt 0 ]; do sleep 1; remaining=$((remaining-1)); done
+        if alive; then exit 1; fi
+    fi
+    rm -f "$pidfile" "$marker"
+    ;;
+status) ready ;;
+*) exit 1 ;;
+esac

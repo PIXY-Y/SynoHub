@@ -1,5 +1,6 @@
 package com.synohub.feature.dsmweb
 
+import com.synohub.core.dsm.bi
 import android.annotation.SuppressLint
 import android.net.Uri
 import android.net.http.SslError
@@ -89,7 +90,7 @@ internal fun WebView.configureForSynology(
             error: WebResourceError?
         ) {
             if (request?.isForMainFrame == true) {
-                val msg = "页面加载失败: ${error?.description ?: "未知错误"} (${error?.errorCode})"
+                val msg = bi("页面加载失败: ${error?.description ?: "未知错误"} (${error?.errorCode})", "Could not load page: ${error?.description ?: "Unknown error"} (${error?.errorCode})")
                 Log.e("SynoHub-WebView", "$msg url=${request.url}")
                 onErrorMessage(msg)
             }
@@ -119,7 +120,7 @@ internal fun WebView.configureForSynology(
                 if (x509 != null) {
                     val actualPin = com.synohub.core.network.HttpClientFactory.certSha256Hex(x509)
                     if (!actualPin.equals(pin, ignoreCase = true)) {
-                        onErrorMessage("网页 HTTPS 证书指纹与已固定的群晖证书不匹配")
+                        onErrorMessage(bi("网页 HTTPS 证书指纹与已固定的群晖证书不匹配", "The HTTPS certificate does not match the pinned NAS certificate"))
                         handler.cancel()
                         return
                     }

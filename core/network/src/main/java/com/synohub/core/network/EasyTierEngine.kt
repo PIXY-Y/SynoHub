@@ -12,6 +12,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -48,11 +49,11 @@ class EasyTierEngine(
     private val _linkStatus = MutableStateFlow<EasyTierLinkStatus>(EasyTierLinkStatus.Idle)
     override val linkStatus: StateFlow<EasyTierLinkStatus> = _linkStatus.asStateFlow()
 
-    override suspend fun start(config: EasyTierConfig) {
+    override suspend fun start(config: EasyTierConfig): Unit = withContext(Dispatchers.IO) {
         mutex.withLock {
             val current = process
             if (current != null && current.isAlive && activeConfig == config) {
-                return
+                return@withLock
             }
             stopLocked()
 
@@ -77,16 +78,18 @@ class EasyTierEngine(
                     "target=${config.nasVirtualIp}:${config.nasPort} -> 127.0.0.1:${config.localForwardPort})"
             )
 
-            val spawned = ProcessBuilder(args)
-                .redirectErrorStream(true)
-                .start()
-
             try {
                 EasyTierForegroundService.start(context)
             } catch (e: IllegalStateException) {
-                spawned.destroy()
                 configFile.delete()
-                throw IOException("Android 未允许在后台启动隧道，请在前台连接", e)
+                throw IOException(networkText("Android 未允许在后台启动隧道，请在前台连接", "Android blocked a background tunnel start. Open the app to connect."), e)
+            }
+            val spawned = try {
+                ProcessBuilder(args).redirectErrorStream(true).start()
+            } catch (e: IOException) {
+                EasyTierForegroundService.stop(context)
+                configFile.delete()
+                throw e
             }
             process = spawned
             activeConfig = config
@@ -118,6 +121,7 @@ class EasyTierEngine(
                     process = null
                     activeConfig = null
                     appendLog("EasyTier 进程退出 (code=$code)")
+                    runtimeConfigFile().delete()
                     _isRunning.value = false
                     _linkStatus.value = EasyTierLinkStatus.Idle
                     EasyTierForegroundService.stop(context)
@@ -126,7 +130,7 @@ class EasyTierEngine(
         }
     }
 
-    override suspend fun stop() {
+    override suspend fun stop(): Unit = withContext(Dispatchers.IO) {
         mutex.withLock {
             stopLocked()
         }

@@ -1,5 +1,6 @@
 package com.synohub.feature.dashboard
 
+import com.synohub.core.dsm.bi
 import com.synohub.core.dsm.DsmClient
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -23,8 +24,8 @@ data class PowerScheduleEntry(
     val enabled: Boolean = true
 ) {
     init {
-        require(hour in 0..23 && minute in 0..59) { "请选择有效的时间" }
-        require(weekdays.isNotEmpty() && weekdays.all { it in 0..6 }) { "请至少选择一个有效的星期" }
+        require(hour in 0..23 && minute in 0..59) { bi("请选择有效的时间", "Choose a valid time") }
+        require(weekdays.isNotEmpty() && weekdays.all { it in 0..6 }) { bi("请至少选择一个有效的星期", "Choose at least one day of the week") }
     }
 }
 
@@ -43,7 +44,7 @@ class DashboardPowerSchedule(private val client: DsmClient) {
     private suspend fun readTables(): Map<PowerScheduleAction, MutableList<JsonObject>> {
         val data = client.get(api, Int.MAX_VALUE, "load")
         return PowerScheduleAction.entries.associateWith { action ->
-            val rows = data[action.wireKey] as? JsonArray ?: error("DSM 未返回完整的开关机计划")
+            val rows = data[action.wireKey] as? JsonArray ?: error(bi("DSM 未返回完整的开关机计划", "DSM did not return the complete power schedule"))
             rows.map { it.jsonObject }.toMutableList()
         }
     }
@@ -68,7 +69,7 @@ class DashboardPowerSchedule(private val client: DsmClient) {
         val oldIndex = if (original != null && oldRows != null) {
             if (oldRows.getOrNull(original.index) == original.originalRow) original.index
             else oldRows.indices.singleOrNull { oldRows[it] == original.originalRow }
-                ?: error("这条计划已在 DSM 中更改，请刷新后再编辑")
+                ?: error(bi("这条计划已在 DSM 中更改，请刷新后再编辑", "This schedule changed in DSM. Refresh before editing."))
         } else null
         if (entry == null) {
             requireNotNull(oldRows).removeAt(requireNotNull(oldIndex))

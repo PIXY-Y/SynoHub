@@ -7,11 +7,13 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.synohub.core.dsm.DsmException
 import com.synohub.core.dsm.TransferManager
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.FileNotFoundException
@@ -34,6 +36,8 @@ internal data class PickedMedia(val name: String, val mime: String, val size: Lo
 
 data class PhotosUiState(
     val space: PhotoSpace = PhotoSpace.PERSONAL,
+    val uploadRevision: Long = 0,
+    val removedFilePaths: PhotoPathChanges = PhotoPathChanges(),
     val tab: PhotosTab = PhotosTab.TIMELINE,
     val mediaFilter: TimelineMedia = TimelineMedia.ALL,
     val filters: PhotoFilters = PhotoFilters(),
@@ -62,9 +66,53 @@ class PhotosViewModel(
     internal val favoriteRevision = MutableStateFlow(0)
 
     private var loadJob: Job? = null
+    private var uploadIndexRefresh: Job? = null
     private var loadGeneration: Long = 0L
+    private var fileIndexRefresh: Job? = null
 
     init {
+        reload()
+        val account = repository.client.sessionManager.gatewayAccountScope()
+        viewModelScope.launch {
+            val username = repository.client.sessionManager.packageWizardAccount.first()
+            repository.client.libraryFileChanges.collect { change ->
+                if (change.account != account || repository.client.sessionManager.gatewayAccountScope() != account) return@collect
+                val paths = change.paths.mapNotNull { photoLibraryPath(it, username) }.toSet()
+                if (paths.isEmpty()) return@collect
+                val previous = _uiState.value.removedFilePaths
+                val hidden = previous.changed(paths, change.restored)
+                if (change.restored && hidden == previous) return@collect
+                _uiState.value = _uiState.value.copy(removedFilePaths = hidden)
+                refreshAfterFileChange()
+                fileIndexRefresh?.cancel()
+                fileIndexRefresh = launch {
+                    // Older Photos versions may omit the folder field. Give the NAS index time
+                    // to catch up. A timer or an incomplete page is never proof that a path was recreated.
+                    for (wait in listOf(3000L, 12000L)) {
+                        delay(wait)
+                        val state = _uiState.value
+                        val stillIndexed = state.items.any { hidden.hides(it) ||
+                            it.folder == null && paths.any { p -> p.startsWith(it.space.uploadFolder + "/") } }
+                        if (stillIndexed || state.tab == PhotosTab.FOLDERS || state.tab == PhotosTab.ALBUMS)
+                            refreshAfterFileChange()
+                    }
+                }
+            }
+        }
+    }
+
+    internal suspend fun reconcileIndexedFiles(items: List<PhotoItem>) {
+        val mask = _uiState.value.removedFilePaths
+        if (mask.isEmpty()) return
+        val candidates = items.filter(mask::hides).mapNotNull(PhotoItem::ownFilePath).toSet()
+        val found = repository.existingIndexedFiles(candidates)
+        if (found.isNotEmpty() && _uiState.value.removedFilePaths === mask)
+            _uiState.value = _uiState.value.copy(removedFilePaths = mask.changed(found, restored = true))
+    }
+
+    private fun refreshAfterFileChange() {
+        _uiState.value = _uiState.value.copy(uploadRevision = _uiState.value.uploadRevision + 1)
+        favoriteRevision.value++
         reload()
     }
 
@@ -83,7 +131,7 @@ class PhotosViewModel(
                         val (name, size) = resolver.query(uri, columns, null, null, null)?.use { row ->
                             if (!row.moveToFirst() || row.isNull(0)) null
                             else row.getString(0) to if (row.isNull(1)) -1L else row.getLong(1)
-                        } ?: throw FileNotFoundException("无法读取选中的媒体文件")
+                        } ?: throw FileNotFoundException(bi("无法读取选中的媒体文件", "Could not read the selected media file"))
                         PickedMedia(name, resolver.getType(uri) ?: "application/octet-stream", size) {
                             resolver.openInputStream(uri) ?: throw FileNotFoundException(name)
                         }
@@ -93,7 +141,7 @@ class PhotosViewModel(
                 _uiState.value = _uiState.value.copy(error = e.message)
                 return@launch
             } catch (e: SecurityException) {
-                _uiState.value = _uiState.value.copy(error = "所选媒体的读取授权已失效，请重新选择")
+                _uiState.value = _uiState.value.copy(error = bi("所选媒体的读取授权已失效，请重新选择", "Read access to the selected media has expired. Select it again."))
                 return@launch
             }
             enqueueMedia(destination, media, folder)
@@ -103,15 +151,53 @@ class PhotosViewModel(
     internal fun enqueueMedia(destination: PhotoSpace, media: List<PickedMedia>, folder: String = destination.uploadFolder) {
         for (item in media) {
             transferManager.enqueueUpload(folder, item.name, item.mime, item.size,
-                overwrite = false, openStream = item.open)
+                source = com.synohub.core.dsm.OperationSource.PHOTOS, openStream = item.open,
+                onCompleted = { storedName -> onManualUploadConfirmed(destination, storedName) })
         }
         _uiState.value = _uiState.value.copy(
-            message = "${media.size} 项已加入传输队列 → $folder（同名跳过）"
+            message = bi("${media.size} 项已加入传输队列 → $folder", "Queued ${media.size} items → $folder")
         )
+    }
+
+    // File Station confirms storage before Photos finishes indexing. Refresh the visible
+    // space immediately; coalesce the delayed index checks for a multi-file upload.
+    private fun onManualUploadConfirmed(destination: PhotoSpace, filename: String) {
+        if (_uiState.value.space != destination) return
+        viewModelScope.launch {
+            if (_uiState.value.space != destination) return@launch
+            uploadIndexRefresh?.cancel()
+            fun refreshVisible() {
+                _uiState.value = _uiState.value.copy(uploadRevision = _uiState.value.uploadRevision + 1)
+                if (_uiState.value.tab == PhotosTab.TIMELINE) reload()
+            }
+            refreshVisible()
+            uploadIndexRefresh = launch indexCheck@{
+                // Indexing is NAS-side and asynchronous. Stop as soon as the file appears;
+                // a picture with older EXIF time need not be on the timeline's first page.
+                for (wait in listOf(1500L, 3500L, 7000L)) {
+                    delay(wait)
+                    val state = _uiState.value
+                    if (state.space != destination || state.tab !in listOf(PhotosTab.FOLDERS, PhotosTab.TIMELINE)) return@indexCheck
+                    if (state.tab == PhotosTab.TIMELINE && state.items.any { it.filename == filename }) return@indexCheck
+                    val indexed = try {
+                        repository.libraryMedia(destination, null, filename, 0).any { it.filename == filename }
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        false
+                    }
+                    if (indexed || wait == 7000L) {
+                        if (_uiState.value.space == destination) refreshVisible()
+                        return@indexCheck
+                    }
+                }
+            }
+        }
     }
 
     fun selectSpace(space: PhotoSpace) {
         if (_uiState.value.space == space) return
+        uploadIndexRefresh?.cancel()
         invalidateLoads()
         _uiState.value = _uiState.value.copy(
             space = space,
@@ -215,13 +301,13 @@ class PhotosViewModel(
                     albums = updatedAlbums ?: _uiState.value.albums,
                     selectedIds = if (addSelected) emptySet() else _uiState.value.selectedIds,
                     message = if (selectedItems.isNotEmpty()) {
-                        "已创建相册「$trimmed」并加入 ${selectedItems.size} 项"
+                        bi("已创建相册「$trimmed」并加入 ${selectedItems.size} 项", "Created “$trimmed” and added ${selectedItems.size} items")
                     } else {
-                        "已创建相册「$trimmed」"
+                        bi("已创建相册「$trimmed」", "Created “$trimmed”")
                     }
                 )
             } catch (e: Exception) {
-                _uiState.value = _uiState.value.copy(error = e.message ?: "创建相册失败")
+                _uiState.value = _uiState.value.copy(error = e.message ?: bi("创建相册失败", "Could not create album"))
             }
         }
     }
@@ -232,14 +318,14 @@ class PhotosViewModel(
         if (selectedItems.isEmpty()) return
         viewModelScope.launch {
             try {
-                check(album.type == "normal") { "条件相册由 NAS 自动收录照片" }
+                check(album.type == "normal") { bi("条件相册由 NAS 自动收录照片", "The NAS automatically adds items to conditional albums") }
                 repository.addItemsToAlbum(album.id, selectedItems)
                 _uiState.value = _uiState.value.copy(
                     selectedIds = emptySet(),
-                    message = "已将 ${selectedItems.size} 项加入「${album.name}」"
+                    message = bi("已将 ${selectedItems.size} 项加入「${album.name}」", "Added ${selectedItems.size} items to “${album.name}”")
                 )
             } catch (e: Exception) {
-                _uiState.value = _uiState.value.copy(error = e.message ?: "加入相册失败")
+                _uiState.value = _uiState.value.copy(error = e.message ?: bi("加入相册失败", "Could not add items to album"))
             }
         }
     }
@@ -254,13 +340,13 @@ class PhotosViewModel(
                     reload()
                 }
                 _uiState.value = _uiState.value.copy(message = when (action) {
-                    is AlbumAction.Cover -> "已设置相册封面"
-                    is AlbumAction.RemoveMembers -> "已从相册移出，原件保留"
-                    is AlbumAction.Delete -> "已删除相册，原件保留"
-                    is AlbumAction.Rename -> "已更新相册名称"
+                    is AlbumAction.Cover -> bi("已设置相册封面", "Album cover set")
+                    is AlbumAction.RemoveMembers -> bi("已从相册移出，原件保留", "Removed items from the album. Originals kept.")
+                    is AlbumAction.Delete -> bi("已删除相册，原件保留", "Album deleted. Originals kept.")
+                    is AlbumAction.Rename -> bi("已更新相册名称", "Album name updated")
                 })
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-            catch (e: Exception) { _uiState.value = _uiState.value.copy(error = e.message ?: "更新相册失败") }
+            catch (e: Exception) { _uiState.value = _uiState.value.copy(error = e.message ?: bi("更新相册失败", "Could not update album")) }
         }
     }
 
@@ -269,9 +355,9 @@ class PhotosViewModel(
             fileName = item.filename.ifBlank { "photo_${item.id}" },
             url = repository.downloadUrl(item, baseUrl),
             expectedSize = item.filesize,
-            subfolder = "SynoHub/Photos"
+            subfolder = "SynoHub/Photos", source = com.synohub.core.dsm.OperationSource.PHOTOS
         )
-        _uiState.value = _uiState.value.copy(message = "已加入传输队列: ${item.filename}")
+        _uiState.value = _uiState.value.copy(message = bi("已加入传输队列: ${item.filename}", "Added to transfers: ${item.filename}"))
     }
 
     fun downloadSelected(baseUrl: String) {
@@ -282,12 +368,12 @@ class PhotosViewModel(
                 fileName = item.filename.ifBlank { "photo_${item.id}" },
                 url = repository.downloadUrl(item, baseUrl),
                 expectedSize = item.filesize,
-                subfolder = "SynoHub/Photos"
+                subfolder = "SynoHub/Photos", source = com.synohub.core.dsm.OperationSource.PHOTOS
             )
         }
         _uiState.value = _uiState.value.copy(
             selectedIds = emptySet(),
-            message = "已加入传输队列（共 ${selected.size} 项）"
+            message = bi("已加入传输队列（共 ${selected.size} 项）", "Added ${selected.size} items to transfers")
         )
     }
 
@@ -301,11 +387,11 @@ class PhotosViewModel(
                 repository.deleteItems(state.space, selected)
                 _uiState.value = _uiState.value.copy(
                     selectedIds = emptySet(),
-                    message = "已删除 ${selected.size} 项"
+                    message = bi("已删除 ${selected.size} 项", "Deleted ${selected.size} items")
                 )
                 reload()
             } catch (e: Exception) {
-                _uiState.value = _uiState.value.copy(error = e.message ?: "删除失败")
+                _uiState.value = _uiState.value.copy(error = e.message ?: bi("删除失败", "Delete failed"))
             }
         }
     }
@@ -375,6 +461,8 @@ class PhotosViewModel(
                 if (!isSameRequestContext(requestGen, requestSpace, requestTab, requestAlbumId)) {
                     return@launch
                 }
+                reconcileIndexedFiles(page)
+                if (!isSameRequestContext(requestGen, requestSpace, requestTab, requestAlbumId)) return@launch
                 val latest = _uiState.value
                 val merged = if (reset) page else latest.items + page
                 _uiState.value = latest.copy(
@@ -388,9 +476,9 @@ class PhotosViewModel(
                     return@launch
                 }
                 val friendlyError = if (e is DsmException && e.code == 801 && requestSpace == PhotoSpace.SHARED) {
-                    "群晖 Photos 尚未开启「共享空间」，请先在群晖 Photos 网页端设置中启用共享空间"
+                    bi("群晖 Photos 尚未开启「共享空间」，请先在群晖 Photos 网页端设置中启用共享空间", "Shared Space is disabled. Enable it in the Synology Photos web app first.")
                 } else {
-                    e.message ?: "加载照片失败"
+                    e.message ?: bi("加载照片失败", "Could not load photos")
                 }
                 val latest = _uiState.value
                 _uiState.value = latest.copy(
@@ -425,7 +513,7 @@ class PhotosViewModel(
                 }
                 _uiState.value = _uiState.value.copy(
                     isLoading = false,
-                    error = e.message ?: "加载相册失败"
+                    error = e.message ?: bi("加载相册失败", "Could not load albums")
                 )
             }
         }

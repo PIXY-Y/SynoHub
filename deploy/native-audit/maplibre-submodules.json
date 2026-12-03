@@ -1,0 +1,290 @@
+[
+  {
+    "path": "docs/doxygen/doxygen-awesome-css",
+    "repo": "jothepro/doxygen-awesome-css",
+    "commit": "a3c119b4797be2039761ec1fa0731f038e3026f6",
+    "sha256": "65ac8a91792704d0760a471c4bfc705c6148fdda4b7572a6871d40234ff71db2"
+  },
+  {
+    "path": "platform/windows/vendor/vcpkg",
+    "repo": "microsoft/vcpkg",
+    "commit": "ce613c41372b23b1f51333815feb3edd87ef8a8b",
+    "sha256": "b4fd78369d05036bc99c5890c90822d478c61f0ad7d75afd5cd70af29e4c0e84"
+  },
+  {
+    "path": "vendor/PMTiles",
+    "repo": "protomaps/PMTiles",
+    "commit": "60f3331ca9d5cfa4fcdf1e076a3d3059aebb17bb",
+    "sha256": "ddacfc9a61f2a57e45fb91f15e56e9e4503c930b1f690e953af590b8421dc9b1"
+  },
+  {
+    "path": "vendor/Vulkan-Headers",
+    "repo": "KhronosGroup/Vulkan-Headers",
+    "commit": "d192041a2fc9c9fd8ae67d8ae3f32c5511541f04",
+    "sha256": "03dde8c030c88bb0ff4396c16f96acbef725411a37aefe70b3e64670517b5210"
+  },
+  {
+    "path": "vendor/VulkanMemoryAllocator",
+    "repo": "GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator",
+    "commit": "7942b798289f752dc23b0a79516fd8545febd718",
+    "sha256": "83808b05c4b049b709edef737a7c00b6ed91bda67bcacecf8197dcd5462f651c"
+  },
+  {
+    "path": "vendor/benchmark",
+    "repo": "google/benchmark",
+    "commit": "344117638c8ff7e239044fd0fa7085839fc03021",
+    "sha256": "8e7b955f04bc6984e4f14074d0d191474f76a6c8e849e04a9dced49bc975f2d4"
+  },
+  {
+    "path": "vendor/boost",
+    "repo": "maplibre/maplibre-gl-native-boost",
+    "commit": "805bc2ee74cc06d7159ec9ac9bf56072c16a2389",
+    "sha256": "0dbdd9eae96c4401612ec0f58dc581b61b7236f37539fd52a973e532f85e8664"
+  },
+  {
+    "path": "vendor/cpp-httplib",
+    "repo": "yhirose/cpp-httplib",
+    "commit": "30b7732565c4630263b43c34267a605a1511f794",
+    "sha256": "09af686678f46792d0ab85ff0d1d67f68d42b66106e6cb0dff068c5314029040"
+  },
+  {
+    "path": "vendor/earcut.hpp",
+    "repo": "mapbox/earcut.hpp",
+    "commit": "0d0897a9dc462edf6396aedb335ddeb4aa302b78",
+    "sha256": "80dc63f6f71fd7bbad4dbc334a4e8a384d78d65e7b49a2dbc497b9b5dc6967fa"
+  },
+  {
+    "path": "vendor/earcut.hpp/glfw",
+    "repo": "glfw/glfw",
+    "commit": "90e22947c60b0c1fa47cf1496790ce1942e4a5d8",
+    "sha256": "45bc7a7ed80e817e7469e6274b3ada419dde3bdf960c9f8de987358ee4aed17b"
+  },
+  {
+    "path": "vendor/eternal",
+    "repo": "mapbox/eternal",
+    "commit": "dd2f5b9ff38fcd36b59efd9d289127fa73efc6cb",
+    "sha256": "4dbdce9a659753fe95bbbeee14c08d7ec93a5ec4517d8532eeafe5b102183914"
+  },
+  {
+    "path": "vendor/eternal/vendor/benchmark",
+    "repo": "google/benchmark",
+    "commit": "bb15a4e3bf4c5941ee7124d284ed9ef96e9a1c68",
+    "sha256": "f4997cb43038382165443f3bc55da3a2fa2ddd94157771044568e71e25c902d6"
+  },
+  {
+    "path": "vendor/freetype",
+    "repo": "freetype/freetype",
+    "commit": "42608f77f20749dd6ddc9e0536788eaad70ea4b5",
+    "sha256": "68ce87bb59ea209eb7350f41a94a27519ce16b37011b475a1e62d4abee154b66"
+  },
+  {
+    "path": "vendor/freetype/subprojects/dlg",
+    "repo": "nyorain/dlg",
+    "commit": "72dfcc858c040c54a6a0b88fcb7e70ee186d3167",
+    "sha256": "f46472bea5854cf3c738f0e7aea90d7b0645629ec78fdf7a67bf7696955e7446"
+  },
+  {
+    "path": "vendor/glslang",
+    "repo": "KhronosGroup/glslang",
+    "commit": "8a85691a0740d390761a1008b4696f57facd02c4",
+    "sha256": "1d1497cfb763cdc80782a86ec269b053f3cae0e7cbef2278bf0eb1855ab0bfcb"
+  },
+  {
+    "path": "vendor/googletest",
+    "repo": "google/googletest",
+    "commit": "b514bdc898e2951020cbdca1304b75f5950d1f59",
+    "sha256": "9257316d65d6259f6596bc4fa5464092305ab3f3d9dc6d7e5780ab462d8baa64"
+  },
+  {
+    "path": "vendor/harfbuzz",
+    "repo": "harfbuzz/harfbuzz",
+    "commit": "c1eb66d4159fec311334aee5c0a59384491d3989",
+    "sha256": "2498e7cbaae5948017d99028bacba7d4f459be7904df247ccf260da15fc1e9c9"
+  },
+  {
+    "path": "vendor/maplibre-native-base/deps/cheap-ruler-cpp",
+    "repo": "mapbox/cheap-ruler-cpp",
+    "commit": "2778eb89cb3b078d31ce225c7592360d6d9bb0a0",
+    "sha256": "3b5519fef3bdc9679caf53456cb09233a25a825b6cc8007d5a811ad38b5102f4"
+  },
+  {
+    "path": "vendor/maplibre-native-base/deps/geojson-vt-cpp",
+    "repo": "mapbox/geojson-vt-cpp",
+    "commit": "b0f25fec9eb068cdf6fb9556b3cd11fd3694abf0",
+    "sha256": "0db7f1318969828211273afa5e6ab1213ae4443aa3c768925f8859880aaf3b05"
+  },
+  {
+    "path": "vendor/maplibre-native-base/deps/geojson-vt-cpp/.mason",
+    "repo": "mapbox/mason",
+    "commit": "9e7f1d8d54ac6c60d09b9c4744d20dbfbc7bc860",
+    "sha256": "e59d5345a1547fbe3ca27cd638c6e010cf1091accc3b8d4031164bf3e6079888"
+  },
+  {
+    "path": "vendor/maplibre-native-base/deps/geojson.hpp",
+    "repo": "mapbox/geojson-cpp",
+    "commit": "ca4638c545183d9c138464d93f2c20975c8c4808",
+    "sha256": "330da89c830881b10d49bc1419d3909db053a72ef716e49bcde7c835f28be6e4"
+  },
+  {
+    "path": "vendor/maplibre-native-base/deps/geojson.hpp/.mason",
+    "repo": "mapbox/mason",
+    "commit": "b1582f56531830b7e7015d291f8f0158e88c2246",
+    "sha256": "3426eb1fd0902241639a0549d4d737d5e5a800811362d0b9c1e331617eb86466"
+  },
+  {
+    "path": "vendor/maplibre-native-base/deps/geometry.hpp",
+    "repo": "mapbox/geometry.hpp",
+    "commit": "a5571a3ace5853e0d1e8d5fbdc87163c824ebeb7",
+    "sha256": "9aeaf2f6296d8e42e5ed1d86e3aac2bd0fb80b01761e1a51287385b5867a0bc2"
+  },
+  {
+    "path": "vendor/maplibre-native-base/deps/jni.hpp",
+    "repo": "mapbox/jni.hpp",
+    "commit": "57ca9ed4bbeb22ed8d20a55063dcaa217ba47f42",
+    "sha256": "663b4d3762a2e1051e6fb20d7fc579ddb5f1357c14e9beaedae032ee4c4cb37b"
+  },
+  {
+    "path": "vendor/maplibre-native-base/deps/pixelmatch-cpp",
+    "repo": "mapbox/pixelmatch-cpp",
+    "commit": "61f433cb485d6b08dc7fe97ae5f8717007c7bda1",
+    "sha256": "5b1729efc86ec1a926ff7559295a9acc23f3d9f2794c34606095f8e216e214e0"
+  },
+  {
+    "path": "vendor/maplibre-native-base/deps/shelf-pack-cpp",
+    "repo": "mapbox/shelf-pack-cpp",
+    "commit": "450f25f710c346f9c1583eab2749e011081ed20e",
+    "sha256": "c4e4765286e085935249017e0c9c3d18956ee1a44c9ceeba413127aa1bf8eaef"
+  },
+  {
+    "path": "vendor/maplibre-native-base/deps/supercluster.hpp",
+    "repo": "mapbox/supercluster.hpp",
+    "commit": "e5ba492754f865b475577fd85eecc3be70e050ce",
+    "sha256": "752c258b2968fa88a941eb41843fba2bd4d31c07be99a1ee57ec447f3b9ffb4d"
+  },
+  {
+    "path": "vendor/maplibre-native-base/deps/supercluster.hpp/.mason",
+    "repo": "mapbox/mason",
+    "commit": "e78d6d7c729f05e53a77f6156056974d13b8c32f",
+    "sha256": "85946edbbcef5d305cb959c394d68bd8798f6dc8b94c74aed73c248441bb5313"
+  },
+  {
+    "path": "vendor/maplibre-native-base/deps/variant",
+    "repo": "mapbox/variant",
+    "commit": "a2a4858345423a760eca300ec42acad1ad123aa3",
+    "sha256": "9e8881831e8476140fee579f30c7a5ff5eea4aa19b3427b67ceeab009a063548"
+  },
+  {
+    "path": "vendor/maplibre-native-base/deps/variant/.mason",
+    "repo": "mapbox/mason",
+    "commit": "6adb140160cb549400f73ea35c1d9eb5782210e0",
+    "sha256": "281911b051c3225f7ae991f9d5cf3d8b00ed366a7a30493dbe4db8eeb97ed524"
+  },
+  {
+    "path": "vendor/maplibre-native-base/extras/args",
+    "repo": "Taywee/args",
+    "commit": "016aa8a054dd88b8e1d2a020466ce38f310444cc",
+    "sha256": "da9398f0cc145306a847672d5bbf6bf9eba66f9e86b1cd0ef7dee7608fd64673"
+  },
+  {
+    "path": "vendor/maplibre-native-base/extras/expected-lite",
+    "repo": "martinmoene/expected-lite",
+    "commit": "95b9cb015fa17baa749c2b396b335906e1596a9e",
+    "sha256": "7238a966ee6b93fdbf2669736ddd35a6103967eb9d5369af8b740bff2401615c"
+  },
+  {
+    "path": "vendor/maplibre-native-base/extras/filesystem",
+    "repo": "gulrak/filesystem",
+    "commit": "9fda7b0afbd0640f482f4aea8720a8c0afd18740",
+    "sha256": "af8eecd0dd49374707de7582d18e0c9a3b3140868b6cb549d25e4a62523cd1f5"
+  },
+  {
+    "path": "vendor/maplibre-native-base/extras/kdbush.hpp",
+    "repo": "mourner/kdbush.hpp",
+    "commit": "e1e847bfe97c8cdc09edbe87a4e74babc512d18d",
+    "sha256": "f1cd05ef6bc110dd275d9d320bfc61fef8ac9274af984907ea1a7c7363b37bf6"
+  },
+  {
+    "path": "vendor/maplibre-native-base/extras/kdbush.hpp/.mason",
+    "repo": "mapbox/mason",
+    "commit": "1f9a7bb04855ad9ce673e0e27084eddd690b2752",
+    "sha256": "f942fc0427a918ae2150177c68a03cb1932cad666df409f5bab0322bbd459d48"
+  },
+  {
+    "path": "vendor/maplibre-native-base/extras/rapidjson",
+    "repo": "Tencent/rapidjson",
+    "commit": "27c3a8dc0e2c9218fe94986d249a12b5ed838f1d",
+    "sha256": "bca173d66f8a93ad5ac2a3b28c86da0b95f378613d6f25791af0153944960b37"
+  },
+  {
+    "path": "vendor/maplibre-native-base/extras/rapidjson/thirdparty/gtest",
+    "repo": "google/googletest",
+    "commit": "ba96d0b1161f540656efdaed035b3c062b60e006",
+    "sha256": "949c556896cf31ed52e53449e17a1276b8b26d3ee5932f5ca49ee929f4b35c51"
+  },
+  {
+    "path": "vendor/polylabel",
+    "repo": "mapbox/polylabel",
+    "commit": "6ed5f1aef3510a6c43d7d9348078948a7e074868",
+    "sha256": "ae606383bb0efe49ed2166ebc1b8e401eb323b20c6ee6953b91a059baa1bf78e"
+  },
+  {
+    "path": "vendor/polylabel/.mason",
+    "repo": "mapbox/mason",
+    "commit": "1f9a7bb04855ad9ce673e0e27084eddd690b2752",
+    "sha256": "f942fc0427a918ae2150177c68a03cb1932cad666df409f5bab0322bbd459d48"
+  },
+  {
+    "path": "vendor/protozero",
+    "repo": "mapbox/protozero",
+    "commit": "f379578a3f7c8162aac0ac31c2696de09a5b5f93",
+    "sha256": "841abeb25043b0e3c9e035f0816961406c7f76e3ab47228330133011c9d17aee"
+  },
+  {
+    "path": "vendor/unique_resource",
+    "repo": "okdshin/unique_resource",
+    "commit": "cba309e92ec79a95be2aa5a324a688a06af8d40a",
+    "sha256": "b6954dd82f95badcb351d1dbf3893c4d2e9b6d8d61534ea42de60015b377471b"
+  },
+  {
+    "path": "vendor/unordered_dense",
+    "repo": "martinus/unordered_dense",
+    "commit": "729896c7ba8bbd9da5573679270133086d05b5dd",
+    "sha256": "c2ab3b73215ee48064e915e21558128599ab8d021c5fe4919a630e36b343afff"
+  },
+  {
+    "path": "vendor/vector-tile",
+    "repo": "maplibre/mvt-cpp",
+    "commit": "8ad3bf0b78bf9cb0dba0abaccec0c180e1c27ab3",
+    "sha256": "935cde552c7aa7fcf35ecabd9791e27346b34b7bdeaf33486a7376e1e6530139"
+  },
+  {
+    "path": "vendor/vector-tile/bench/mvt-bench-fixtures",
+    "repo": "mapbox/mvt-bench-fixtures",
+    "commit": "77758e86720801c5fb7db7a2c578bfe137eb8872",
+    "sha256": "9098238c4cc7dcee34285c87e2ad40e25eeb11c81e3f41238fe23e007066a490"
+  },
+  {
+    "path": "vendor/vector-tile/test/mvt-fixtures",
+    "repo": "mapbox/mvt-fixtures",
+    "commit": "2bf95cf80be810e1b20b92f178b26a739151a929",
+    "sha256": "5535c54a626cf0bb5f5444fa28f06545ee6215dbf2fa9b98dc5eb775810bde8e"
+  },
+  {
+    "path": "vendor/wagyu",
+    "repo": "mapbox/wagyu",
+    "commit": "9c87e553a51170e4ce85fd2ef3160bc3434eb751",
+    "sha256": "d02bb91e8bc9be12d22ed33cc8b832b588e14dbf3892ec625f427c5f9937ee5c"
+  },
+  {
+    "path": "vendor/wagyu/tests/geometry-test-data",
+    "repo": "mapnik/geometry-test-data",
+    "commit": "a623c19a91947a9d29f9ec5625ce620ab42325dc",
+    "sha256": "4f4a9e017bb14e27024b4f82752bb98912ab23364e0b984c03d8f699ada21b5b"
+  },
+  {
+    "path": "vendor/zip-archive",
+    "repo": "ZipArchive/ZipArchive",
+    "commit": "b145c6f3619619fb48715c479643e2f2e0e42d2d",
+    "sha256": "61673ff649ad3e4bc886f519fb01bbb58e1f5dfd64f86e581a5b316f9f5aa569"
+  }
+]

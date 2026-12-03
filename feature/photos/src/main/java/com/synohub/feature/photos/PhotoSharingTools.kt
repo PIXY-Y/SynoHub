@@ -1,5 +1,7 @@
 package com.synohub.feature.photos
 
+import com.synohub.core.player.videoCoverPlaceholder
+
 import android.app.DatePickerDialog
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -29,6 +31,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.ImageLoader
 import coil.compose.AsyncImage
 import com.synohub.core.dsm.*
@@ -44,8 +47,11 @@ private const val SHARE = "SYNO.Foto.Sharing.Passphrase"
 private const val MISC = "SYNO.Foto.Sharing.Misc"
 private const val REQUEST = "SYNO.Foto.PhotoRequest"
 private fun quoted(value: String) = JsonPrimitive(value).toString()
-private const val PRIVATE_SHARE_HINT = "局域网链接供同网浏览器使用；外网需接入同一 EasyTier。只用 SynoHub 的家人可在聊天中点收到的链接。"
-internal enum class ShareTab(val title: String) { RECEIVED("与我共享"), SENT("我分享的"), REQUESTS("照片请求") }
+private val PRIVATE_SHARE_HINT get() = bi("局域网链接供同网浏览器使用；外网需接入同一 EasyTier。只用 SynoHub 的家人可在聊天中点收到的链接。", "LAN links work on the same network. For remote access, join the same EasyTier network. Family members using SynoHub can open the link in Chat.")
+internal enum class ShareTab(private val zh: String, private val en: String) { RECEIVED("与我共享", "Shared with me"), SENT("我分享的", "Shared by me"), REQUESTS("照片请求", "Photo requests");
+
+    val title: String get() = bi(zh, en)
+}
 internal data class Invitee(val id: Long, val type: String, val name: String, val role: String)
 internal data class SharedAlbumInfo(
     val id: Long, val name: String, val type: String, val shared: Boolean, val privacy: String,
@@ -72,7 +78,7 @@ internal suspend fun PhotosRepository.sharedAlbums(tab: ShareTab, offset: Int, c
 }
 internal suspend fun PhotosRepository.shareInfo(id: Long): SharedAlbumInfo {
     val result = client.get(ALBUM, 4, "get", mapOf("id" to "[$id]", "additional" to """["sharing_info"]"""))
-    return sharedAlbum(result.arr("list")?.singleOrNull()?.jsonObject ?: error("相册已移走或不可见"))
+    return sharedAlbum(result.arr("list")?.singleOrNull()?.jsonObject ?: error(bi("相册已移走或不可见", "This album has been moved or is no longer visible")))
 }
 internal suspend fun PhotosRepository.shareDirectory(teamSpaceOnly: Boolean = false): List<Invitee> =
     client.get(MISC, 1, "list_user_group", mapOf("team_space_sharable_list" to teamSpaceOnly.toString())).arr("list")!!.map { member(it.jsonObject) }
@@ -88,8 +94,8 @@ internal suspend fun PhotosRepository.setAlbumShared(album: SharedAlbumInfo, ena
 internal suspend fun PhotosRepository.changeInvitee(album: SharedAlbumInfo, who: Invitee, role: String?) {
     // Provision a *disabled* link for a previously unshared album, on explicit confirmation only.
     val token = album.token.ifBlank {
-        check(!album.shared) { "共享中的相册没有返回链接标识" }
-        setAlbumShared(album, false).str("passphrase").also { check(it.isNotBlank()) { "群晖未返回链接标识" } }
+        check(!album.shared) { bi("共享中的相册没有返回链接标识", "The shared album did not return a link ID") }
+        setAlbumShared(album, false).str("passphrase").also { check(it.isNotBlank()) { bi("群晖未返回链接标识", "The NAS did not return a link ID") } }
     }
     val edits = buildJsonArray {
         if (!album.shared) add(buildJsonObject {
@@ -109,7 +115,7 @@ internal suspend fun PhotosRepository.setAlbumPublicSharing(album: SharedAlbumIn
     require(publicRole == null || publicRole in setOf("view", "download"))
     if (publicRole != null) {
         val token = album.token.ifBlank {
-            setAlbumShared(album, true).str("passphrase").also { check(it.isNotBlank()) { "群晖未返回链接标识" } }
+            setAlbumShared(album, true).str("passphrase").also { check(it.isNotBlank()) { bi("群晖未返回链接标识", "The NAS did not return a link ID") } }
         }
         val edits = buildJsonArray {
             add(buildJsonObject {
@@ -159,11 +165,11 @@ internal suspend fun PhotosRepository.updatePhotoRequest(request: PhotoRequestIn
     return request.copy(description = description, expiration = expiration, fileSizeLimit = fileSizeLimit)
 }
 private fun roleLabel(role: String) = when (role) {
-    "view" -> "查看"; "download" -> "下载"; "upload" -> "贡献"; else -> role
+    "view" -> bi("查看", "View"); "download" -> bi("下载", "Download"); "upload" -> bi("贡献", "Contribute"); else -> role
 }
 private fun visibleTo(privacy: String) = when (privacy) {
-    "private" -> "仅指定账号"; "public-view" -> "持链接者可查看"; "public-download" -> "持链接者可下载"
-    "" -> "未提供可见范围"; else -> privacy
+    "private" -> bi("仅指定账号", "Specified accounts only"); "public-view" -> bi("持链接者可查看", "Anyone with the link can view"); "public-download" -> bi("持链接者可下载", "Anyone with the link can download")
+    "" -> bi("未提供可见范围", "Visibility not specified"); else -> privacy
 }
 
 @Composable
@@ -206,7 +212,7 @@ internal fun PhotoSharingTools(viewModel: PhotosViewModel, space: PhotoSpace, ba
                 ) {
                     Icon(Icons.Outlined.PersonAdd, null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(if (chooseAlbum) "返回「我分享的」列表" else "选择相册，管理共享与邀请成员")
+                    Text(if (chooseAlbum) bi("返回「我分享的」列表", "Back to Shared by me") else bi("选择相册，管理共享与邀请成员", "Select an album to manage sharing and invitations"))
                 }
             }
         }
@@ -218,7 +224,7 @@ internal fun PhotoSharingTools(viewModel: PhotosViewModel, space: PhotoSpace, ba
                 ) {
                     Icon(Icons.Outlined.AddLink, null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("新建照片请求 · ${space.label}")
+                    Text(bi("新建照片请求 · ${space.label}", "New photo request · ${space.label}"))
                 }
             }
         }
@@ -238,7 +244,10 @@ internal fun PhotoSharingTools(viewModel: PhotosViewModel, space: PhotoSpace, ba
                 }
                 busy = false
             }
-            LazyColumn {
+            val visualStyle by AppVisualState.style.collectAsStateWithLifecycle()
+            LazyColumn(
+                contentPadding = PaddingValues(bottom = if (visualStyle == VisualStyle.GLASS) 108.dp else 20.dp)
+            ) {
                 items(albums, key = { it.id }) { album ->
                     ListItem(headlineContent = { Text(album.name) }, supportingContent = {
                         Text(listOfNotNull(album.owner.takeIf { it.isNotBlank() },
@@ -256,8 +265,8 @@ internal fun PhotoSharingTools(viewModel: PhotosViewModel, space: PhotoSpace, ba
                         when {
                             busy -> CircularProgressIndicator()
                             error != null -> Text(error!!, color = MaterialTheme.colorScheme.error)
-                            albums.isEmpty() && requests.isEmpty() -> Text(if (chooseAlbum) "没有可管理的相册" else "这里还没有${tab.title}")
-                            more -> OutlinedButton(onClick = { offset += PAGE }) { Text("加载更多") }
+                            albums.isEmpty() && requests.isEmpty() -> Text(if (chooseAlbum) bi("没有可管理的相册", "No albums to manage") else bi("这里还没有${tab.title}", "Nothing in ${tab.title} yet"))
+                            more -> OutlinedButton(onClick = { offset += PAGE }) { Text(bi("加载更多", "Load more")) }
                         }
                     }
                 }
@@ -279,30 +288,30 @@ internal fun PhotoSharingTools(viewModel: PhotosViewModel, space: PhotoSpace, ba
             editing = false; selectedRequest = it; revision++
         }) else AlertDialog(onDismissRequest = { if (!busy) selectedRequest = null }, title = { Text(r.name) },
             text = { Column {
-                Text("收集位置：${if (r.space == "shared_space") "共享空间" else "个人空间"} ${r.path}")
+                Text(bi("收集位置：${if (r.space == "shared_space") "共享空间" else "个人空间"} ${r.path}", "Collection folder: ${if (r.space == "shared_space") "Shared Space" else "Personal Space"} ${r.path}"))
                 if (r.description.isNotBlank()) Text(r.description)
-                if (r.expiration > 0) Text("到期：${Instant.ofEpochSecond(r.expiration).atZone(ZoneId.systemDefault()).toLocalDate()}")
-                Text(if (r.fileSizeLimit > 0) "单文件上限：${r.fileSizeLimit / (1024 * 1024)} MB" else "未设单文件大小上限")
-                Text("持有请求链接的人可上传到此位置。$PRIVATE_SHARE_HINT")
+                if (r.expiration > 0) Text(bi("到期：${Instant.ofEpochSecond(r.expiration).atZone(ZoneId.systemDefault()).toLocalDate()}", "Expires: ${Instant.ofEpochSecond(r.expiration).atZone(ZoneId.systemDefault()).toLocalDate()}"))
+                Text(if (r.fileSizeLimit > 0) bi("单文件上限：${r.fileSizeLimit / (1024 * 1024)} MB", "Maximum file size: ${r.fileSizeLimit / (1024 * 1024)} MB") else bi("未设单文件大小上限", "No per-file size limit"))
+                Text(bi("持有请求链接的人可上传到此位置。$PRIVATE_SHARE_HINT", "Anyone with the request link can upload here. $PRIVATE_SHARE_HINT"))
                 if (r.link.isNotBlank()) {
                     val link = repo.shareLink(baseUrl, r.link)
                     TextButton(enabled = link != null, onClick = { link?.let { clipboard.setText(AnnotatedString(it)) } }) {
-                        Text(if (link != null) "复制请求链接" else "没有可复制的 NAS 链接")
+                        Text(if (link != null) bi("复制请求链接", "Copy request link") else bi("没有可复制的 NAS 链接", "No NAS link available to copy"))
                     }
                 }
                 if (!confirming) {
-                    TextButton(onClick = { editing = true }) { Text("编辑描述与收集限制") }
-                    TextButton(onClick = { confirming = true }) { Text("停止收集") }
+                    TextButton(onClick = { editing = true }) { Text(bi("编辑描述与收集限制", "Edit description and limits")) }
+                    TextButton(onClick = { confirming = true }) { Text(bi("停止收集", "Stop collecting")) }
                 }
-                else Text("确定删除此照片请求并撤销链接？")
+                else Text(bi("确定删除此照片请求并撤销链接？", "Delete this photo request and revoke its link?"))
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             } }, confirmButton = { TextButton(enabled = !busy, onClick = {
                 if (!confirming) selectedRequest = null else {
                     busy = true
                     scope.launch { photoRequest({error = it}) { repo.closePhotoRequest(r); selectedRequest = null; revision++ }; busy = false }
                 }
-            }) { Text(if (confirming) "撤销请求链接" else "完成") } },
-            dismissButton = { if (confirming) TextButton(onClick = { confirming = false }) { Text("取消") } })
+            }) { Text(if (confirming) bi("撤销请求链接", "Revoke request link") else "完成") } },
+            dismissButton = { if (confirming) TextButton(onClick = { confirming = false }) { Text(bi("取消", "Cancel")) } })
     }
 }
 
@@ -330,14 +339,14 @@ internal fun AlbumInviteDialog(repo: PhotosRepository, albumId: Long, baseUrl: S
             copied = false
         }
     }
-    AlertDialog(onDismissRequest = { if (!busy) close() }, title = { Text(album?.name ?: "相册共享与邀请") },
+    AlertDialog(onDismissRequest = { if (!busy) close() }, title = { Text(album?.name ?: bi("相册共享与邀请", "Album sharing and invitations")) },
         text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             val a = album
             if (a == null && error == null) CircularProgressIndicator()
             if (a != null) {
                 Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
                     Text(
-                        if (a.shared) "当前范围：${visibleTo(a.privacy)}。$PRIVATE_SHARE_HINT" else "当前未开启共享。开启下方公开链接或添加受邀账号即可分享。",
+                        if (a.shared) bi("当前范围：${visibleTo(a.privacy)}。$PRIVATE_SHARE_HINT", "Current visibility: ${visibleTo(a.privacy)}. $PRIVATE_SHARE_HINT") else bi("当前未开启共享。开启下方公开链接或添加受邀账号即可分享。", "Sharing is off. Enable a link below or invite a NAS account to share this album."),
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.fillMaxWidth().padding(10.dp)
                     )
@@ -353,11 +362,11 @@ internal fun AlbumInviteDialog(repo: PhotosRepository, albumId: Long, baseUrl: S
                     ) {
                         Icon(Icons.Outlined.ContentCopy, null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(if (link == null) "没有可复制的 NAS 链接" else if (copied) "已复制分享链接" else "复制相册链接")
+                        Text(if (link == null) bi("没有可复制的 NAS 链接", "No NAS link available to copy") else if (copied) bi("已复制分享链接", "Share link copied") else bi("复制相册链接", "Copy album link"))
                     }
                 }
                 if (!stop) {
-                    Text("公开链接访问", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(bi("公开链接访问", "Public link access"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     val currentPublicRole = when {
                         !a.shared -> null
                         a.privacy == "public-download" -> "download"
@@ -365,7 +374,7 @@ internal fun AlbumInviteDialog(repo: PhotosRepository, albumId: Long, baseUrl: S
                         else -> null
                     }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(null to "仅受邀账号", "view" to "持链接查看", "download" to "持链接下载").forEach { (pubRole, label) ->
+                        listOf(null to bi("仅受邀账号", "Invited accounts only"), "view" to bi("持链接查看", "View with link"), "download" to bi("持链接下载", "Download with link")).forEach { (pubRole, label) ->
                             FilterChip(
                                 selected = if (pubRole == null) a.shared && currentPublicRole == null else currentPublicRole == pubRole,
                                 enabled = !busy,
@@ -386,7 +395,7 @@ internal fun AlbumInviteDialog(repo: PhotosRepository, albumId: Long, baseUrl: S
                     }
                     val memberEntries = a.members.filter { it.type == "user" || it.type == "group" }
                     if (memberEntries.isNotEmpty()) {
-                        Text("已有受邀成员", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(bi("已有受邀成员", "Invited members"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     memberEntries.forEach { who ->
                         val name = who.name.ifBlank { directory.find { it.type == who.type && it.id == who.id }?.name ?: who.id.toString() }
@@ -405,10 +414,10 @@ internal fun AlbumInviteDialog(repo: PhotosRepository, albumId: Long, baseUrl: S
                         }
                     }
                     OutlinedTextField(query, { query = it; selected = null }, singleLine = true,
-                        label = { Text("查找 NAS 账号或组") }, modifier = Modifier.fillMaxWidth())
+                        label = { Text(bi("查找 NAS 账号或组", "Find a NAS account or group")) }, modifier = Modifier.fillMaxWidth())
                     if (query.isNotBlank() && selected == null) {
                         val matches = directory.filter { it.name.contains(query, ignoreCase = true) && (it.type == "user" || it.type == "group") }
-                        if (matches.isEmpty()) Text("没有匹配的账号或组", style = MaterialTheme.typography.bodySmall)
+                        if (matches.isEmpty()) Text(bi("没有匹配的账号或组", "No matching accounts or groups"), style = MaterialTheme.typography.bodySmall)
                         matches.take(25).forEach { who ->
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
@@ -419,31 +428,31 @@ internal fun AlbumInviteDialog(repo: PhotosRepository, albumId: Long, baseUrl: S
                                 }
                             ) {
                                 Text(
-                                    "${who.name}（${if (who.type == "group") "组" else "账号"}）",
+                                    bi("${who.name}（${if (who.type == "group") "组" else "账号"}）", "${who.name} (${if (who.type == "group") "group" else "account"})"),
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
                                 )
                             }
                         }
                     }
                     selected?.let { who ->
-                        Text("共享对象：${who.name}", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                        Text(bi("共享对象：${who.name}", "Share with: ${who.name}"), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             (if (a.type == "normal") listOf("view","download","upload") else listOf("view","download")).forEach { value ->
                                 FilterChip(role == value && !remove, { role = value; remove = false }, { Text(roleLabel(value)) })
                             }
                         }
                         if (a.shared && a.members.any { it.id == who.id && it.type == who.type })
-                            TextButton(onClick = { remove = !remove }) { Text(if (remove) "撤销移除" else "移除这个对象", color = MaterialTheme.colorScheme.error) }
+                            TextButton(onClick = { remove = !remove }) { Text(if (remove) bi("撤销移除", "Undo removal") else bi("移除这个对象", "Remove this member"), color = MaterialTheme.colorScheme.error) }
                         Text(
-                            if (remove) "保存后撤销该对象的直接授权，其他授权保持不变。"
-                            else if (!a.shared) "保存后将启用相册共享，不开放匿名访问；保留已有账号授权，并允许 ${who.name} ${roleLabel(role)}。"
-                            else "保存后允许 ${who.name} ${roleLabel(role)}。已有链接可见范围保持不变。",
+                            if (remove) bi("保存后撤销该对象的直接授权，其他授权保持不变。", "Saving revokes this member’s direct access. Other grants are unchanged.")
+                            else if (!a.shared) bi("保存后将启用相册共享，不开放匿名访问；保留已有账号授权，并允许 ${who.name} ${roleLabel(role)}。", "Saving enables album sharing without anonymous access, keeps existing grants, and lets ${who.name} perform this action: ${roleLabel(role)}.")
+                            else bi("保存后允许 ${who.name} ${roleLabel(role)}。已有链接可见范围保持不变。", "Saving grants ${who.name} this permission: ${roleLabel(role)}. Existing link visibility stays unchanged."),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    if (a.shared) TextButton(onClick = { stop = true }) { Text("停止整个相册共享…", color = MaterialTheme.colorScheme.error) }
-                } else Text("停止共享「${a.name}」？该相册所有接收者的共享访问将停用。")
+                    if (a.shared) TextButton(onClick = { stop = true }) { Text(bi("停止整个相册共享…", "Stop sharing this album…"), color = MaterialTheme.colorScheme.error) }
+                } else Text(bi("停止共享「${a.name}」？该相册所有接收者的共享访问将停用。", "Stop sharing “${a.name}”? All recipients will lose access to this shared album."))
             }
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         } }, confirmButton = {
@@ -458,8 +467,8 @@ internal fun AlbumInviteDialog(repo: PhotosRepository, albumId: Long, baseUrl: S
                     }
                     busy = false
                 }
-            }) { Text(if (stop) "确认停止共享" else "保存共享设置") }
-        }, dismissButton = { TextButton(enabled = !busy, onClick = close) { Text("取消") } })
+            }) { Text(if (stop) bi("确认停止共享", "Confirm stop sharing") else bi("保存共享设置", "Save sharing settings")) }
+        }, dismissButton = { TextButton(enabled = !busy, onClick = close) { Text(bi("取消", "Cancel")) } })
 }
 
 @Composable
@@ -476,11 +485,11 @@ private fun EditRequestDialog(repo: PhotosRepository, request: PhotoRequestInfo,
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val zone = ZoneId.systemDefault()
-    AlertDialog(onDismissRequest = { if (!busy) close() }, title = { Text("编辑「${request.name}」") },
+    AlertDialog(onDismissRequest = { if (!busy) close() }, title = { Text(bi("编辑「${request.name}」", "Edit “${request.name}”")) },
         text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(description, { if (it.length <= 100) description = it }, enabled = !busy,
-                label = { Text("请求描述（最多 100 字）") })
-            Text(if (expiration == 0L) "没有到期日" else "到期日：${Instant.ofEpochSecond(expiration).atZone(zone).toLocalDate()}")
+                label = { Text(bi("请求描述（最多 100 字）", "Request description (up to 100 characters)")) })
+            Text(if (expiration == 0L) bi("没有到期日", "No expiration") else bi("到期日：${Instant.ofEpochSecond(expiration).atZone(zone).toLocalDate()}", "Expires: ${Instant.ofEpochSecond(expiration).atZone(zone).toLocalDate()}"))
             Row {
                 TextButton(enabled = !busy, onClick = {
                     val today = LocalDate.now(zone)
@@ -490,21 +499,21 @@ private fun EditRequestDialog(repo: PhotosRepository, request: PhotoRequestInfo,
                     }, initial.year, initial.monthValue - 1, initial.dayOfMonth).apply {
                         datePicker.minDate = today.atStartOfDay(zone).toInstant().toEpochMilli()
                     }.show()
-                }) { Text("选择到期日") }
-                if (expiration != 0L) TextButton(enabled = !busy, onClick = { expiration = 0 }) { Text("取消到期限制") }
+                }) { Text(bi("选择到期日", "Choose expiration date")) }
+                if (expiration != 0L) TextButton(enabled = !busy, onClick = { expiration = 0 }) { Text(bi("取消到期限制", "Remove expiration")) }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("限制单个文件大小", Modifier.weight(1f))
+                Text(bi("限制单个文件大小", "Limit individual file size"), Modifier.weight(1f))
                 Switch(checked = limited, onCheckedChange = { limited = it }, enabled = !busy)
             }
-            if (limited) OutlinedTextField(size, { size = it }, label = { Text("单个文件 1–3000 MB") },
+            if (limited) OutlinedTextField(size, { size = it }, label = { Text(bi("单个文件 1–3000 MB", "Per-file limit: 1–3000 MB")) },
                 singleLine = true, isError = bytes == null, enabled = !busy)
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         } }, confirmButton = { TextButton(enabled = !busy && changed && bytes != null, onClick = {
             val newLimit = bytes ?: return@TextButton
             busy = true
             scope.launch { photoRequest({error = it}) { saved(repo.updatePhotoRequest(request, description, expiration, newLimit)) }; busy = false }
-        }) { Text("保存更改") } }, dismissButton = { TextButton(enabled = !busy, onClick = close) { Text("取消") } })
+        }) { Text(bi("保存更改", "Save changes")) } }, dismissButton = { TextButton(enabled = !busy, onClick = close) { Text(bi("取消", "Cancel")) } })
 }
 
 @Composable
@@ -514,11 +523,11 @@ private fun NewRequestDialog(repo: PhotosRepository, space: PhotoSpace, close: (
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-    AlertDialog(onDismissRequest = { if (!busy) close() }, title = { Text("创建照片请求") },
+    AlertDialog(onDismissRequest = { if (!busy) close() }, title = { Text(bi("创建照片请求", "Create photo request")) },
         text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(name, { if (it.length <= 50) name = it }, label = { Text("请求名称") }, singleLine = true)
-            OutlinedTextField(path, { path = it }, label = { Text("收集文件夹（${space.label}内）") }, singleLine = true)
-            Text("持有链接的人可上传。链接有效 7 天，每个文件上限 25 MB；创建后由你自己复制和发送。")
+            OutlinedTextField(name, { if (it.length <= 50) name = it }, label = { Text(bi("请求名称", "Request name")) }, singleLine = true)
+            OutlinedTextField(path, { path = it }, label = { Text(bi("收集文件夹（${space.label}内）", "Collection folder (in ${space.label})")) }, singleLine = true)
+            Text(bi("持有链接的人可上传。链接有效 7 天，每个文件上限 25 MB；创建后由你自己复制和发送。", "Anyone with the link can upload. The link is valid for 7 days and accepts files up to 25 MB each. Copy and send it after creating the request."))
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         } }, confirmButton = { TextButton(enabled = !busy && name.isNotBlank() && path.startsWith('/') && path.length > 1, onClick = {
             busy = true
@@ -529,7 +538,7 @@ private fun NewRequestDialog(repo: PhotosRepository, space: PhotoSpace, close: (
                 }
                 busy = false
             }
-        }) { Text("创建上传链接") } }, dismissButton = { TextButton(enabled = !busy, onClick = close) { Text("取消") } })
+        }) { Text(bi("创建上传链接", "Create upload link")) } }, dismissButton = { TextButton(enabled = !busy, onClick = close) { Text(bi("取消", "Cancel")) } })
 }
 
 @Composable
@@ -557,7 +566,7 @@ private fun SharedAlbumContents(vm: PhotosViewModel, album: SharedAlbumInfo, rec
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = back) {
-                Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
+                Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = bi("返回", "Back"))
             }
             Text(
                 album.name,
@@ -574,22 +583,24 @@ private fun SharedAlbumContents(vm: PhotosViewModel, album: SharedAlbumInfo, rec
                 ) {
                     Icon(Icons.Outlined.Share, null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(5.dp))
-                    Text("管理共享")
+                    Text(bi("管理共享", "Manage sharing"))
                 }
             }
         }
-        LazyVerticalGrid(GridCells.Fixed(3), Modifier.fillMaxSize(), contentPadding = PaddingValues(2.dp), horizontalArrangement = Arrangement.spacedBy(2.dp),
+        val visible = items.filterNot(LocalRemovedPhotoPaths.current::hides)
+        LazyVerticalGrid(GridCells.Fixed(3), Modifier.fillMaxSize(), state = photoReturnGrid { target -> photoReturnIndex(visible, target) { it } },
+            contentPadding = PaddingValues(2.dp), horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            itemsIndexed(items, key = { _, item -> item.id }) { index, item ->
-                AsyncImage(model = vm.thumbnailModel(item, false, baseUrl), contentDescription = item.filename,
+            itemsIndexed(visible, key = { _, item -> item.id }) { index, item ->
+                AsyncImage(model = vm.thumbnailModel(item, false, baseUrl), error = videoCoverPlaceholder(item.isVideo), fallback = videoCoverPlaceholder(item.isVideo), contentDescription = item.filename,
                     imageLoader = imageLoader, contentScale = ContentScale.Crop,
-                    modifier = Modifier.aspectRatio(1f).clickable { onOpen(items.toList(), index) })
+                    modifier = Modifier.aspectRatio(1f).clickable { onOpen(visible, index) })
             }
             item(span = { GridItemSpan(maxLineSpan) }) { when {
                 loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
                 error != null -> Text(error!!, color = MaterialTheme.colorScheme.error)
-                items.isEmpty() -> Text("相册中没有照片")
-                more -> TextButton(onClick = { offset += PAGE }) { Text("加载更多") }
+                items.isEmpty() -> Text(bi("相册中没有照片", "No photos in this album"))
+                more -> TextButton(onClick = { offset += PAGE }) { Text(bi("加载更多", "Load more")) }
             } }
         }
     }
@@ -612,8 +623,8 @@ internal fun QuickSharePhotosDialog(
         return
     }
     var albumName by remember(items) {
-        val prefix = items.firstOrNull()?.dateGroupLabel()?.takeIf { it != "未知日期" } ?: "照片分享"
-        mutableStateOf("分享 · $prefix (${items.size})")
+        val prefix = items.firstOrNull()?.dateGroupLabel()?.takeIf { it != bi("未知日期", "Unknown date") } ?: bi("照片分享", "Photo sharing")
+        mutableStateOf(bi("分享 · $prefix (${items.size})", "Share · $prefix (${items.size})"))
     }
     var publicMode by remember { mutableStateOf<String?>("view") }
     var busy by remember { mutableStateOf(false) }
@@ -622,25 +633,25 @@ internal fun QuickSharePhotosDialog(
 
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
-        title = { Text("分享 ${items.size} 项照片/视频") },
+        title = { Text(bi("分享 ${items.size} 项照片/视频", "Share ${items.size} photos and videos")) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    "群晖 Photos 通过共享相册分发照片或生成链接，确认后可立即复制链接或邀请 NAS 成员。",
+                    bi("群晖 Photos 通过共享相册分发照片或生成链接，确认后可立即复制链接或邀请 NAS 成员。", "Synology Photos uses a shared album for these items. After confirming, copy the link or invite NAS members."),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 OutlinedTextField(
                     value = albumName,
                     onValueChange = { albumName = it },
-                    label = { Text("分享相册名称") },
+                    label = { Text(bi("分享相册名称", "Shared album name")) },
                     singleLine = true,
                     enabled = !busy,
                     modifier = Modifier.fillMaxWidth()
                 )
-                Text("访问方式", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(bi("访问方式", "Access"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("view" to "生成链接可查看", "download" to "生成链接可下载", null to "仅指定账号").forEach { (mode, label) ->
+                    listOf("view" to bi("生成链接可查看", "Anyone with the link can view"), "download" to bi("生成链接可下载", "Anyone with the link can download"), null to bi("仅指定账号", "Specified accounts only")).forEach { (mode, label) ->
                         FilterChip(
                             selected = publicMode == mode,
                             enabled = !busy,
@@ -660,7 +671,7 @@ internal fun QuickSharePhotosDialog(
                     error = null
                     scope.launch {
                         photoRequest({ error = it }) {
-                            val id = repo.createAlbum(albumName.trim(), items) ?: error("创建分享相册失败")
+                            val id = repo.createAlbum(albumName.trim(), items) ?: error(bi("创建分享相册失败", "Could not create the shared album"))
                             if (publicMode != null) {
                                 val info = repo.shareInfo(id)
                                 repo.setAlbumPublicSharing(info, publicMode)
@@ -672,11 +683,11 @@ internal fun QuickSharePhotosDialog(
                     }
                 }
             ) {
-                Text(if (busy) "正在创建…" else "创建并分享")
+                Text(if (busy) bi("正在创建…", "Creating…") else bi("创建并分享", "Create and share"))
             }
         },
         dismissButton = {
-            TextButton(enabled = !busy, onClick = onDismiss) { Text("取消") }
+            TextButton(enabled = !busy, onClick = onDismiss) { Text(bi("取消", "Cancel")) }
         }
     )
 }

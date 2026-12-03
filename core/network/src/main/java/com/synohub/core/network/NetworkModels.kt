@@ -2,6 +2,9 @@ package com.synohub.core.network
 
 import kotlinx.serialization.Serializable
 
+/** Outbound discovery, provided by two independent community operators. */
+val CONNECT_BOOTSTRAP_PEERS = listOf("tcp://dreamlife.indevs.in:11010", "wss://easytier-us.slarker.me:11011")
+
 @Serializable
 data class PortForwardRule(
     val name: String,
@@ -15,7 +18,7 @@ data class EasyTierConfig(
     val enabled: Boolean = false,
     val networkName: String = "",
     val networkSecret: String = "",
-    val peers: List<String> = listOf("tcp://public.easytier.top:11010"),
+    val peers: List<String> = CONNECT_BOOTSTRAP_PEERS,
     val nasVirtualIp: String = "",
     val nasPort: Int = 5000,
     val localForwardPort: Int = 15000,
@@ -45,10 +48,10 @@ sealed interface EasyTierLinkStatus {
     data class Relay(val protocol: String) : EasyTierLinkStatus
 
     fun shortLabel(): String = when (this) {
-        Idle -> "未启动"
-        Connecting -> "握手中"
+        Idle -> networkText("未启动", "Not started")
+        Connecting -> networkText("握手中", "Handshaking")
         is P2P -> "P2P ($protocol)"
-        is Relay -> "中转 ($protocol)"
+        is Relay -> networkText("中转 ($protocol)", "Relay ($protocol)")
     }
 }
 

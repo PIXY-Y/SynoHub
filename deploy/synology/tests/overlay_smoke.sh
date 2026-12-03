@@ -33,8 +33,9 @@ cd "$dir"
 mkdir package-var
 sh "$generator" "$dir/package-var" 5001
 # Replace only the bootstrap on the NAS copy. The namespace has no external route.
-sed 's#^uri = "tcp://public.easytier.top:11010"$#uri = "tcp://127.0.0.1:23300"#' package-var/server.toml >nas.toml
-grep -Fqx 'uri = "tcp://127.0.0.1:23300"' nas.toml || exit 1
+awk '/^\[\[peer\]\]$/ {p=1; if(!seen++){ print "[[peer]]"; print "uri = \"tcp://127.0.0.1:23300\"" }; next}
+     /^\[/ {p=0} !p {print}' package-var/server.toml >nas.toml
+[ "$(grep '^uri = ' nas.toml)" = 'uri = "tcp://127.0.0.1:23300"' ] || exit 1
 profile=package-var/client.toml
 net=$(sed -n 's/^network_name = "\([^"]*\)"$/\1/p' "$profile")
 key=$(sed -n 's/^network_secret = "\([^"]*\)"$/\1/p' "$profile")

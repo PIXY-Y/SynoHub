@@ -3,102 +3,61 @@ package com.synohub.ui.login
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.ContentPaste
-import androidx.compose.material.icons.outlined.Dns
-import androidx.compose.material.icons.outlined.ExpandLess
-import androidx.compose.material.icons.outlined.ExpandMore
-import androidx.compose.material.icons.outlined.FileOpen
-import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Visibility
-import androidx.compose.material.icons.outlined.VisibilityOff
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
-import com.synohub.core.dsm.AppLanguage
-import com.synohub.core.dsm.AppLocale
-import com.synohub.core.dsm.ProfileImportParser
-import com.synohub.core.dsm.ServerProfile
-import com.synohub.core.dsm.bi
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.synohub.core.dsm.*
 import com.synohub.core.network.DiscoveredNas
 import com.synohub.core.network.EasyTierConfig
 import com.synohub.core.network.LanNasDiscovery
-import com.synohub.ui.theme.ThemeMode
-import com.synohub.ui.theme.ThemeModeMenuButton
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import kotlinx.coroutines.withTimeoutOrNull
 import com.synohub.ui.WakeNasDialog
+import com.synohub.ui.theme.LocalVisualStyle
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LoginScreen(
     lanDiscovery: LanNasDiscovery,
     initialProfile: ServerProfile?,
-    themeMode: ThemeMode = ThemeMode.SYSTEM,
-    onChangeThemeMode: (ThemeMode) -> Unit = {},
-    appLanguage: AppLanguage = AppLanguage.SYSTEM,
-    onChangeLanguage: (AppLanguage) -> Unit = {},
+    isFirstTimeOnboarding: Boolean = false,
+    onProbeEndpoint: (suspend (ServerProfile) -> String?)? = null,
     isBusy: Boolean,
     statusMessage: String?,
     errorMessage: String?,
     requireOtp: Boolean,
     onSubmitLogin: (ServerProfile, otpCode: String?, rememberDevice: Boolean) -> Unit,
-    onDismissOtp: () -> Unit
+    onDismissOtp: () -> Unit,
+    onSavedAccounts: (() -> Unit)? = null
 ) {
     var currentBase by remember { mutableStateOf(initialProfile ?: ServerProfile()) }
     val isEnglish by AppLocale.isEnglishFlow.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
 
     var lanHost by remember { mutableStateOf(currentBase.lanHost) }
     var showWake by remember { mutableStateOf(false) }
@@ -109,6 +68,20 @@ fun LoginScreen(
     var username by remember { mutableStateOf(currentBase.username) }
     var password by remember { mutableStateOf(currentBase.password) }
     var passwordVisible by remember { mutableStateOf(false) }
+    LaunchedEffect(username, lanHost, lanPortText) {
+        if (initialProfile != null && password == initialProfile.password &&
+            (username.trim() != initialProfile.username || !lanHost.trim().equals(initialProfile.lanHost, true) ||
+                lanPortText.toIntOrNull() != initialProfile.lanPort)
+        ) {
+            password = ""
+            passwordVisible = false
+        }
+    }
+
+    var manualMode by remember { mutableStateOf(false) }
+    var endpointVerified by remember { mutableStateOf(currentBase.lanHost.isNotBlank()) }
+    var probingManual by remember { mutableStateOf(false) }
+    var probeFeedback by remember { mutableStateOf<String?>(null) }
 
     var advancedExpanded by remember { mutableStateOf(false) }
     var etEnabled by remember { mutableStateOf(currentBase.easyTier.enabled) }
@@ -125,6 +98,7 @@ fun LoginScreen(
     var importNotice by remember { mutableStateOf<String?>(null) }
     var importError by remember { mutableStateOf<String?>(null) }
     var showPasteDialog by remember { mutableStateOf(false) }
+    var showOutsideLanDialog by remember { mutableStateOf(false) }
     var pasteInput by remember { mutableStateOf("") }
 
     var otpCode by remember { mutableStateOf("") }
@@ -141,6 +115,8 @@ fun LoginScreen(
                     lanHost = first.host
                     lanPortText = first.port.toString()
                     useHttps = first.useHttps
+                    endpointVerified = true
+                    manualMode = false
                 }
             }
         }
@@ -151,6 +127,9 @@ fun LoginScreen(
         lanHost = nas.host
         lanPortText = nas.port.toString()
         useHttps = nas.useHttps
+        endpointVerified = true
+        manualMode = false
+        probeFeedback = null
     }
 
     fun buildProfile(): ServerProfile {
@@ -195,11 +174,13 @@ fun LoginScreen(
             etNasVirtualIp = p.easyTier.nasVirtualIp
             etPeersText = p.easyTier.peers.joinToString("\n")
             etLocalIpv4 = p.easyTier.ipv4
+            endpointVerified = true
+            manualMode = false
             importNotice = result.summary
             importError = null
             showPasteDialog = false
         } catch (e: Exception) {
-            importError = e.message ?: "配置解析失败"
+            importError = e.message ?: bi("配置解析失败", "Could not parse config")
             importNotice = null
         }
     }
@@ -212,181 +193,271 @@ fun LoginScreen(
             val raw = context.contentResolver.openInputStream(uri)
                 ?.bufferedReader(Charsets.UTF_8)
                 ?.use { it.readText() }
-                ?: error("无法读取选中的配置文件")
+                ?: error(bi("无法读取选中的配置文件", "Unable to read selected file"))
             applyImportedText(raw)
         } catch (e: Exception) {
-            importError = e.message ?: "读取文件失败"
+            importError = e.message ?: bi("读取文件失败", "Failed to read file")
             importNotice = null
         }
     }
 
-    val hasLanNas = discoveredList.isNotEmpty() || lanHost.isNotBlank()
+    val hasDiscoveredNas = discoveredList.isNotEmpty()
     val hasRemoteReady = etEnabled && etNasVirtualIp.isNotBlank()
+    val isGlass = LocalVisualStyle.current == VisualStyle.GLASS
+    val canShowLoginForm = hasRemoteReady || (endpointVerified && lanHost.isNotBlank())
 
     Scaffold { innerPadding ->
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .imePadding()
-                .verticalScroll(rememberScrollState())
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .imePadding(),
+            contentAlignment = Alignment.TopCenter
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.Dns, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("SynoHub", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Column(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .widthIn(max = 540.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                if (isFirstTimeOnboarding) {
+                    OnboardingProgressDots(currentStep = 1)
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        bi("在家走局域网自动配置，出门走 EasyTier 一键直连", "Auto-connect on LAN at home, EasyTier P2P anywhere"),
-                        style = MaterialTheme.typography.bodySmall,
+                        bi("连接你的群晖 NAS", "Connect Your Synology NAS"),
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        if (isScanning && !hasDiscoveredNas && !hasRemoteReady) {
+                            bi("正在扫描同一局域网内的群晖设备…", "Scanning your LAN for Synology NAS devices…")
+                        } else {
+                            bi("确认 NAS 地址后登录群晖账号即可进入下一步", "Verify your NAS address and sign in to continue")
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                ThemeModeMenuButton(
-                    themeMode = themeMode,
-                    onChangeThemeMode = onChangeThemeMode,
-                    appLanguage = appLanguage,
-                    onChangeLanguage = onChangeLanguage
-                )
-            }
 
-            when {
-                isScanning && !hasLanNas && !hasRemoteReady -> {
-                    Card(
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+                if (isScanning && !hasDiscoveredNas && !hasRemoteReady && !manualMode) {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = if (isGlass) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(18.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            modifier = Modifier.padding(18.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                            Spacer(Modifier.width(12.dp))
-                            Column {
-                                Text(bi("正在检测是否在家里局域网...", "Scanning home LAN..."), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.4.dp)
+                            Column(Modifier.weight(1f)) {
+                                Text(bi("正在扫描局域网 NAS…", "Scanning LAN…"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                                 Text(
-                                    bi("扫到群晖后只需输账号密码即可登录", "Sign in with your DSM credentials once NAS is found"),
+                                    bi("请确保手机和群晖连在同一个路由器下", "Make sure your phone and NAS share the same router"),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
+                            TextButton(onClick = { manualMode = true }) {
+                                Text(bi("手动填写", "Manual"))
+                            }
                         }
                     }
                 }
 
-                !hasLanNas && !hasRemoteReady -> {
-                    Card(
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+                if (hasDiscoveredNas) {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = if (isGlass) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text(
-                                bi("当前不在家里局域网", "Not on Home LAN"),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                bi("向家人要一条分享码粘贴即可直接通过 EasyTier 连回家里群晖", "Paste a family invite code to connect via EasyTier"),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Button(
-                                onClick = {
-                                    val clip = clipboard.getText()?.text.orEmpty()
-                                    if (clip.isNotBlank()) {
-                                        val parsed = runCatching { ProfileImportParser.parseAndMerge(clip, buildProfile()) }.getOrNull()
-                                        if (parsed != null) {
-                                            applyImportedText(clip)
-                                            return@Button
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text(bi("已发现局域网群晖", "Discovered on LAN"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                                IconButton(onClick = { scanTrigger++ }, modifier = Modifier.size(32.dp)) {
+                                    Icon(Icons.Outlined.Refresh, contentDescription = bi("重新扫描", "Rescan"), modifier = Modifier.size(18.dp))
+                                }
+                            }
+                            discoveredList.forEach { nas ->
+                                val selected = !manualMode && lanHost == nas.host && lanPortText == nas.port.toString()
+                                Surface(
+                                    onClick = { selectNas(nas) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                                    border = if (selected) BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary) else null,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Icon(Icons.Outlined.Dns, null, tint = MaterialTheme.colorScheme.primary)
+                                        Column(Modifier.weight(1f)) {
+                                            Text(nas.displayName.ifBlank { "Synology NAS" }, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                            Text("${nas.host}:${nas.port} · ${if (nas.useHttps) "HTTPS" else "HTTP"}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        if (selected) {
+                                            Text(bi("已发现", "Found"), style = MaterialTheme.typography.labelSmall, color = Color(0xFF16A34A), fontWeight = FontWeight.SemiBold)
                                         }
                                     }
-                                    pasteInput = clip
-                                    showPasteDialog = true
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(14.dp)
-                            ) {
-                                Icon(Icons.Outlined.ContentPaste, contentDescription = null)
-                                Spacer(Modifier.width(8.dp))
-                                Text(bi("一键粘贴家人分享码", "Paste Family Invite"))
+                                }
                             }
-                            OutlinedButton(
-                                onClick = { scanTrigger++ },
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(14.dp)
-                            ) {
-                                Icon(Icons.Outlined.Refresh, contentDescription = null)
-                                Spacer(Modifier.width(8.dp))
-                                Text(bi("重新扫描局域网", "Rescan LAN"))
+                            TextButton(onClick = { manualMode = !manualMode }) {
+                                Text(if (manualMode) bi("收起手动地址", "Hide manual entry") else bi("手动输入其他地址", "Enter another address manually"))
                             }
                         }
                     }
                 }
 
-                else -> {
-                    // Ready to login (LAN discovered or EasyTier share code loaded)
-                    Card(
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+                if ((!isScanning && !hasDiscoveredNas && !hasRemoteReady) || manualMode) {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = if (isGlass) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text("连接目标", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                                IconButton(onClick = { scanTrigger++ }, modifier = Modifier.size(32.dp)) {
-                                    Icon(Icons.Outlined.Refresh, contentDescription = "重新扫描")
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    if (!hasDiscoveredNas && !isScanning) bi("未扫到设备，请手动输入地址", "No NAS found; enter address manually")
+                                    else bi("手动输入群晖地址", "Enter NAS Address"),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(onClick = { manualMode = false; scanTrigger++ }, modifier = Modifier.size(32.dp)) {
+                                    Icon(Icons.Outlined.Refresh, contentDescription = bi("重新扫描", "Rescan"), modifier = Modifier.size(18.dp))
                                 }
                             }
-
-                            if (discoveredList.isNotEmpty()) {
-                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    discoveredList.forEach { nas ->
-                                        val selected = lanHost == nas.host && lanPortText == nas.port.toString()
-                                        FilterChip(
-                                            selected = selected,
-                                            onClick = { selectNas(nas) },
-                                            leadingIcon = if (selected) {
-                                                { Icon(Icons.Outlined.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                                            } else null,
-                                            label = { Text("局域网 ${nas.host}:${nas.port}") }
-                                        )
-                                    }
-                                }
-                            } else if (lanHost.isNotBlank()) {
-                                Text(
-                                    "局域网地址: $lanHost:$lanPortText",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.primary
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                OutlinedTextField(
+                                    value = lanHost,
+                                    onValueChange = {
+                                        lanHost = it
+                                        endpointVerified = false
+                                        probeFeedback = null
+                                    },
+                                    label = { Text(bi("局域网 IP / 域名", "LAN IP / Host")) },
+                                    placeholder = { Text("192.168.1.100") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(2f)
+                                )
+                                OutlinedTextField(
+                                    value = lanPortText,
+                                    onValueChange = {
+                                        lanPortText = it
+                                        endpointVerified = false
+                                        probeFeedback = null
+                                    },
+                                    label = { Text(bi("端口", "Port")) },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f)
                                 )
                             }
-
-                            if (hasRemoteReady) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(bi("使用 HTTPS（推荐）", "Use HTTPS"), style = MaterialTheme.typography.bodyMedium)
+                                Switch(
+                                    checked = useHttps,
+                                    onCheckedChange = {
+                                        useHttps = it
+                                        if (lanPortText == "5000" && it) lanPortText = "5001"
+                                        if (lanPortText == "5001" && !it) lanPortText = "5000"
+                                        endpointVerified = false
+                                    }
+                                )
+                            }
+                            FilledTonalButton(
+                                enabled = !probingManual && !isBusy && lanHost.isNotBlank(),
+                                onClick = {
+                                    if (onProbeEndpoint == null) {
+                                        endpointVerified = true
+                                        manualMode = false
+                                    } else {
+                                        probingManual = true
+                                        probeFeedback = null
+                                        scope.launch {
+                                            val err = onProbeEndpoint(buildProfile().copy(easyTier = EasyTierConfig(enabled = false)))
+                                            probingManual = false
+                                            if (err == null) {
+                                                endpointVerified = true
+                                                manualMode = false
+                                                probeFeedback = bi("地址检测通过，请登录群晖账号", "NAS reachable. Enter your credentials below.")
+                                            } else {
+                                                endpointVerified = false
+                                                probeFeedback = err
+                                            }
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                if (probingManual) {
+                                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(bi("正在检测连接…", "Testing connection…"))
+                                } else {
+                                    Text(bi("检测 NAS 地址并继续", "Test Address & Continue"))
+                                }
+                            }
+                            probeFeedback?.let { msg ->
                                 Text(
-                                    "远程直连已就绪：EasyTier P2P ($etNasVirtualIp)",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.secondary
+                                    msg,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (endpointVerified) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
                                 )
                             }
                         }
                     }
+                }
 
-                    Card(
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+                if (hasRemoteReady) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Outlined.Hub, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                            Text(
+                                bi("已导入 EasyTier 远程配置 ($etNasVirtualIp)", "EasyTier remote config loaded ($etNasVirtualIp)"),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                    }
+                }
+
+                if (canShowLoginForm) {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = if (isGlass) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text(bi("群晖账号", "DSM Account"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Text(bi("群晖账号登录", "Synology DSM Sign-In"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                             OutlinedTextField(
                                 value = username,
                                 onValueChange = { username = it },
-                                label = { Text(bi("用户名", "Username")) },
+                                label = { Text(bi("群晖账号", "Username")) },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(
                                     keyboardType = KeyboardType.Ascii,
@@ -406,230 +477,151 @@ fun LoginScreen(
                                     imeAction = ImeAction.Done
                                 ),
                                 supportingText = if (password != password.trim()) {
-                                    { Text("检测到密码首尾包含空格，将自动兼容重试") }
-                                } else {
-                                    null
-                                },
-                                visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                                    { Text(bi("检测到密码首尾包含空格，将自动兼容重试", "Leading/trailing spaces detected; auto-retry enabled")) }
+                                } else null,
+                                visualTransformation = if (passwordVisible && password != initialProfile?.password) VisualTransformation.None else PasswordVisualTransformation(),
                                 trailingIcon = {
-                                    IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                                    IconButton(
+                                        onClick = { passwordVisible = !passwordVisible },
+                                        enabled = password.isNotEmpty() && password != initialProfile?.password
+                                    ) {
                                         Icon(
                                             if (passwordVisible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                                            contentDescription = "显示/隐藏密码"
+                                            contentDescription = bi("显示/隐藏密码", "Toggle password visibility")
                                         )
                                     }
                                 },
                                 modifier = Modifier.fillMaxWidth()
                             )
-                        }
-                    }
-
-                    Button(
-                        onClick = { onSubmitLogin(buildProfile(), null, true) },
-                        enabled = !isBusy,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp),
-                        shape = RoundedCornerShape(14.dp)
-                    ) {
-                        if (isBusy) {
-                            CircularProgressIndicator(strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-                        } else {
-                            Text(bi("一键登录", "Sign In"))
+                            Button(
+                                onClick = { onSubmitLogin(buildProfile(), null, true) },
+                                enabled = !isBusy && username.isNotBlank() && password.isNotEmpty(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                if (isBusy) {
+                                    CircularProgressIndicator(strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(bi("正在连接…", "Signing in…"))
+                                } else {
+                                    Text(if (isFirstTimeOnboarding) bi("连接并继续", "Connect & Continue") else bi("登录", "Sign In"))
+                                }
+                            }
                         }
                     }
                 }
-            }
 
-            if (!statusMessage.isNullOrBlank()) {
-                Text(statusMessage, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
-            }
-            if (!errorMessage.isNullOrBlank()) {
-                Text(errorMessage, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-            }
-            if (lanHost.isNotBlank() && !isBusy) {
-                TextButton(onClick = { showWake = true }) { Text(bi("局域网唤醒 NAS", "Wake NAS on LAN")) }
-            }
-            if (!importNotice.isNullOrBlank()) {
-                Text(importNotice!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
-            }
-            if (!importError.isNullOrBlank()) {
-                Text(importError!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-            }
+                if (!statusMessage.isNullOrBlank()) {
+                    Text(statusMessage, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                }
+                if (!errorMessage.isNullOrBlank()) {
+                    Text(errorMessage, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+                if (!importNotice.isNullOrBlank()) {
+                    Text(importNotice!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                }
+                if (!importError.isNullOrBlank()) {
+                    Text(importError!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
 
-            // Collapsible Advanced Settings
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
-            ) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(bi("高级设置（手动地址 / EasyTier / 导入）", "Advanced (Host / EasyTier / Import)"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                            Text(
-                                bi("在家里登录会自动同步 EasyTier；也可手动改参数或导入文件", "Auto-syncs EasyTier on LAN; or configure manually"),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        IconButton(onClick = { advancedExpanded = !advancedExpanded }) {
-                            Icon(
-                                if (advancedExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-                                contentDescription = "展开/收起"
-                            )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    TextButton(onClick = { showOutsideLanDialog = true }) {
+                        Text(
+                            bi("不在局域网内？", "Not on the local network?"),
+                            color = Color(0xFF2563EB)
+                        )
+                    }
+                    if (onSavedAccounts != null) {
+                        TextButton(onClick = onSavedAccounts, enabled = !isBusy) {
+                            Text(bi("已保存的账号", "Saved accounts"))
                         }
                     }
+                    if (lanHost.isNotBlank() && !isBusy) {
+                        TextButton(onClick = { showWake = true }) {
+                            Text(bi("唤醒 NAS", "Wake NAS"))
+                        }
+                    }
+                }
 
-                    AnimatedVisibility(visible = advancedExpanded) {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (!isFirstTimeOnboarding || advancedExpanded) {
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+                    ) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { advancedExpanded = !advancedExpanded },
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                OutlinedButton(
-                                    onClick = { importFileLauncher.launch(arrayOf("*/*")) },
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Icon(Icons.Outlined.FileOpen, contentDescription = null)
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("导入文件")
-                                }
-                                OutlinedButton(
-                                    onClick = {
-                                        pasteInput = ""
-                                        showPasteDialog = true
-                                    },
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Icon(Icons.Outlined.ContentPaste, contentDescription = null)
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("粘贴配置")
-                                }
-                                TextButton(
-                                    onClick = {
-                                        clipboard.setText(AnnotatedString(ProfileImportParser.exportJson(buildProfile())))
-                                        importNotice = "已复制 JSON 模板"
-                                        importError = null
+                                Text(bi("高级连接参数 / 导入", "Advanced / Import"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                Icon(
+                                    if (advancedExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                                    contentDescription = bi("展开/收起", "Toggle")
+                                )
+                            }
+                            AnimatedVisibility(visible = advancedExpanded) {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedButton(onClick = { importFileLauncher.launch(arrayOf("*/*")) }, modifier = Modifier.weight(1f)) {
+                                            Icon(Icons.Outlined.FileOpen, null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(bi("导入文件", "Import file"))
+                                        }
+                                        OutlinedButton(onClick = { pasteInput = ""; showPasteDialog = true }, modifier = Modifier.weight(1f)) {
+                                            Icon(Icons.Outlined.ContentPaste, null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(bi("粘贴分享码", "Paste code"))
+                                        }
+                                        IconButton(onClick = {
+                                            clipboard.setText(AnnotatedString(ProfileImportParser.exportJson(buildProfile())))
+                                            importNotice = bi("已复制 JSON 模板", "JSON template copied")
+                                            importError = null
+                                        }) {
+                                            Icon(Icons.Outlined.ContentCopy, contentDescription = bi("复制模板", "Copy template"))
+                                        }
                                     }
-                                ) {
-                                    Icon(Icons.Outlined.ContentCopy, contentDescription = null)
-                                }
-                            }
-
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                OutlinedTextField(
-                                    value = lanHost,
-                                    onValueChange = { lanHost = it },
-                                    label = { Text("局域网 IP / 域名") },
-                                    placeholder = { Text("192.168.1.100") },
-                                    singleLine = true,
-                                    modifier = Modifier.weight(2f)
-                                )
-                                OutlinedTextField(
-                                    value = lanPortText,
-                                    onValueChange = { lanPortText = it },
-                                    label = { Text("端口") },
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                    singleLine = true,
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text("使用 HTTPS")
-                                Switch(
-                                    checked = useHttps,
-                                    onCheckedChange = {
-                                        useHttps = it
-                                        if (lanPortText == "5000" && it) lanPortText = "5001"
-                                        if (lanPortText == "5001" && !it) lanPortText = "5000"
-                                    }
-                                )
-                            }
-                            AnimatedVisibility(visible = useHttps) {
-                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text("信任自签名证书（TOFU 指纹固定）")
+                                        Text(bi("信任自签名证书（TOFU）", "Trust self-signed cert (TOFU)"))
                                         Switch(checked = trustSelfSigned, onCheckedChange = { trustSelfSigned = it })
                                     }
                                     if (currentBase.pinnedCertSha256.isNotBlank()) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text(
-                                                "已固定指纹: ${currentBase.pinnedCertSha256.take(12)}...",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            SelectionContainer(Modifier.weight(1f)) {
+                                                Text(currentBase.pinnedCertSha256, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelSmall)
+                                            }
                                             TextButton(onClick = {
                                                 currentBase = currentBase.copy(pinnedCertSha256 = "")
-                                                importNotice = "已清除旧证书指纹，下次连接将重新核对"
-                                            }) {
-                                                Text("重置")
-                                            }
+                                                importNotice = bi("已清除旧证书指纹", "Cleared pinned cert")
+                                            }) { Text(bi("重置", "Reset")) }
                                         }
                                     }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(bi("启用 EasyTier 远程通道", "Enable EasyTier"))
+                                        Switch(checked = etEnabled, onCheckedChange = { etEnabled = it })
+                                    }
+                                    OutlinedTextField(etNetworkName, { etNetworkName = it }, label = { Text("network_name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                    OutlinedTextField(etNetworkSecret, { etNetworkSecret = it }, label = { Text("network_secret") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                    OutlinedTextField(etNasVirtualIp, { etNasVirtualIp = it }, label = { Text(bi("群晖虚拟 IP", "NAS Virtual IP")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                    OutlinedTextField(etPeersText, { etPeersText = it }, label = { Text(bi("中继节点 (每行一个)", "Peer Nodes")) }, minLines = 2, modifier = Modifier.fillMaxWidth())
+                                    OutlinedTextField(etLocalIpv4, { etLocalIpv4 = it }, label = { Text(bi("本机虚拟 IP（可空）", "Local Virtual IP")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                                 }
                             }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text("启用内置 EasyTier P2P")
-                                Switch(checked = etEnabled, onCheckedChange = { etEnabled = it })
-                            }
-                            OutlinedTextField(
-                                value = etNetworkName,
-                                onValueChange = { etNetworkName = it },
-                                label = { Text("网络名称 (network_name)") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            OutlinedTextField(
-                                value = etNetworkSecret,
-                                onValueChange = { etNetworkSecret = it },
-                                label = { Text("网络密钥 (network_secret)") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            OutlinedTextField(
-                                value = etNasVirtualIp,
-                                onValueChange = { etNasVirtualIp = it },
-                                label = { Text("群晖虚拟 IP") },
-                                placeholder = { Text("例如 10.126.126.2") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            OutlinedTextField(
-                                value = etPeersText,
-                                onValueChange = { etPeersText = it },
-                                label = { Text("对等/中继节点 (每行一个)") },
-                                minLines = 2,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            OutlinedTextField(
-                                value = etLocalIpv4,
-                                onValueChange = { etLocalIpv4 = it },
-                                label = { Text("本机虚拟 IP（留空则自动 DHCP）") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
-                            )
                         }
                     }
                 }
@@ -637,14 +629,46 @@ fun LoginScreen(
         }
     }
 
+    if (showOutsideLanDialog) {
+        AlertDialog(
+            onDismissRequest = { showOutsideLanDialog = false },
+            title = { Text(bi("当前不在局域网内？", "Not on Your Home Network?")) },
+            text = {
+                Text(
+                    bi(
+                        "当您不在群晖所在的局域网内时，请找一位在局域网内的用户打开 SynoHub，在「工作台 → 网络调度」中复制 EasyTier 分享配置发给您；或者等到回到家里局域网内再进行配置。",
+                        "Ask someone on the home network to open SynoHub → Workspace → Network Control, copy the EasyTier share configuration for you, or wait until you are back on your home Wi-Fi."
+                    )
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showOutsideLanDialog = false
+                    pasteInput = clipboard.getText()?.text.orEmpty()
+                    showPasteDialog = true
+                }) {
+                    Text(bi("我已有配置，去粘贴", "Paste Share Config"))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showOutsideLanDialog = false }) {
+                    Text(bi("知道了", "OK"))
+                }
+            }
+        )
+    }
+
     if (showPasteDialog) {
         AlertDialog(
             onDismissRequest = { showPasteDialog = false },
-            title = { Text("粘贴分享码或配置") },
+            title = { Text(bi("粘贴分享码或 EasyTier 配置", "Paste Share Code or Config")) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "支持家人分享码 (synohub://join/...)、SynoHub JSON、EasyTier TOML、Compose YAML 或 easytier-core 命令",
+                        bi(
+                            "支持家人分享码（synohub://join/...）、EasyTier 配置或 JSON",
+                            "Supports synohub://join/... share codes, EasyTier TOML/YAML, or JSON"
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -654,25 +678,25 @@ fun LoginScreen(
                             if (clip.isNotBlank()) pasteInput = clip
                         }
                     ) {
-                        Text("从剪贴板读取")
+                        Text(bi("从剪贴板读取", "Read from clipboard"))
                     }
                     OutlinedTextField(
                         value = pasteInput,
                         onValueChange = { pasteInput = it },
-                        placeholder = { Text("在此粘贴分享码或配置...") },
-                        minLines = 5,
-                        maxLines = 10,
+                        placeholder = { Text(bi("在此粘贴分享码或配置…", "Paste share code or config…")) },
+                        minLines = 4,
+                        maxLines = 8,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
             },
             confirmButton = {
                 TextButton(onClick = { applyImportedText(pasteInput) }) {
-                    Text("解析并填入")
+                    Text(bi("解析并填入", "Apply"))
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showPasteDialog = false }) { Text("取消") }
+                TextButton(onClick = { showPasteDialog = false }) { Text(bi("取消", "Cancel")) }
             }
         )
     }
@@ -680,29 +704,29 @@ fun LoginScreen(
     if (requireOtp) {
         AlertDialog(
             onDismissRequest = onDismissOtp,
-            title = { Text("二次验证 (OTP)") },
+            title = { Text(bi("二次验证 (OTP)", "Two-Factor Verification")) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = otpCode,
                         onValueChange = { otpCode = it },
-                        label = { Text("6 位动态验证码") },
+                        label = { Text(bi("6 位动态验证码", "6-digit code")) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = rememberDevice, onCheckedChange = { rememberDevice = it })
-                        Text("记住此设备（下次切换网络免输验证码）")
+                        Text(bi("记住此设备（下次切换网络免输验证码）", "Trust this device"))
                     }
                 }
             },
             confirmButton = {
                 TextButton(onClick = { onSubmitLogin(buildProfile(), otpCode, rememberDevice) }) {
-                    Text("验证并登录")
+                    Text(bi("验证并登录", "Verify & Sign In"))
                 }
             },
             dismissButton = {
-                TextButton(onClick = onDismissOtp) { Text("取消") }
+                TextButton(onClick = onDismissOtp) { Text(bi("取消", "Cancel")) }
             }
         )
     }

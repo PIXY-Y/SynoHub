@@ -19,9 +19,10 @@ object AppLocale {
     private val _language = MutableStateFlow(AppLanguage.SYSTEM)
     val language: StateFlow<AppLanguage> = _language.asStateFlow()
 
-    @Volatile
-    var isEnglish: Boolean = false
-        private set
+    // bi() is also used in non-composable helpers. A snapshot read still registers
+    // the calling composition scope, including open dialogs and lazy-list rows.
+    private val englishState = androidx.compose.runtime.mutableStateOf(false)
+    val isEnglish: Boolean get() = englishState.value
 
     private val _isEnglishFlow = MutableStateFlow(false)
     val isEnglishFlow: StateFlow<Boolean> = _isEnglishFlow.asStateFlow()
@@ -33,10 +34,11 @@ object AppLocale {
             AppLanguage.SYSTEM -> !systemLanguage.equals("zh", ignoreCase = true)
         }
 
-    fun update(mode: AppLanguage) {
-        val en = resolveEnglish(mode)
+    fun update(mode: AppLanguage, systemLanguage: String = Locale.getDefault().language) {
+        val en = resolveEnglish(mode, systemLanguage)
         _language.value = mode
-        isEnglish = en
+        englishState.value = en
+        com.synohub.core.network.NetworkLanguage.english = en
         _isEnglishFlow.value = en
     }
 }

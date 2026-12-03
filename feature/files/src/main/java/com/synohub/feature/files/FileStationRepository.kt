@@ -1,5 +1,6 @@
 package com.synohub.feature.files
 
+import com.synohub.core.dsm.bi
 import android.content.ContentValues
 import android.content.Context
 import android.os.Build
@@ -8,10 +9,17 @@ import android.provider.MediaStore
 import com.synohub.core.dsm.DsmClient
 import com.synohub.core.dsm.arr
 import com.synohub.core.dsm.boolVal
+import com.synohub.core.player.VideoPosterModel
+import com.synohub.core.dsm.fileStationFolderWritable
 import com.synohub.core.dsm.longVal
 import com.synohub.core.dsm.obj
 import com.synohub.core.dsm.str
-import com.synohub.core.player.VideoPosterModel
+import com.synohub.core.dsm.DsmException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.JsonObject
@@ -33,7 +41,8 @@ data class NasFileItem(
     val path: String,
     val isDir: Boolean,
     val sizeBytes: Long,
-    val modifiedEpochSec: Long
+    val modifiedEpochSec: Long,
+    val canWrite: Boolean? = null
 ) {
     val extension: String
         get() = name.substringAfterLast('.', "").lowercase()
@@ -72,17 +81,17 @@ data class NasFileItem(
 class FileStationRepository(
     internal val client: DsmClient
 ) {
-    suspend fun listShares(): List<NasFileItem> {
+    suspend fun listShares(folderPermissions: Boolean = false): List<NasFileItem> {
         val data = client.get(
             api = "SYNO.FileStation.List",
             preferredVersion = 2,
             method = "list_share",
-            params = mapOf("additional" to """["size","time"]""")
+            params = mapOf("additional" to if (folderPermissions) """["real_path","perm","volume_status"]""" else """["size","time"]""")
         )
         return parseFiles(data, key = "shares")
     }
 
-    suspend fun listFolder(folderPath: String): List<NasFileItem> {
+    suspend fun listFolder(folderPath: String, folderPermissions: Boolean = false): List<NasFileItem> {
         val data = client.get(
             api = "SYNO.FileStation.List",
             preferredVersion = 2,
@@ -91,64 +100,80 @@ class FileStationRepository(
                 "folder_path" to folderPath,
                 "sort_by" to "name",
                 "sort_direction" to "asc",
-                "additional" to """["size","time"]"""
+                "additional" to if (folderPermissions) """["real_path","perm"]""" else """["size","time"]"""
             )
         )
         return parseFiles(data, key = "files")
+            .filterNot { isRecycleHoldingPath(it.path) }
             .sortedWith(compareByDescending<NasFileItem> { it.isDir }.thenBy { it.name.lowercase() })
     }
 
-    suspend fun search(folderPath: String, pattern: String): List<NasFileItem> {
-        val startData = client.get(
-            api = "SYNO.FileStation.Search",
-            preferredVersion = 2,
-            method = "start",
-            params = mapOf(
-                "folder_path" to folderPath,
-                "pattern" to "*$pattern*"
-            )
-        )
-        val taskId = startData.str("taskid")
-        try {
-            repeat(15) {
-                val res = client.get(
-                    api = "SYNO.FileStation.Search",
-                    preferredVersion = 2,
-                    method = "list",
-                    params = mapOf(
-                        "taskid" to taskId,
-                        "limit" to "100",
-                        "additional" to """["size","time"]"""
-                    )
-                )
-                if (res.boolVal("finished", false)) {
-                    return parseFiles(res, key = "files")
-                }
-                delay(400L)
-            }
-            val finalRes = client.get(
-                api = "SYNO.FileStation.Search",
-                preferredVersion = 2,
-                method = "list",
-                params = mapOf(
-                    "taskid" to taskId,
-                    "limit" to "100",
-                    "additional" to """["size","time"]"""
-                )
-            )
-            return parseFiles(finalRes, key = "files")
-        } finally {
-            runCatching {
-                client.get(
-                    api = "SYNO.FileStation.Search",
-                    preferredVersion = 2,
-                    method = "stop",
-                    params = mapOf("taskid" to taskId)
-                )
-            }
+    // DSM Search.list can finish with an empty result for a file that List.list
+    // already returns. For filename search, walk the same directories as Files.
+    suspend fun search(folderPath: String, pattern: String,
+                       onProgress: (List<NasFileItem>, Int, Int) -> Unit = { _, _, _ -> }): List<NasFileItem> {
+        val term = pattern.trim()
+        if (term.isEmpty()) return emptyList()
+        val scope = client.sessionManager.gatewayAccountScope()
+        suspend fun stillCurrent() {
+            currentCoroutineContext().ensureActive()
+            check(scope == client.sessionManager.gatewayAccountScope()) { bi("DSM 账号已切换", "The DSM account changed") }
         }
+        val wildcard = if (term.any { it == '*' || it == '?' })
+            Regex(term.split('*').joinToString(".*") { part -> part.split('?').joinToString(".") { Regex.escape(it) } }, RegexOption.IGNORE_CASE)
+        else null
+        fun matches(name:String) = wildcard?.matches(name) ?: name.contains(term, ignoreCase=true)
+        val queue = ArrayDeque<String>()
+        val scheduled = mutableSetOf<String>()
+        val found = linkedMapOf<String,NasFileItem>()
+        fun enter(row: NasFileItem) {
+            if (isRecycleHoldingPath(row.path) || row.name in setOf("@eaDir", "#recycle", "#snapshot", ".snapshot") ||
+                row.path == "/SynoHub/回收站") return
+            if (matches(row.name)) found[row.path] = row
+            if (row.isDir && scheduled.add(row.path)) queue.addLast(row.path)
+        }
+        if (folderPath.isBlank()) listShares().filter { it.path.startsWith("/") && it.path != "/" }.forEach(::enter)
+        else { queue.addLast(folderPath); scheduled.add(folderPath) }
+        // Only request metadata, never file bodies; use bounded parallelism for remote DSM.
+        var checked = 0
+        var skipped = 0
+        var lastDenied: DsmException? = null
+        var snapshot = found.values.toList()
+        onProgress(snapshot, checked, skipped)
+        while (queue.isNotEmpty()) {
+            stillCurrent()
+            val dirs = List(minOf(4,queue.size)) { queue.removeFirst() }
+            val pages = coroutineScope { dirs.map { dir -> async {
+                val children = ArrayList<NasFileItem>()
+                try {
+                    var offset=0
+                    do {
+                        stillCurrent()
+                        val page=client.get("SYNO.FileStation.List",2,"list",mapOf("folder_path" to dir,
+                            "offset" to offset.toString(),"limit" to "200","sort_by" to "name","sort_direction" to "asc",
+                            "additional" to """["size","time"]"""))
+                        check(page.arr("files")!=null) { bi("DSM 未返回目录内容", "DSM returned no folder listing") }
+                        val rows=parseFiles(page,"files")
+                        children.addAll(rows.filter { it.path.substringBeforeLast('/',"")==dir && it.name.isNotEmpty() })
+                        offset+=rows.size
+                    } while(rows.isNotEmpty() && (page.longVal("total",-1).let { if(it>=0) offset<it else rows.size==200 }))
+                    children to null
+                } catch(e:DsmException) {
+                    if (e.code !in setOf(105,407,408) || dir==folderPath) throw e
+                    children to e
+                }
+            }}.awaitAll() }
+            stillCurrent()
+            for ((children,error) in pages) {
+                if(error==null) checked++ else { skipped++; lastDenied=error }
+                children.forEach(::enter)
+            }
+            if (snapshot.size != found.size) snapshot = found.values.toList()
+            onProgress(snapshot,checked,skipped)
+        }
+        if (checked==0 && lastDenied!=null) throw lastDenied
+        return snapshot
     }
-
     suspend fun createFolder(parentPath: String, name: String) {
         client.post(
             api = "SYNO.FileStation.CreateFolder",
@@ -219,7 +244,7 @@ class FileStationRepository(
             }
             delay(350L)
         }
-        error("文件操作超时，请在群晖后台查看进度")
+        error(bi("文件操作超时，请在群晖后台查看进度", "The operation timed out. Check its progress in File Station."))
     }
 
     suspend fun upload(
@@ -269,9 +294,11 @@ class FileStationRepository(
                 )
             )
         } else null
-        return if (item.category == FileCategory.VIDEO)
-            VideoPosterModel(buildStreamUrl(item.path, baseUrl), item.sizeBytes, item.modifiedEpochSec.toString(), thumb)
-        else thumb ?: buildStreamUrl(item.path, baseUrl)
+        if (item.category == FileCategory.VIDEO) return if (client.isApiAvailable("SYNO.FileStation.Download"))
+            VideoPosterModel(buildStreamUrl(item.path, baseUrl),item.sizeBytes,item.modifiedEpochSec.toString(),thumb) else thumb
+        return if (client.isApiAvailable("SYNO.FileStation.Download"))
+            com.synohub.core.player.PhotoThumbnailModel(thumb, buildStreamUrl(item.path, baseUrl),
+                "${item.modifiedEpochSec}:${item.sizeBytes}", if (size == "large") 1440 else 384) else thumb
     }
 
     suspend fun readTextPreview(item: NasFileItem, maxBytes: Int = 512 * 1024): String {
@@ -293,7 +320,7 @@ class FileStationRepository(
             }
         }
         val text = out.toString(Charsets.UTF_8.name())
-        return if (truncated) "$text\n\n... (文件过大，仅预览前 512 KB)" else text
+        return if (truncated) bi("$text\n\n... (文件过大，仅预览前 512 KB)", "$text\n\n… (Showing the first 512 KB.)") else text
     }
 
     suspend fun downloadToPublicDownloads(
@@ -320,13 +347,13 @@ class FileStationRepository(
                 put(MediaStore.Downloads.IS_PENDING, 1)
             }
             val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                ?: error("无法创建下载目标文件")
+                ?: error(bi("无法创建下载目标文件", "Could not create the download file"))
             try {
                 client.downloadToStream(url) { input, contentLen ->
                     val total = if (contentLen > 0) contentLen else expectedTotal
                     resolver.openOutputStream(uri)?.use { out ->
                         copyWithProgress(input, out, total, onProgress)
-                    } ?: error("无法写入下载文件")
+                    } ?: error(bi("无法写入下载文件", "Could not write the downloaded file"))
                 }
                 values.clear()
                 values.put(MediaStore.Downloads.IS_PENDING, 0)
@@ -382,7 +409,8 @@ class FileStationRepository(
                 path = obj.str("path"),
                 isDir = obj.boolVal("isdir", false),
                 sizeBytes = size,
-                modifiedEpochSec = mtime
+                modifiedEpochSec = mtime,
+                canWrite = obj.fileStationFolderWritable()
             )
         }.orEmpty()
     }

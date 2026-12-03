@@ -24,6 +24,8 @@ android {
 dependencies {
     api(project(":core:network"))
     implementation(libs.androidx.core.ktx)
+    implementation(platform(libs.androidx.compose.bom))
+    implementation("androidx.compose.runtime:runtime")
     implementation(libs.androidx.security.crypto)
 
     testImplementation(libs.junit)

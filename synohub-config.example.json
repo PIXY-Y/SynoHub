@@ -16,7 +16,8 @@
     "localForwardPort": 15000,
     "ipv4": "",
     "peers": [
-      "tcp://public.easytier.top:11010"
+      "tcp://dreamlife.indevs.in:11010",
+      "wss://easytier-us.slarker.me:11011"
     ],
     "extraForwards": []
   }

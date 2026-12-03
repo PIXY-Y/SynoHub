@@ -1,7 +1,7 @@
 #!/bin/sh
 # Linux only. Root creates an offline namespace and then drops all privileges;
 # the actual SPK hooks and core run as UID 65534, using only a temporary appvar.
-# Usage: sh lifecycle_smoke.sh /absolute/path/to/easytier-core
+# Usage: sh lifecycle_smoke.sh /absolute/path/to/easytier-core [path/to/pair-service]
 set -eu
 if [ "${1:-}" != packaged ]; then
     src=$(cd "$(dirname "$0")/.." && pwd)
@@ -10,6 +10,7 @@ if [ "${1:-}" != packaged ]; then
     trap 'rm -rf "$stage"' EXIT
     mkdir -p "$stage/target/bin" "$stage/var" "$stage/other"
     cp "$core" "$src/package/bin/init-config.sh" "$stage/target/bin/"
+    cp "${2:-$(dirname "$core")/pair-service}" "$stage/target/bin/pair-service"
     cp "$src/scripts/start-stop-status" "$src/scripts/postinst" "$src/scripts/postuninst" "$0" "$stage/"
     chmod 755 "$stage" "$stage/target/bin/"* "$stage/start-stop-status" "$stage/postinst" "$stage/postuninst"
     chown 65534:65534 "$stage/var" "$stage/other"

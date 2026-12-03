@@ -1,5 +1,8 @@
 package com.synohub.feature.files
 
+import com.synohub.core.player.GlassToastPill
+import com.synohub.core.player.videoCoverPlaceholder
+
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
@@ -61,6 +64,7 @@ import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.outlined.UploadFile
+import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.VideoFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -100,6 +104,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -111,7 +116,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.ImageLoader
 import coil.compose.AsyncImage
 import com.synohub.core.dsm.AppLocale
+import com.synohub.core.dsm.AppVisualState
 import com.synohub.core.dsm.DsmFormatters
+import com.synohub.core.dsm.VisualStyle
 import com.synohub.core.dsm.bi
 import com.synohub.core.player.CinemaMediaItem
 import com.synohub.core.player.CinemaVideoPlayerDialog
@@ -121,19 +128,28 @@ fun FilesScreen(
     viewModel: FilesViewModel,
     baseUrl: String,
     imageLoader: ImageLoader,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onOpenArchiveTasks: (() -> Unit)? = null,
+    onUploadToCloud: ((List<String>) -> Unit)? = null,
+    onRecycle: ((List<String>) -> Unit)? = null
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val isEnglish by AppLocale.isEnglishFlow.collectAsStateWithLifecycle()
+    val visualStyle by AppVisualState.style.collectAsStateWithLifecycle()
+    val glassBottomClearance = if (visualStyle == VisualStyle.GLASS) 96.dp else 8.dp
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
 
-    var showSearchBar by remember { mutableStateOf(false) }
-    var searchInput by remember { mutableStateOf("") }
+    var showSearchBar by androidx.compose.runtime.saveable.rememberSaveable(state.currentPath) { mutableStateOf(false) }
+    var searchInput by androidx.compose.runtime.saveable.rememberSaveable(state.currentPath) { mutableStateOf(state.searchQuery) }
+    fun closeSearch() { showSearchBar=false; searchInput=""; if(state.isSearching) viewModel.loadPath(state.currentPath) }
+    val keyboard=androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    fun submitSearch() { if(searchInput.isNotBlank()){keyboard?.hide();viewModel.search(searchInput)} }
     var showNewFolderDialog by remember { mutableStateOf(false) }
-    var showBatchDeleteConfirm by remember { mutableStateOf(false) }
+    var permanentPaths by remember(viewModel) { mutableStateOf(emptyList<String>()) }
+    var showArchive by remember(state.currentPath) { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<NasFileItem?>(null) }
-    var deleteTarget by remember { mutableStateOf<NasFileItem?>(null) }
+    var shareToRemove by remember(viewModel) { mutableStateOf<NasFileItem?>(null) }
     var previewImageItem by remember { mutableStateOf<NasFileItem?>(null) }
     var playingVideoItem by remember { mutableStateOf<NasFileItem?>(null) }
     var actionSheetItem by remember { mutableStateOf<NasFileItem?>(null) }
@@ -146,8 +162,8 @@ fun FilesScreen(
         }
     }
 
-    BackHandler(enabled = state.isSelectionMode || state.currentPath.isNotBlank()) {
-        viewModel.navigateUp()
+    BackHandler(enabled = state.isSelectionMode || showSearchBar || state.isSearching || state.currentPath.isNotBlank()) {
+        if (!state.isSelectionMode && (showSearchBar || state.isSearching)) closeSearch() else viewModel.navigateUp()
     }
 
     LaunchedEffect(state.message, state.error) {
@@ -156,6 +172,14 @@ fun FilesScreen(
             snackbarHostState.showSnackbar(text)
             viewModel.consumeMessage()
         }
+    }
+
+    fun deleteFiles(paths: List<String>) {
+        if (state.deleteBusy || paths.isEmpty()) return
+        if (onRecycle != null) onRecycle(paths) else permanentPaths = paths
+    }
+    fun deleteItem(item: NasFileItem) {
+        if (item.isShareRoot) shareToRemove = item else deleteFiles(listOf(item.path))
     }
 
     fun handleItemTap(item: NasFileItem) {
@@ -175,14 +199,23 @@ fun FilesScreen(
         }
     }
 
+    val hasUploadFab = state.currentPath.isNotBlank() && !state.isSelectionMode
     Scaffold(
         modifier = modifier,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        snackbarHost = {
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier.padding(bottom = if (visualStyle == VisualStyle.GLASS && !hasUploadFab) 92.dp else 0.dp)
+            ) { data -> GlassToastPill(data) }
+        },
         floatingActionButton = {
-            if (state.currentPath.isNotBlank() && !state.isSelectionMode) {
-                FloatingActionButton(onClick = { uploadLauncher.launch(arrayOf("*/*")) }) {
-                    Icon(Icons.Outlined.UploadFile, contentDescription = "上传文件")
+            if (hasUploadFab) {
+                FloatingActionButton(
+                    onClick = { uploadLauncher.launch(arrayOf("*/*")) },
+                    modifier = Modifier.padding(bottom = if (visualStyle == VisualStyle.GLASS) 86.dp else 0.dp)
+                ) {
+                    Icon(Icons.Outlined.UploadFile, contentDescription = bi("上传文件", "Upload file"))
                 }
             }
         }
@@ -195,6 +228,7 @@ fun FilesScreen(
             if (state.isSelectionMode) {
                 SelectionToolbar(
                     selectedCount = state.selectedPaths.size,
+                    onUploadToCloud = onUploadToCloud?.let { upload -> { upload(state.selectedPaths.toList()) } },
                     onClose = viewModel::clearSelection,
                     onSelectAll = viewModel::selectAll
                 )
@@ -206,14 +240,14 @@ fun FilesScreen(
                     hasSelectableItems = state.items.any { it.path.count { ch -> ch == '/' } > 1 },
                     onBack = { viewModel.navigateUp() },
                     onRefresh = viewModel::refresh,
-                    onToggleSearch = { showSearchBar = !showSearchBar },
+                    onToggleSearch = { if(showSearchBar||state.isSearching) closeSearch() else showSearchBar=true },
                     onToggleViewMode = viewModel::toggleViewMode,
                     onNewFolder = { showNewFolderDialog = true },
                     onEnterMultiSelect = viewModel::enterSelectionMode
                 )
             }
 
-            if (showSearchBar && state.currentPath.isNotBlank() && !state.isSelectionMode) {
+            if ((showSearchBar || state.isSearching) && !state.isSelectionMode) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -225,38 +259,55 @@ fun FilesScreen(
                         onValueChange = { searchInput = it },
                         modifier = Modifier.weight(1f),
                         singleLine = true,
-                        placeholder = { Text(bi("在当前目录搜索...", "Search in current folder...")) }
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction=androidx.compose.ui.text.input.ImeAction.Search),
+                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch={submitSearch()}),
+                        placeholder = { Text(if(state.currentPath.isBlank()) bi("搜索全部可见共享文件夹","Search all visible shares") else bi("搜索当前目录及子目录","Search this folder and subfolders")) }
                     )
                     Spacer(Modifier.width(8.dp))
-                    TextButton(onClick = { viewModel.search(searchInput) }) {
+                    TextButton(onClick = ::submitSearch, enabled=searchInput.isNotBlank()) {
                         Text(bi("搜索", "Search"))
                     }
                 }
             }
 
+            if(state.isSearching && state.error==null) Text(
+                (if(state.isLoading) bi("搜索中（已查 ${state.searchedFolders} 个目录）· ","Searching (${state.searchedFolders} folders checked) · ") else "") +
+                    bi("找到 ${state.items.size} 项","Found ${state.items.size} items") +
+                    (if(state.skippedFolders>0) bi(" · 跳过 ${state.skippedFolders} 个不可访问的目录"," · ${state.skippedFolders} inaccessible folders skipped") else ""),
+                modifier=Modifier.padding(horizontal=16.dp),style=MaterialTheme.typography.labelMedium)
             BreadcrumbBar(
                 path = state.currentPath,
                 onJumpTo = viewModel::loadPath
             )
             HorizontalDivider()
 
+            if (state.deleteBusy) androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (state.archiveBusy) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(bi("正在群晖上创建压缩包…", "Creating archive on the NAS…"), modifier = Modifier.weight(1f).padding(12.dp))
+                    if (onOpenArchiveTasks != null) TextButton(onClick = onOpenArchiveTasks) { Text(bi("查看进度", "View progress")) }
+                }
+                androidx.compose.material3.LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when {
-                    state.isLoading -> {
+                    state.isLoading && (!state.isSearching || state.items.isEmpty()) -> {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             CircularProgressIndicator()
                         }
                     }
+                    state.isSearching && state.error!=null && state.items.isEmpty() -> Unit
                     state.items.isEmpty() -> {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Text(bi("目录为空", "Folder is empty"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(if(state.isSearching) bi("没有匹配的文件或文件夹","No matching files or folders") else bi("目录为空", "Folder is empty"), color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
-                    state.isGridView -> {
+                    state.isGridView && !state.isSearching -> {
+                        val gridCols = LocalConfiguration.current.screenWidthDp.let { if (it >= 840) 6 else if (it >= 600) 5 else 3 }
                         LazyVerticalGrid(
-                            columns = GridCells.Fixed(3),
+                            columns = GridCells.Fixed(gridCols),
                             modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(8.dp),
+                            contentPadding = PaddingValues(start = 8.dp, top = 8.dp, end = 8.dp, bottom = glassBottomClearance),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
@@ -268,17 +319,20 @@ fun FilesScreen(
                                     imageLoader = imageLoader,
                                     isSelected = item.path in state.selectedPaths,
                                     onClick = { handleItemTap(item) },
-                                    onLongClick = { if (canSelect) viewModel.toggleSelection(item.path) }
+                                    onLongClick = { if (canSelect) viewModel.toggleSelection(item.path) else if(item.isShareRoot)shareToRemove=item }
                                 )
                             }
                         }
                     }
                     else -> {
-                        LazyColumn(Modifier.fillMaxSize()) {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(bottom = glassBottomClearance)
+                        ) {
                             items(state.items, key = { it.path }) { item ->
                                 val canSelect = item.path.count { it == '/' } > 1
                                 FileRow(
-                                    item = item,
+                                    item = item, showPath=state.isSearching,
                                     thumbnailModel = viewModel.thumbnailModel(item, "small", baseUrl),
                                     imageLoader = imageLoader,
                                     isSelectionMode = state.isSelectionMode,
@@ -286,7 +340,7 @@ fun FilesScreen(
                                     canModify = canSelect,
                                     onClick = { handleItemTap(item) },
                                     onLongClick = {
-                                        if (canSelect) viewModel.toggleSelection(item.path)
+                                        if (canSelect) viewModel.toggleSelection(item.path) else if(item.isShareRoot)shareToRemove=item
                                     },
                                     onPlayInternal = if (item.category == FileCategory.VIDEO || item.category == FileCategory.AUDIO) {
                                         { playingVideoItem = item }
@@ -300,10 +354,11 @@ fun FilesScreen(
                                         }
                                     } else null,
                                     onDownload = { viewModel.downloadItem(item, baseUrl) },
+                                    onUploadToCloud = onUploadToCloud?.let { upload -> { upload(listOf(item.path)) } },
                                     onMove = { viewModel.selectSingleAndOpenPicker(item.path, PickerMode.MOVE) },
                                     onCopy = { viewModel.selectSingleAndOpenPicker(item.path, PickerMode.COPY) },
                                     onRename = { renameTarget = item },
-                                    onDelete = { deleteTarget = item }
+                                    onDelete = { deleteItem(item) }
                                 )
                                 HorizontalDivider(thickness = 0.5.dp)
                             }
@@ -313,19 +368,23 @@ fun FilesScreen(
             }
 
             if (state.isSelectionMode) {
-                BatchActionBar(
-                    onDownload = { viewModel.downloadSelected(baseUrl) },
-                    onMove = { viewModel.openFolderPicker(PickerMode.MOVE) },
-                    onCopy = { viewModel.openFolderPicker(PickerMode.COPY) },
-                    onDelete = { showBatchDeleteConfirm = true }
-                )
+                Box(Modifier.padding(bottom = if (visualStyle == VisualStyle.GLASS) 86.dp else 0.dp)) {
+                    BatchActionBar(
+                        onDownload = { viewModel.downloadSelected(baseUrl) },
+                        onArchive = { showArchive = true },
+                        archiveEnabled = !state.archiveBusy,
+                        onMove = { viewModel.openFolderPicker(PickerMode.MOVE) },
+                        onCopy = { viewModel.openFolderPicker(PickerMode.COPY) },
+                        onDelete = { deleteFiles(state.selectedPaths.toList()) }
+                    )
+                }
             }
         }
     }
 
     if (showNewFolderDialog) {
         TextInputDialog(
-            title = "新建文件夹",
+            title = bi("新建文件夹", "New folder"),
             initialValue = "",
             onDismiss = { showNewFolderDialog = false },
             onConfirm = { name ->
@@ -335,9 +394,16 @@ fun FilesScreen(
         )
     }
 
+    if (showArchive && state.isSelectionMode) {
+        CreateArchiveDialog(state.selectedPaths, state.currentPath, onDismiss = { showArchive = false }) { name, format, password ->
+            showArchive = false
+            viewModel.archiveSelected(name, format, password)
+        }
+    }
+
     renameTarget?.let { target ->
         TextInputDialog(
-            title = "重命名",
+            title = bi("重命名", "Rename"),
             initialValue = target.name,
             onDismiss = { renameTarget = null },
             onConfirm = { newName ->
@@ -347,82 +413,49 @@ fun FilesScreen(
         )
     }
 
-    deleteTarget?.let { target ->
+    shareToRemove?.let { target ->
+        ShareRemovalDialog(viewModel.dsmClient,target,{shareToRemove=null},{shareToRemove=null;viewModel.refresh()})
+    }
+    if (permanentPaths.isNotEmpty()) {
+        val target = permanentPaths.singleOrNull()?.substringAfterLast('/')?.let { "「$it」" }
+            ?: bi("所选 ${permanentPaths.size} 项", "${permanentPaths.size} selected items")
         AlertDialog(
-            onDismissRequest = { deleteTarget = null },
-            title = { Text("确认删除") },
-            text = { Text("确定要删除「${target.name}」吗？此操作不可撤销。") },
+            onDismissRequest = { permanentPaths = emptyList() },
+            title = { Text(bi("永久删除$target？","Permanently delete $target?")) },
+            text = { Text(bi("此操作跳过 SynoHub 回收站。如果共享文件夹开启了 DSM 自带回收站，仍按 DSM 设置处理。",
+                "This skips the SynoHub recycle bin. The shared folder’s DSM recycle bin setting still applies.")) },
             confirmButton = {
                 TextButton(onClick = {
-                    deleteTarget = null
-                    viewModel.deleteItem(target)
-                }) { Text("删除", color = MaterialTheme.colorScheme.error) }
+                    val paths = permanentPaths
+                    permanentPaths = emptyList()
+                    viewModel.deleteFiles(paths)
+                }) { Text(bi("永久删除","Delete permanently"), color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = {
-                TextButton(onClick = { deleteTarget = null }) { Text("取消") }
-            }
-        )
-    }
-
-    if (showBatchDeleteConfirm) {
-        AlertDialog(
-            onDismissRequest = { showBatchDeleteConfirm = false },
-            title = { Text("批量删除") },
-            text = { Text("确定要删除已选中的 ${state.selectedPaths.size} 项吗？此操作不可撤销。") },
-            confirmButton = {
-                TextButton(onClick = {
-                    showBatchDeleteConfirm = false
-                    viewModel.deleteSelected()
-                }) { Text("删除", color = MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showBatchDeleteConfirm = false }) { Text("取消") }
-            }
-        )
-    }
-
-    state.pendingUploadConflict?.let { conflict ->
-        AlertDialog(
-            onDismissRequest = viewModel::dismissUploadConflict,
-            title = { Text("存在同名文件") },
-            text = { Text("目标目录已有「${conflict.fileName}」，请选择处理方式：") },
-            confirmButton = {
-                TextButton(onClick = { viewModel.resolveUploadConflict(context, overwrite = false) }) {
-                    Text("自动改名保留")
-                }
-            },
-            dismissButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(onClick = viewModel::dismissUploadConflict) {
-                        Text("取消")
-                    }
-                    TextButton(onClick = { viewModel.resolveUploadConflict(context, overwrite = true) }) {
-                        Text("覆盖原文件", color = MaterialTheme.colorScheme.error)
-                    }
-                }
+                TextButton(onClick = { permanentPaths = emptyList() }) { Text(bi("取消","Cancel")) }
             }
         )
     }
 
     state.pendingCopyMoveConflict?.let { conflict ->
         val sample = conflict.conflictingNames.take(3).joinToString("、")
-        val more = if (conflict.conflictingNames.size > 3) " 等 ${conflict.conflictingNames.size} 项" else ""
+        val more = if (conflict.conflictingNames.size > 3) bi(" 等 ${conflict.conflictingNames.size} 项", " (${conflict.conflictingNames.size} items total)") else ""
         AlertDialog(
             onDismissRequest = viewModel::dismissCopyMoveConflict,
-            title = { Text("目标目录存在同名文件") },
-            text = { Text("目标文件夹已包含「$sample$more」，是否覆盖？") },
+            title = { Text(bi("目标目录存在同名文件", "Files already exist")) },
+            text = { Text(bi("目标文件夹已包含「$sample$more」，是否覆盖？", "The destination already contains $sample$more. Overwrite these items?")) },
             confirmButton = {
                 TextButton(onClick = { viewModel.resolveCopyMoveConflict(overwrite = false) }) {
-                    Text("跳过同名项")
+                    Text(bi("跳过同名项", "Skip existing"))
                 }
             },
             dismissButton = {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     TextButton(onClick = viewModel::dismissCopyMoveConflict) {
-                        Text("取消")
+                        Text(bi("取消", "Cancel"))
                     }
                     TextButton(onClick = { viewModel.resolveCopyMoveConflict(overwrite = true) }) {
-                        Text("覆盖同名项", color = MaterialTheme.colorScheme.error)
+                        Text(bi("覆盖同名项", "Overwrite existing"), color = MaterialTheme.colorScheme.error)
                     }
                 }
             }
@@ -503,6 +536,9 @@ fun FilesScreen(
                 actionSheetItem = null
                 viewModel.downloadItem(item, baseUrl)
             },
+            onUploadToCloud = onUploadToCloud?.let { upload ->
+                { actionSheetItem = null; upload(listOf(item.path)) }
+            },
             onMove = {
                 actionSheetItem = null
                 viewModel.selectSingleAndOpenPicker(item.path, PickerMode.MOVE)
@@ -517,7 +553,7 @@ fun FilesScreen(
             },
             onDelete = {
                 actionSheetItem = null
-                deleteTarget = item
+                deleteItem(item)
             }
         )
     }
@@ -559,7 +595,7 @@ private fun FileToolbar(
     ) {
         if (currentPath.isNotBlank()) {
             IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回上一级")
+                Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = bi("返回上一级", "Go up one folder"))
             }
         }
         Text(
@@ -570,27 +606,28 @@ private fun FileToolbar(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f).padding(start = if (currentPath.isBlank()) 8.dp else 0.dp)
         )
+        IconButton(onClick = onToggleSearch) {
+            Icon(Icons.Outlined.Search, contentDescription = bi("搜索文件","Search files"))
+        }
         if (canModify) {
             IconButton(onClick = onToggleViewMode) {
                 Icon(
                     if (isGridView) Icons.AutoMirrored.Outlined.ViewList else Icons.Outlined.GridView,
-                    contentDescription = "切换列表/缩略图视图"
+                    contentDescription = bi("切换列表/缩略图视图", "Switch between list and thumbnail view")
                 )
             }
             if (hasSelectableItems) {
                 IconButton(onClick = onEnterMultiSelect) {
-                    Icon(Icons.Outlined.Checklist, contentDescription = "多选")
+                    Icon(Icons.Outlined.Checklist, contentDescription = bi("多选", "Select multiple"))
                 }
             }
-            IconButton(onClick = onToggleSearch) {
-                Icon(Icons.Outlined.Search, contentDescription = "搜索")
-            }
+
             IconButton(onClick = onNewFolder) {
-                Icon(Icons.Outlined.CreateNewFolder, contentDescription = "新建文件夹")
+                Icon(Icons.Outlined.CreateNewFolder, contentDescription = bi("新建文件夹", "New folder"))
             }
         }
         IconButton(onClick = onRefresh) {
-            Icon(Icons.Outlined.Refresh, contentDescription = "刷新")
+            Icon(Icons.Outlined.Refresh, contentDescription = bi("刷新", "Refresh"))
         }
     }
 }
@@ -598,6 +635,7 @@ private fun FileToolbar(
 @Composable
 private fun SelectionToolbar(
     selectedCount: Int,
+    onUploadToCloud: (() -> Unit)?,
     onClose: () -> Unit,
     onSelectAll: () -> Unit
 ) {
@@ -609,18 +647,21 @@ private fun SelectionToolbar(
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onClose) {
-                Icon(Icons.Outlined.Close, contentDescription = "取消多选")
+                Icon(Icons.Outlined.Close, contentDescription = bi("取消多选", "Clear selection"))
             }
             Text(
-                "已选 $selectedCount 项",
+                bi("已选 $selectedCount 项", "$selectedCount selected"),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.weight(1f)
             )
+            if (onUploadToCloud != null) {
+                TextButton(onClick = onUploadToCloud) { Text(bi("上传到网盘", "Upload to drive")) }
+            }
             TextButton(onClick = onSelectAll) {
                 Icon(Icons.Outlined.SelectAll, contentDescription = null)
                 Spacer(Modifier.width(4.dp))
-                Text("全选")
+                Text(bi("全选", "Select all"))
             }
         }
     }
@@ -629,6 +670,8 @@ private fun SelectionToolbar(
 @Composable
 private fun BatchActionBar(
     onDownload: () -> Unit,
+    onArchive: () -> Unit,
+    archiveEnabled: Boolean,
     onMove: () -> Unit,
     onCopy: () -> Unit,
     onDelete: () -> Unit
@@ -641,16 +684,19 @@ private fun BatchActionBar(
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Button(onClick = onMove, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 6.dp)) {
-                Text("移动")
+                Text(bi("移动", "Move"))
             }
             OutlinedButton(onClick = onCopy, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 6.dp)) {
-                Text("复制")
+                Text(bi("复制", "Copy"))
             }
             OutlinedButton(onClick = onDownload, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 6.dp)) {
-                Text("下载")
+                Text(bi("下载", "Download"))
+            }
+            OutlinedButton(onClick = onArchive, enabled = archiveEnabled, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 2.dp)) {
+                Text(bi("压缩", "Pack"))
             }
             OutlinedButton(onClick = onDelete, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 6.dp)) {
-                Text("删除", color = MaterialTheme.colorScheme.error)
+                Text(bi("删除", "Delete"), color = MaterialTheme.colorScheme.error)
             }
         }
     }
@@ -667,7 +713,7 @@ private fun BreadcrumbBar(path: String, onJumpTo: (String) -> Unit) {
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
-            "全部",
+            bi("全部", "All files"),
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.primary,
             modifier = Modifier.clickable { onJumpTo("") }.padding(horizontal = 4.dp, vertical = 2.dp)
@@ -684,6 +730,49 @@ private fun BreadcrumbBar(path: String, onJumpTo: (String) -> Unit) {
                 modifier = Modifier.clickable { onJumpTo(target) }.padding(horizontal = 4.dp, vertical = 2.dp)
             )
         }
+    }
+}
+
+internal fun synologyFolderAnnotation(name: String, path: String, isDir: Boolean): String? {
+    if (!isDir) return null
+    val depth = path.count { it == '/' }
+    if (depth == 2 && path.equals("/home/Photos", ignoreCase = true)) {
+        return bi("Synology Photos 个人空间照片库", "Synology Photos personal library")
+    }
+    // Match the managed path, not just a name that could also be a personal folder.
+    when (path) {
+        "/photo/SynoHub", "/home/Photos/SynoHub" -> return bi("旧版相册手动上传的默认位置", "Default photo upload location in earlier versions")
+        "/SynoHub/网盘" -> return bi("网盘与 NAS 互传的默认保存位置", "Default location for cloud transfers")
+        "/SynoHub/回收站" -> return bi("从 SynoHub 删除的文件，可在工作台还原", "Files deleted in SynoHub; restore them from Workspace")
+        "/SynoHub/BT" -> return bi("BT 套件的任务队列和运行状态", "BT package task queue and status")
+        "/SynoHub/BT/downloads" -> return bi("旧版 BT 下载或手动保存到这里的文件", "Files downloaded here by older versions or saved here by choice")
+        "/SynoHub/BT/inbox", "/SynoHub/BT/metadata", "/SynoHub/BT/status" ->
+            return bi("BT 套件工作目录，请勿手动移动或删除", "BT service files; do not move or delete manually")
+        "/SynoHub/历史数据" -> return bi("旧套件迁移后保留的资料", "Archived data from earlier SynoHub packages")
+        "/SynoHub/历史数据/SynoHubCloud", "/SynoHub/旧网盘数据" -> return bi("从旧网盘套件保留的数据", "Files retained from the previous cloud package")
+    }
+    if (depth != 1) return null
+    val lower = name.trim().lowercase()
+    return when {
+        lower == "home" -> bi("个人专属主目录（仅当前账号可见）", "Personal home folder")
+        lower == "homes" -> bi("所有用户的个人目录汇总（管理员可见）", "All users' home folders (Admin)")
+        lower == "photo" -> bi("Synology Photos 共享空间照片库", "Synology Photos shared space")
+        lower == "music" -> bi("群晖音乐套件与音频媒体库", "Audio Station & music library")
+        lower == "video" -> bi("群晖视频套件与影音媒体库", "Video Station & video library")
+        lower == "docker" -> bi("Container Manager / Docker 容器数据", "Container Manager / Docker data")
+        lower == "web" || lower == "web_packages" -> bi("Web Station 网站与网页套件目录", "Web Station & web packages")
+        lower == "surveillance" -> bi("Surveillance Station 监控录像目录", "Surveillance Station recordings")
+        lower == "netbackup" -> bi("网络备份（Hyper Backup / rsync）目录", "Hyper Backup / rsync destination")
+        lower == "activebackupforbusiness" -> bi("Active Backup 整机与服务器备份目录", "Active Backup repository")
+        lower == "synohub" -> bi("SynoHub 套件数据：网盘、BT 和回收站", "SynoHub package data: cloud drives, BT and recycle bin")
+        lower == "synohubcloud" -> bi("旧网盘套件的数据与任务目录", "Legacy cloud package data and tasks")
+        lower == "synohub-provision" -> bi("旧版远程连接配网目录，含私密配置", "Legacy remote connection setup; contains private configuration")
+        lower == "synohubdrive" -> bi("SynoHub 网盘后台互传目录", "SynoHub cloud transfer folder")
+        lower == "synohubbt" -> bi("SynoHub BT 后台下载目录", "SynoHub BT download folder")
+        lower == "downloads" -> bi("下载任务保存目录", "Downloads folder")
+        lower.startsWith("usbshare") -> bi("外接 USB 存储设备", "External USB storage")
+        lower.startsWith("satashare") -> bi("外接 eSATA 存储设备", "External eSATA storage")
+        else -> null
     }
 }
 
@@ -730,7 +819,7 @@ private fun FileGridTile(
             ) {
                 if (item.category == FileCategory.IMAGE || item.category == FileCategory.VIDEO) {
                     AsyncImage(
-                        model = thumbnailModel,
+                        model = thumbnailModel, error = videoCoverPlaceholder(item.category==FileCategory.VIDEO), fallback = videoCoverPlaceholder(item.category==FileCategory.VIDEO),
                         imageLoader = imageLoader,
                         contentDescription = item.name,
                         contentScale = ContentScale.Crop,
@@ -755,7 +844,7 @@ private fun FileGridTile(
                 if (isSelected) {
                     Icon(
                         Icons.Outlined.CheckCircle,
-                        contentDescription = "已选",
+                        contentDescription = bi("已选", "Selected"),
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier
                             .align(Alignment.TopEnd)
@@ -772,6 +861,10 @@ private fun FileGridTile(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
             )
+            synologyFolderAnnotation(item.name,item.path,item.isDir)?.let { note ->
+                Text(note,style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines=2,overflow=TextOverflow.Ellipsis,modifier=Modifier.padding(start=8.dp,end=8.dp,bottom=6.dp))
+            }
         }
     }
 }
@@ -780,6 +873,7 @@ private fun FileGridTile(
 @Composable
 private fun FileRow(
     item: NasFileItem,
+    showPath: Boolean,
     thumbnailModel: Any?,
     imageLoader: ImageLoader,
     isSelectionMode: Boolean,
@@ -790,6 +884,7 @@ private fun FileRow(
     onPlayInternal: (() -> Unit)? = null,
     onOpenExternal: (() -> Unit)? = null,
     onDownload: () -> Unit,
+    onUploadToCloud: (() -> Unit)?,
     onMove: () -> Unit,
     onCopy: () -> Unit,
     onRename: () -> Unit,
@@ -807,7 +902,7 @@ private fun FileRow(
                 Checkbox(checked = isSelected, onCheckedChange = { onClick() })
             } else if (item.category == FileCategory.IMAGE || item.category == FileCategory.VIDEO) {
                 AsyncImage(
-                    model = thumbnailModel,
+                    model = thumbnailModel, error = videoCoverPlaceholder(item.category==FileCategory.VIDEO), fallback = videoCoverPlaceholder(item.category==FileCategory.VIDEO),
                     imageLoader = imageLoader,
                     contentDescription = item.name,
                     contentScale = ContentScale.Crop,
@@ -826,16 +921,25 @@ private fun FileRow(
         headlineContent = {
             Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
         },
-        supportingContent = if (!item.isDir) {
+        supportingContent = if (showPath) {
+            { Text(item.path, maxLines=2, overflow=TextOverflow.Ellipsis) }
+        } else if (item.isDir) {
+            synologyFolderAnnotation(item.name, item.path, item.isDir)?.let { note ->
+                { Text(note, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            }
+        } else {
             { Text(DsmFormatters.formatBytes(item.sizeBytes)) }
-        } else null,
+        },
         trailingContent = {
-            if (!isSelectionMode && canModify) {
+            if (!isSelectionMode && (canModify || item.isShareRoot)) {
                 Box {
                     IconButton(onClick = { menuExpanded = true }) {
-                        Icon(Icons.Outlined.MoreVert, contentDescription = "更多操作")
+                        Icon(Icons.Outlined.MoreVert, contentDescription = bi("更多操作", "More actions"))
                     }
                     DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                        if(item.isShareRoot){
+                            DropdownMenuItem(text={Text(bi("删除共享文件夹","Delete shared folder"))},leadingIcon={Icon(Icons.Outlined.Delete,null)},onClick={menuExpanded=false;onDelete()})
+                        } else {
                         if (onPlayInternal != null) {
                             DropdownMenuItem(
                                 text = { Text(bi("内置播放器播放", "Play in SynoHub Player")) },
@@ -857,26 +961,34 @@ private fun FileRow(
                                 onClick = { menuExpanded = false; onDownload() }
                             )
                         }
+                        if (onUploadToCloud != null) {
+                            DropdownMenuItem(
+                                text = { Text(bi("上传到网盘", "Upload to drive")) },
+                                leadingIcon = { Icon(Icons.Outlined.CloudUpload, null) },
+                                onClick = { menuExpanded = false; onUploadToCloud() }
+                            )
+                        }
                         DropdownMenuItem(
-                            text = { Text("移动到...") },
+                            text = { Text(bi("移动到...", "Move to…")) },
                             leadingIcon = { Icon(Icons.AutoMirrored.Outlined.DriveFileMove, null) },
                             onClick = { menuExpanded = false; onMove() }
                         )
                         DropdownMenuItem(
-                            text = { Text("复制到...") },
+                            text = { Text(bi("复制到...", "Copy to…")) },
                             leadingIcon = { Icon(Icons.Outlined.ContentCopy, null) },
                             onClick = { menuExpanded = false; onCopy() }
                         )
                         DropdownMenuItem(
-                            text = { Text("重命名") },
+                            text = { Text(bi("重命名", "Rename")) },
                             leadingIcon = { Icon(Icons.Outlined.DriveFileRenameOutline, null) },
                             onClick = { menuExpanded = false; onRename() }
                         )
                         DropdownMenuItem(
-                            text = { Text("删除") },
+                            text = { Text(bi("删除", "Delete")) },
                             leadingIcon = { Icon(Icons.Outlined.Delete, null) },
                             onClick = { menuExpanded = false; onDelete() }
                         )
+                        }
                     }
                 }
             }
@@ -920,21 +1032,21 @@ private fun FolderPickerDialog(
                 ) {
                     if (currentPath.isNotBlank()) {
                         IconButton(onClick = onNavigateUp) {
-                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回上级")
+                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = bi("返回上级", "Up one level"))
                         }
                     } else {
                         IconButton(onClick = onDismiss) {
-                            Icon(Icons.Outlined.Close, contentDescription = "关闭")
+                            Icon(Icons.Outlined.Close, contentDescription = bi("关闭", "Close"))
                         }
                     }
                     Column(Modifier.weight(1f).padding(horizontal = 6.dp)) {
                         Text(
-                            "选择目标目录（${mode.label} $selectedCount 项）",
+                            bi("选择目标目录（${mode.label} $selectedCount 项）", "Choose a destination ($selectedCount selected)"),
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            if (currentPath.isBlank()) "共享文件夹根目录" else currentPath,
+                            if (currentPath.isBlank()) bi("共享文件夹根目录", "Shared folders") else currentPath,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -943,11 +1055,11 @@ private fun FolderPickerDialog(
                     }
                     if (currentPath.isNotBlank()) {
                         IconButton(onClick = { showCreateSubfolder = true }) {
-                            Icon(Icons.Outlined.CreateNewFolder, contentDescription = "在此新建文件夹")
+                            Icon(Icons.Outlined.CreateNewFolder, contentDescription = bi("在此新建文件夹", "New folder here"))
                         }
                     }
                     IconButton(onClick = onDismiss) {
-                        Icon(Icons.Outlined.Close, contentDescription = "关闭")
+                        Icon(Icons.Outlined.Close, contentDescription = bi("关闭", "Close"))
                     }
                 }
                 HorizontalDivider()
@@ -961,7 +1073,7 @@ private fun FolderPickerDialog(
                         }
                         folders.isEmpty() -> {
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                Text("此目录下没有子文件夹", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(bi("此目录下没有子文件夹", "No subfolders here"), color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                         else -> {
@@ -991,14 +1103,14 @@ private fun FolderPickerDialog(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f)) {
-                        Text("取消")
+                        Text(bi("取消", "Cancel"))
                     }
                     Button(
                         onClick = onConfirm,
                         enabled = currentPath.isNotBlank() && !isLoading,
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text("${mode.label}到此目录")
+                        Text(bi("${mode.label}到此目录", "${mode.label} here"))
                     }
                 }
             }
@@ -1007,7 +1119,7 @@ private fun FolderPickerDialog(
 
     if (showCreateSubfolder) {
         TextInputDialog(
-            title = "在当前目录新建文件夹",
+            title = bi("在当前目录新建文件夹", "Create folder here"),
             initialValue = "",
             onDismiss = { showCreateSubfolder = false },
             onConfirm = { name ->
@@ -1037,10 +1149,10 @@ private fun TextInputDialog(
             )
         },
         confirmButton = {
-            TextButton(onClick = { onConfirm(text) }) { Text("确定") }
+            TextButton(onClick = { onConfirm(text) }) { Text(bi("确定", "OK")) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消") }
+            TextButton(onClick = onDismiss) { Text(bi("取消", "Cancel")) }
         }
     )
 }
@@ -1094,7 +1206,7 @@ private fun ImagePreviewDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(onClick = onDismiss) {
-                        Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = Color.White)
+                        Icon(Icons.Outlined.Close, contentDescription = bi("关闭", "Close"), tint = Color.White)
                     }
                     Text(
                         title,
@@ -1111,7 +1223,7 @@ private fun ImagePreviewDialog(
                     }) {
                         Icon(
                             if (justDownloaded) Icons.Outlined.CheckCircle else Icons.Outlined.Download,
-                            contentDescription = "下载",
+                            contentDescription = bi("下载", "Download"),
                             tint = if (justDownloaded) Color(0xFF4ADE80) else Color.White
                         )
                     }
@@ -1126,7 +1238,7 @@ private fun ImagePreviewDialog(
                             .padding(bottom = 36.dp)
                     ) {
                         Text(
-                            "已加入「传输」队列，可到传输页查看进度",
+                            bi("已加入「传输」队列，可到传输页查看进度", "Queued. Open Transfers to see progress."),
                             color = Color.White,
                             style = MaterialTheme.typography.labelMedium,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
@@ -1169,7 +1281,7 @@ private fun TextPreviewDialog(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         IconButton(onClick = onDismiss) {
-                            Icon(Icons.Outlined.Close, contentDescription = "关闭")
+                            Icon(Icons.Outlined.Close, contentDescription = bi("关闭", "Close"))
                         }
                         Text(
                             title,
@@ -1186,7 +1298,7 @@ private fun TextPreviewDialog(
                         }) {
                             Icon(
                                 if (justDownloaded) Icons.Outlined.CheckCircle else Icons.Outlined.Download,
-                                contentDescription = "下载",
+                                contentDescription = bi("下载", "Download"),
                                 tint = if (justDownloaded) Color(0xFF16A34A) else MaterialTheme.colorScheme.onSurface
                             )
                         }
@@ -1217,7 +1329,7 @@ private fun TextPreviewDialog(
                             .padding(bottom = 28.dp)
                     ) {
                         Text(
-                            "已加入「传输」队列，可到传输页查看进度",
+                            bi("已加入「传输」队列，可到传输页查看进度", "Queued. Open Transfers to see progress."),
                             color = Color.White,
                             style = MaterialTheme.typography.labelMedium,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
@@ -1238,6 +1350,7 @@ private fun FileActionSheet(
     onPlayInternal: (() -> Unit)? = null,
     onOpenExternal: () -> Unit,
     onDownload: () -> Unit,
+    onUploadToCloud: (() -> Unit)?,
     onMove: () -> Unit,
     onCopy: () -> Unit,
     onRename: () -> Unit,
@@ -1247,6 +1360,7 @@ private fun FileActionSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -1285,18 +1399,25 @@ private fun FileActionSheet(
             OutlinedButton(onClick = onDownload, modifier = Modifier.fillMaxWidth()) {
                 Icon(Icons.Outlined.Download, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
-                Text("下载到手机 (Downloads/SynoHub)")
+                Text(bi("下载到手机 (Downloads/SynoHub)", "Download to phone (Downloads/SynoHub)"))
             }
             if (canModify) {
+                if (onUploadToCloud != null) {
+                    OutlinedButton(onClick = onUploadToCloud, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Outlined.CloudUpload, null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(bi("上传到网盘", "Upload to drive"))
+                    }
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     OutlinedButton(onClick = onMove, modifier = Modifier.weight(1f)) {
-                        Text("移动到...")
+                        Text(bi("移动到...", "Move to…"))
                     }
                     OutlinedButton(onClick = onCopy, modifier = Modifier.weight(1f)) {
-                        Text("复制到...")
+                        Text(bi("复制到...", "Copy to…"))
                     }
                 }
                 Row(
@@ -1304,10 +1425,10 @@ private fun FileActionSheet(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     OutlinedButton(onClick = onRename, modifier = Modifier.weight(1f)) {
-                        Text("重命名")
+                        Text(bi("重命名", "Rename"))
                     }
                     OutlinedButton(onClick = onDelete, modifier = Modifier.weight(1f)) {
-                        Text("删除", color = MaterialTheme.colorScheme.error)
+                        Text(bi("删除", "Delete"), color = MaterialTheme.colorScheme.error)
                     }
                 }
             }

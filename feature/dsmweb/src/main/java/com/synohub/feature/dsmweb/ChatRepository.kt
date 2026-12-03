@@ -1,5 +1,6 @@
 package com.synohub.feature.dsmweb
 
+import com.synohub.core.dsm.bi
 import com.synohub.core.dsm.DsmClient
 import com.synohub.core.dsm.arr
 import com.synohub.core.dsm.boolVal
@@ -23,7 +24,7 @@ data class ChatUser(
     val avatarVersion: Long
 ) {
     val displayName: String
-        get() = nickname.ifBlank { username }.ifBlank { "用户 $userId" }
+        get() = nickname.ifBlank { username }.ifBlank { bi("用户 $userId", "User $userId") }
 }
 
 data class ChatChannel(
@@ -166,7 +167,7 @@ class ChatRepository(
             method = "list",
             params = mapOf("is_joined" to "true")
         )
-        val joined = data.arr("channels") ?: error("Chat 未返回已加入的频道列表")
+        val joined = data.arr("channels") ?: error(bi("Chat 未返回已加入的频道列表", "Chat did not return the joined channels"))
         return joined.map { parseChannel(it.jsonObject) }
             .sortedWith(compareByDescending<ChatChannel> { it.unread > 0 }.thenByDescending { it.lastPostAt })
     }
@@ -266,7 +267,7 @@ class ChatRepository(
     }
 
     suspend fun initiateDirectChannel(myUserId: Long, targetUserId: Long): ChatChannel {
-        require(myUserId > 0 && targetUserId > 0 && myUserId != targetUserId) { "需要两个不同的 Chat 用户" }
+        require(myUserId > 0 && targetUserId > 0 && myUserId != targetUserId) { bi("需要两个不同的 Chat 用户", "Choose two different Chat users") }
         val data = client.post(
             api = "SYNO.Chat.Channel.Anonymous",
             preferredVersion = 2,
@@ -278,7 +279,7 @@ class ChatRepository(
             )
         )
         val channel = parseChannel(data)
-        check(channel.channelId > 0L) { "Chat 未返回私聊频道编号" }
+        check(channel.channelId > 0L) { bi("Chat 未返回私聊频道编号", "Chat did not return a direct-message channel ID") }
         if (channel.isHidden) {
             client.post(
                 api = "SYNO.Chat.Channel", preferredVersion = 2, method = "show",
@@ -442,6 +443,6 @@ internal fun isHiddenFromConversationList(data: JsonObject): Boolean {
 }
 
 internal fun parseChannelMemberIds(data: JsonObject): List<Long> {
-    val ids = data.arr("user_ids") ?: error("Chat 未返回成员列表")
-    return ids.map { (it as? JsonPrimitive)?.content?.toLongOrNull() ?: error("Chat 返回了无效的成员编号") }.distinct()
+    val ids = data.arr("user_ids") ?: error(bi("Chat 未返回成员列表", "Chat did not return a member list"))
+    return ids.map { (it as? JsonPrimitive)?.content?.toLongOrNull() ?: error(bi("Chat 返回了无效的成员编号", "Chat returned an invalid member ID")) }.distinct()
 }

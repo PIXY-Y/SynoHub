@@ -1,6 +1,7 @@
 package com.synohub
 
 import android.app.Application
+import com.synohub.core.dsm.storageNamespace
 import android.content.Context
 import coil.ImageLoader
 import com.synohub.core.dsm.AppLanguageStore
@@ -20,6 +21,7 @@ import com.synohub.feature.dashboard.DashboardRepository
 import com.synohub.feature.dsmweb.ChatRepository
 import com.synohub.feature.files.FileStationRepository
 import com.synohub.feature.photos.PhotosRepository
+import com.synohub.feature.photos.PhotoBackupHost
 import com.synohub.ui.theme.ThemePreferenceStore
 import okhttp3.OkHttpClient
 
@@ -29,7 +31,7 @@ class AppContainer(context: Context) {
 
     val themeStore = ThemePreferenceStore(appContext)
     val languageStore = AppLanguageStore(appContext)
-    val profileStore: ProfileRepository = EncryptedServerProfileStore(appContext)
+    val profileStore = EncryptedServerProfileStore(appContext)
     val lanDiscovery = LanNasDiscovery(appContext)
     val easyTierEngine = EasyTierEngine(appContext)
     val router = ConnectionRouter(easyTierEngine, onPinCertificate = ::persistPinnedCert)
@@ -79,10 +81,13 @@ class AppContainer(context: Context) {
 
     val imageLoader: ImageLoader by lazy {
         val posters = LocalVideoPosters(dsmClient.mediaCallFactory())
+        val photoThumbs = LocalPhotoThumbnails(dsmClient.mediaCallFactory())
         ImageLoader.Builder(appContext)
             .components {
                 add(posters as coil.fetch.Fetcher.Factory<com.synohub.core.player.VideoPosterModel>)
                 add(posters as coil.key.Keyer<com.synohub.core.player.VideoPosterModel>)
+                add(photoThumbs as coil.fetch.Fetcher.Factory<com.synohub.core.player.PhotoThumbnailModel>)
+                add(photoThumbs as coil.key.Keyer<com.synohub.core.player.PhotoThumbnailModel>)
             }
             .okHttpClient { currentHttpClient() }
             .crossfade(true)
@@ -93,7 +98,8 @@ class AppContainer(context: Context) {
         profileRepository = profileStore,
         apiRegistry = apiRegistry,
         baseUrlProvider = { router.currentBaseUrl() },
-        httpClientProvider = { currentHttpClient() }
+        httpClientProvider = { currentHttpClient() },
+        activeLanRoute = { (router.state.value as? com.synohub.core.network.ConnectionState.Connected)?.mode == com.synohub.core.network.RouteMode.LAN }
     )
 
     val dsmClient = DsmClient(
@@ -114,9 +120,22 @@ class AppContainer(context: Context) {
     fun createChatRepository() = ChatRepository(dsmClient)
 }
 
-class SynoHubApp : Application() {
+class SynoHubApp : Application(), PhotoBackupHost {
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (com.synohub.core.dsm.AppLocale.language.value == com.synohub.core.dsm.AppLanguage.SYSTEM)
+            com.synohub.core.dsm.AppLocale.update(com.synohub.core.dsm.AppLanguage.SYSTEM, newConfig.locales[0].language)
+    }
     lateinit var container: AppContainer
         private set
+
+    override fun photoBackupAccount(): String? = if (!ConnectionNotice.accepted(this)) null else container.profileStore.load()?.takeIf { it.hasCredentials() }?.storageNamespace()
+
+    override suspend fun photoBackupClient(): DsmClient {
+        if (container.router.refreshRoute(silentIfConnected = true) !is com.synohub.core.network.ConnectionState.Connected)
+            throw java.io.IOException("NAS offline")
+        return container.dsmClient
+    }
 
     override fun onCreate() {
         super.onCreate()

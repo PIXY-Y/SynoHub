@@ -2,15 +2,19 @@ package com.synohub.feature.dsmweb
 
 import android.webkit.WebView
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -20,9 +24,13 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.DesktopWindows
+import androidx.compose.material.icons.outlined.Hub
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Tune
@@ -43,10 +51,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.synohub.core.dsm.AppVisualState
+import com.synohub.core.dsm.VisualStyle
+import com.synohub.core.dsm.bi
 import com.synohub.core.network.PortForwardRule
 
 data class WebShortcut(
@@ -65,20 +80,26 @@ fun DsmWebScreen(
     extraForwards: List<PortForwardRule>,
     resolveCustomPortUrl: (lanPort: Int, localForwardPort: Int) -> String,
     onOpenNetworkSettings: () -> Unit,
-    modifier: Modifier = Modifier
+    onOpenPackages: () -> Unit,
+    modifier: Modifier = Modifier,
+    nativeShortcuts: (@Composable () -> Unit)? = null,
+    onOpenAppSettings: (() -> Unit)? = null,
+    appSettingsSummary: String = "",
+    appSettingsModifier: Modifier = Modifier
 ) {
     var activeIndex by remember(extraForwards) { mutableStateOf<Int?>(null) }
 
-    val shortcuts = remember(baseUrl, extraForwards) {
+    val english by com.synohub.core.dsm.AppLocale.isEnglishFlow.collectAsStateWithLifecycle()
+    val shortcuts = remember(baseUrl, extraForwards, english) {
         buildList {
-            add(WebShortcut("DSM 管理桌面", "完整 Web 控制台（免重复登录）", "$baseUrl/?forceDesktop=1", Icons.Outlined.DesktopWindows))
-            add(WebShortcut("套件中心", "安装与更新群晖套件", "$baseUrl/?forceDesktop=1&launchApp=SYNO.SDS.PkgManApp.Instance", Icons.Outlined.Apps))
-            add(WebShortcut("控制面板", "网络、用户、共享权限配置", "$baseUrl/?forceDesktop=1&launchApp=SYNO.SDS.AdminCenter.Application", Icons.Outlined.Settings))
+            add(WebShortcut(bi("DSM 管理桌面", "DSM desktop"), bi("完整 Web 控制台（免重复登录）", "Full web console (already signed in)"), "$baseUrl/?forceDesktop=1", Icons.Outlined.DesktopWindows))
+
+            add(WebShortcut(bi("控制面板", "Control Panel"), bi("网络、用户、共享权限配置", "Manage network, users and share permissions"), "$baseUrl/?forceDesktop=1&launchApp=SYNO.SDS.AdminCenter.Application", Icons.Outlined.Settings))
             extraForwards.forEach { rule ->
                 add(
                     WebShortcut(
                         title = rule.name,
-                        subtitle = "端口转发 :${rule.remotePort} → :${rule.localPort}",
+                        subtitle = bi("端口转发 :${rule.remotePort} → :${rule.localPort}", "Port forward :${rule.remotePort} → :${rule.localPort}"),
                         url = resolveCustomPortUrl(rule.remotePort, rule.localPort),
                         icon = Icons.Outlined.Tune
                     )
@@ -104,44 +125,144 @@ fun DsmWebScreen(
         return
     }
 
+    val visualStyle by AppVisualState.style.collectAsStateWithLifecycle()
+    val isDark = MaterialTheme.colorScheme.background.red < 0.2f
+    val cardColor = MaterialTheme.colorScheme.surfaceContainerLow
+    val cardBorder = if (visualStyle == VisualStyle.GLASS) {
+        BorderStroke(1.dp, if (isDark) Color.White.copy(alpha = 0.10f) else Color(0xFFE8EAEE))
+    } else null
+    val cardElevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val uriHandler = LocalUriHandler.current
+
     LazyVerticalGrid(
         columns = GridCells.Fixed(2),
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 36.dp + navBottom),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item(span = { GridItemSpan(2) }) {
-            Column {
-                Text(
-                    "群晖工作台",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "自动同步当前登录态，点击直达 DSM 套件与 Docker 服务",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+        if (nativeShortcuts != null) {
+            item(span = { GridItemSpan(2) }) { nativeShortcuts() }
+        }
+        item {
+            Card(
+                onClick = onOpenPackages,
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = cardColor),
+                elevation = cardElevation,
+                border = cardBorder
+            ) {
+                Column(Modifier.padding(16.dp)) {
+                    Icon(Icons.Outlined.Apps, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        bi("套件中心", "Package Center"),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        bi("查看、安装或更新套件", "Browse, install and update packages"),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
-
-        itemsIndexed(shortcuts) { index, item ->
+        val primaryShortcuts = shortcuts.take(2)
+        val extraShortcuts = shortcuts.drop(2)
+        itemsIndexed(primaryShortcuts) { index, item ->
             Card(
                 onClick = { activeIndex = index },
                 shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+                colors = CardDefaults.cardColors(containerColor = cardColor),
+                elevation = cardElevation,
+                border = cardBorder
             ) {
                 Column(Modifier.padding(16.dp)) {
                     Icon(item.icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                     Spacer(Modifier.height(10.dp))
-                    Text(item.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        item.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                     Spacer(Modifier.height(4.dp))
                     Text(
                         item.subtitle,
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+        if (onOpenAppSettings != null) {
+            item {
+                Card(
+                    onClick = onOpenAppSettings,
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = cardColor),
+                    elevation = cardElevation,
+                    border = cardBorder,
+                    modifier = appSettingsModifier
+                ) {
+                    Column(Modifier.padding(16.dp)) {
+                        Icon(Icons.Outlined.Palette, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            bi("应用设置", "App Settings"),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            appSettingsSummary.ifBlank { bi("外观、透明度、语言与指引", "Theme, opacity, language & guide") },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+        itemsIndexed(extraShortcuts) { offset, item ->
+            val realIndex = offset + 2
+            Card(
+                onClick = { activeIndex = realIndex },
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = cardColor),
+                elevation = cardElevation,
+                border = cardBorder
+            ) {
+                Column(Modifier.padding(16.dp)) {
+                    Icon(item.icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        item.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        item.subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -151,22 +272,82 @@ fun DsmWebScreen(
             Card(
                 onClick = onOpenNetworkSettings,
                 shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
+                colors = CardDefaults.cardColors(
+                    containerColor = if (visualStyle == VisualStyle.GLASS) cardColor else MaterialTheme.colorScheme.secondaryContainer
+                ),
+                elevation = cardElevation,
+                border = cardBorder
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Outlined.Tune, contentDescription = null)
+                    Icon(
+                        Icons.Outlined.Hub,
+                        contentDescription = null,
+                        tint = if (visualStyle == VisualStyle.GLASS) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSecondaryContainer
+                    )
                     Spacer(Modifier.width(12.dp))
                     Column {
-                        Text("连接路线与 EasyTier 设置", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                        Text("查看 P2P 打洞日志、切换局域网/远程模式或退出登录", style = MaterialTheme.typography.labelSmall)
+                        Text(bi("网络调度", "Network Scheduling"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            bi("局域网 / EasyTier 切换与连接状态", "Switch LAN / EasyTier & inspect tunnel"),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (visualStyle == VisualStyle.GLASS) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
+                        )
                     }
                 }
             }
         }
+
+        item(span = { GridItemSpan(2) }) {
+            Card(
+                onClick = { runCatching { uriHandler.openUri("https://github.com/PIXY-Y/SynoHub") } },
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = cardColor),
+                elevation = cardElevation,
+                border = cardBorder
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Outlined.Code,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            bi("开源项目 · 原版地址", "Open Source · Official Repo"),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            "github.com/PIXY-Y/SynoHub",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Icon(
+                        Icons.AutoMirrored.Outlined.OpenInNew,
+                        contentDescription = bi("在浏览器中打开", "Open in browser"),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
     }
+}
+
+@Composable
+fun DsmHardwareScreen(baseUrl: String, sid: String?, trustSelfSigned: Boolean, pinnedCertSha256: String, onClose: () -> Unit) {
+    val url = baseUrl.trimEnd('/') + "/?forceDesktop=1&launchApp=SYNO.SDS.AdminCenter.Application&launchParam=fn%3DSYNO.SDS.AdminCenter.HardwareControl.Main"
+    Surface { AuthenticatedWebView(com.synohub.core.dsm.bi("硬件和电源", "Hardware & Power"), url, baseUrl, sid, trustSelfSigned, pinnedCertSha256, onClose) }
 }
 
 @Composable
@@ -202,17 +383,17 @@ private fun AuthenticatedWebView(
                 val wv = webViewRef
                 if (wv != null && wv.canGoBack()) wv.goBack() else onClose()
             }) {
-                Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "后退")
+                Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = bi("后退", "Back"))
             }
             Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
             IconButton(onClick = {
                 loadError = null
                 webViewRef?.reload()
             }) {
-                Icon(Icons.Outlined.Refresh, contentDescription = "刷新")
+                Icon(Icons.Outlined.Refresh, contentDescription = bi("刷新", "Refresh"))
             }
             IconButton(onClick = onClose) {
-                Icon(Icons.Outlined.Close, contentDescription = "关闭")
+                Icon(Icons.Outlined.Close, contentDescription = bi("关闭", "Close"))
             }
         }
         if (progress in 1..99) {

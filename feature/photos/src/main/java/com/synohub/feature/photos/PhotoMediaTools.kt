@@ -1,5 +1,6 @@
 package com.synohub.feature.photos
 
+import com.synohub.core.dsm.bi
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Spacer
@@ -36,7 +37,7 @@ internal fun canExportJpeg(item: PhotoItem, previewReady: Boolean): Boolean =
 internal suspend fun PhotosRepository.exportJpeg(
     item: PhotoItem, previewReady: Boolean, baseUrl: String, openOutput: () -> OutputStream
 ) = withContext(Dispatchers.IO) {
-    require(canExportJpeg(item, previewReady)) { "此项目未提供可下载的 JPEG 预览" }
+    require(canExportJpeg(item, previewReady)) { bi("此项目未提供可下载的 JPEG 预览", "This item does not offer a downloadable JPEG preview") }
     val library = if (item.albumId != null) PhotoSpace.PERSONAL else item.space
     val api = "${library.apiPrefix}.Download"
     val target = client.buildDirectUrl(api, 2, "download", baseUrl = baseUrl).toHttpUrl()
@@ -50,10 +51,10 @@ internal suspend fun PhotosRepository.exportJpeg(
     }.build()
     val request = Request.Builder().url(target.newBuilder().query(null).build()).post(form).build()
     client.mediaCallFactory().newCall(request).execute().use { response ->
-        check(response.isSuccessful) { "JPEG 下载失败：HTTP ${response.code}" }
+        check(response.isSuccessful) { bi("JPEG 下载失败：HTTP ${response.code}", "JPEG download failed: HTTP ${response.code}") }
         val source = requireNotNull(response.body).source()
         // When conversion fails Photos can return the original file instead. Never label it as JPEG.
-        check(source.rangeEquals(0, "ffd8ff".decodeHex())) { "群晖未返回 JPEG，未写入所选文件" }
+        check(source.rangeEquals(0, "ffd8ff".decodeHex())) { bi("群晖未返回 JPEG，未写入所选文件", "The NAS did not return a JPEG. Nothing was written to the selected file.") }
         openOutput().use { source.inputStream().copyTo(it) }
     }
 }
@@ -71,9 +72,9 @@ internal fun PhotoJpegExport(item: PhotoItem, previewReady: Boolean, repo: Photo
             scope.launch {
                 photoRequest({ status = it }) {
                     repo.exportJpeg(item, previewReady, baseUrl) {
-                        requireNotNull(resolver.openOutputStream(uri, "wt")) { "所选位置未提供写入权限" }
+                        requireNotNull(resolver.openOutputStream(uri, "wt")) { bi("所选位置未提供写入权限", "The selected location did not grant write access") }
                     }
-                    status = "JPEG 已保存"
+                    status = bi("JPEG 已保存", "JPEG saved")
                 }
                 busy = false
             }
@@ -86,7 +87,7 @@ internal fun PhotoJpegExport(item: PhotoItem, previewReady: Boolean, repo: Photo
     ) {
         Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(6.dp))
-        Text(if (busy) "正在保存 JPEG…" else "下载为 JPEG（优化尺寸）")
+        Text(if (busy) bi("正在保存 JPEG…", "Saving JPEG…") else bi("下载为 JPEG（优化尺寸）", "Download optimized JPEG"))
     }
     status?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
 }

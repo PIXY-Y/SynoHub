@@ -205,7 +205,7 @@ class EasyTierAutoDetectorTest {
     }
 
     @Test
-    fun `discovers synohub-provision client toml first via FileStation Download`() = runTest {
+    fun `reads existing private provisioning share on older NAS`() = runTest {
         val apiInfo = """
             {
               "success": true,

@@ -2,118 +2,94 @@ package com.synohub.feature.downloads
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
+import com.synohub.core.dsm.*
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
-data class DownloadsUiState(
-    val isAvailable: Boolean = true,
-    val isLoading: Boolean = true,
-    val tasks: List<DownloadTaskItem> = emptyList(),
-    val stats: DownloadStats = DownloadStats(0L, 0L),
-    val error: String? = null
-)
+internal data class BtUiState(val checking:Boolean=true,val worker:BtWorker?=null,val tasks:List<BtTask> = emptyList(),
+    val error:String?=null,val notice:String?=null,val busy:Boolean=false)
 
 class DownloadsViewModel(
-    private val repository: DownloadStationRepository
-) : ViewModel() {
-
-    private val _uiState = MutableStateFlow(DownloadsUiState())
-    val uiState: StateFlow<DownloadsUiState> = _uiState.asStateFlow()
-
+    internal val repository:BtPackageRepository, private val center:OperationTaskCenter, private val account:String,
+    private val installedState: suspend () -> String
+):ViewModel() {
+    private val state=MutableStateFlow(BtUiState())
+    internal val uiState=state.asStateFlow()
+    private val readLock=Mutex()
     init {
-        refresh()
-        startPolling()
-    }
-
-    fun refresh() {
-        if (!repository.isAvailable()) {
-            _uiState.value = DownloadsUiState(isAvailable = false, isLoading = false)
-            return
-        }
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(
-                isAvailable = true,
-                isLoading = _uiState.value.tasks.isEmpty(),
-                error = null
-            )
-            try {
-                val tasks = repository.listTasks()
-                val stats = repository.getStats()
-                _uiState.value = DownloadsUiState(
-                    isAvailable = true,
-                    isLoading = false,
-                    tasks = tasks,
-                    stats = stats
-                )
-            } catch (e: Exception) {
-                _uiState.value = _uiState.value.copy(
-                    isLoading = false,
-                    error = e.message ?: "加载下载任务失败"
-                )
-            }
+        center.bindRemoteControl("synohubbt:$account") { id, action ->
+            require(action=="delete_output")
+            repository.worker() // This action can be invoked from Transfers before the BT screen was opened.
+            repository.awaitReceipt(repository.remove(id, true), requireAck=true)
         }
     }
-
-    fun addTask(uri: String) {
-        if (uri.isBlank()) return
-        viewModelScope.launch {
-            try {
-                repository.createTask(uri)
-                refresh()
-            } catch (e: Exception) {
-                _uiState.value = _uiState.value.copy(error = e.message ?: "添加任务失败")
-            }
-        }
+    override fun onCleared() {
+        center.removeRemoteControl("synohubbt:$account")
+        super.onCleared()
     }
-
-    fun togglePause(task: DownloadTaskItem) {
-        viewModelScope.launch {
-            try {
-                if (task.status == DownloadStatus.PAUSED) {
-                    repository.resumeTask(task.id)
-                } else {
-                    repository.pauseTask(task.id)
-                }
-                refresh()
-            } catch (e: Exception) {
-                _uiState.value = _uiState.value.copy(error = e.message ?: "操作失败")
-            }
-        }
-    }
-
-    fun deleteTask(task: DownloadTaskItem) {
-        viewModelScope.launch {
-            try {
-                repository.deleteTask(task.id)
-                refresh()
-            } catch (e: Exception) {
-                _uiState.value = _uiState.value.copy(error = e.message ?: "删除失败")
-            }
-        }
-    }
-
-    private fun startPolling() {
-        viewModelScope.launch {
-            while (isActive) {
-                delay(4_000L)
-                if (!repository.isAvailable()) continue
-                runCatching {
-                    val tasks = repository.listTasks()
-                    val stats = repository.getStats()
-                    tasks to stats
-                }.onSuccess { (tasks, stats) ->
-                    _uiState.value = _uiState.value.copy(
-                        isAvailable = true,
-                        isLoading = false,
-                        tasks = tasks,
-                        stats = stats
-                    )
+    private suspend fun readQueue(checkInventory:Boolean=false)=readLock.withLock {
+        var worker:BtWorker?=null
+        try {
+            if(checkInventory) {
+                val pkg = try { installedState() } catch(e:CancellationException){throw e}
+                    catch(_:Exception){null} // A non-admin may have File Station access but not Package Center.
+                if(pkg=="non_installed" || pkg=="stopped") {
+                    state.update { it.copy(checking=false,worker=null,error=if(pkg=="non_installed")
+                        bi("BT 后台未安装。请在下方直接安装。","BT service not installed. Install it below.")
+                        else bi("BT 后台已停止。请在下方启动。","BT service stopped. Start it below.")) }
+                    return@withLock
                 }
             }
+            worker=repository.worker()
+            val rows=repository.tasks()
+            rows.forEach{publishBtSnapshot(center,account,it)}
+            center.pruneRemoteQueue("synohubbt:$account", rows.mapTo(mutableSetOf()) { it.id })
+            state.update{it.copy(checking=false,worker=worker,tasks=rows,error=null)}
+        } catch (e:CancellationException){throw e}
+        catch(e:Exception){state.update{it.copy(checking=false,worker=worker,error=e.localizedMessage?:bi("读取失败","Read failed"))}}
+    }
+    fun refresh(){viewModelScope.launch{readQueue(true)}}
+    suspend fun observeWhileVisible(){
+        var first=true
+        do { readQueue(first || state.value.worker==null); first=false; delay(if(state.value.worker==null) 12000L else 3500L) } while(currentCoroutineContext().isActive)
+    }
+    private suspend fun receive(id:String, addedTask:Boolean=false) {
+        state.update{it.copy(notice=bi("已投递到 NAS，等待回执…","Submitted to NAS; awaiting receipt…"))}
+        try {val outcome=repository.awaitReceipt(id,addedTask);state.update{it.copy(notice=outcome)}}
+        catch(e:CancellationException){throw e}
+        catch(e:Exception){state.update{it.copy(notice=e.localizedMessage)}}
+        readQueue()
+    }
+    internal fun submitted(id:String){viewModelScope.launch { receive(id,addedTask=true) }}
+    internal fun control(task:BtTask,action:String) = change { repository.control(task.id,action) }
+    internal fun remove(task:BtTask,deleteFiles:Boolean) = change { repository.remove(task.id,deleteFiles) }
+    private fun change(post:suspend () -> String){
+        if(state.value.busy)return
+        state.update{it.copy(busy=true)}
+        viewModelScope.launch {
+            try{receive(post())}
+            catch(e:CancellationException){throw e}
+            catch(e:Exception){state.update{it.copy(notice=e.localizedMessage)}}
+            finally{state.update{it.copy(busy=false)}}
         }
     }
+}
+internal fun btStage(raw:String):String=when(raw){
+    "queued"->bi("排队中","Queued");"metadata"->bi("获取种子元数据","Fetching metadata")
+    "downloading"->bi("下载中","Downloading");"checking"->bi("校验中","Checking");"paused"->bi("已暂停","Paused")
+    "publishing"->bi("整理已下载文件","Placing files");"completed"->bi("已完成","Completed");"failed"->bi("失败","Failed")
+    else->bi("状态未确认","Unconfirmed")
+}
+internal fun publishBtSnapshot(center:OperationTaskCenter,account:String,task:BtTask){
+    val status=when(task.state){
+        "queued"->TransferStatus.QUEUED;"metadata","downloading","checking","publishing"->TransferStatus.RUNNING
+        "completed"->TransferStatus.COMPLETED;"failed"->TransferStatus.FAILED;"paused"->TransferStatus.PAUSED
+        else->TransferStatus.UNCONFIRMED
+    }
+    center.upsertRemote("synohubbt:$account:${task.id}",OperationSource.BT,task.name,
+        btStage(task.state)+(if(task.error.isBlank()) "" else " · "+task.error),task.progress,task.bytes,task.total,status,
+        downloadBytesPerSec = task.downRate, uploadBytesPerSec = task.upRate,
+        canDeleteNasOutput = task.state=="completed" || (task.state=="failed" && (task.bytes ?: 0)>0))
 }

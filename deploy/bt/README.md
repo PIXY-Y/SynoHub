@@ -1,0 +1,9 @@
+# SynoHub BT for DSM
+
+SynoHub schedules jobs through the authenticated File Station API. A dedicated x86_64 DSM package account downloads the data on the NAS even after the phone disconnects. This package uses upstream libtorrent-rasterbar, not Download Station, and does not include the TorrDroid app or its search service.
+
+Open the BT page in SynoHub; install the **BT** package, then add a magnet or a .torrent (up to 4 MiB). Select a destination from File Station, including a writable shared folder on another volume or your personal home. The DSM internal system user SynoHubBT also needs write permission on that destination (Control Panel → Shared Folder → Permissions); the app never grants whole-volume access. One task runs at a time. New downloads appear directly in the selected folder, retaining only the torrent’s own directory structure. A hidden, per-task staging folder on the selected volume holds incomplete data and is removed on successful publication. Existing files are never overwritten. Removing a task keeps files by default; file deletion is a separate choice. Older tasks keep their original paths. The progress comes from the NAS. Pause and resume keep verified data. A transfer stops after completion rather than running a public seed. Speed depends on the swarm.
+
+There is no RPC or incoming peer listener, UPnP or NAT-PMP. Tracker requests and peer connections are outbound. The engine uses outbound DHT lookups for public torrents and skips them for private torrents. The worker share is separate from photos and ordinary home folders. Package control is for NAS administrators with access to the share.
+
+Build the two engine binaries with `engine/build-alpine.sh` as documented there. Place them, `engine.SHA256`, and their `licenses/` folder in the engine build directory. Run `python build_spk.py --engine-dir <directory> --go <go-1.25-or-later>`. The output includes the DSM package and SHA256SUMS.

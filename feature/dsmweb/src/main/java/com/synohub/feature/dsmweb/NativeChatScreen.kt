@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -70,6 +71,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
@@ -90,6 +92,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
@@ -160,19 +163,19 @@ fun NativeChatScreen(
                     tint = MaterialTheme.colorScheme.primary
                 )
                 Text(
-                    "群晖尚未安装 Synology Chat 套件",
+                    bi("当前登录尚未发现 Synology Chat 服务", "Synology Chat was not found for this account"),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(
-                    "请在右上角「工作台 → 套件中心」安装 Synology Chat 后重新登录，即可使用原生手机聊天界面。",
+                    bi("点下方按钮查看适用于这台 NAS 的 Chat Server。选定安装后才下载安装包，安装完成会清理手机上的临时文件。", "Check Chat Server availability for this NAS. The package is downloaded only when you choose to install it; temporary files are removed afterward."),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
                 )
                 Spacer(Modifier.height(4.dp))
                 Button(onClick = onOpenWorkspace) {
-                    Text("去工作台安装套件")
+                    Text(bi("查看并安装 Chat Server", "View and install Chat Server"))
                 }
             }
         }
@@ -193,7 +196,7 @@ fun NativeChatScreen(
                     TextButton(onClick = { useWebFallback = false }) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("切回原生移动聊天")
+                        Text(bi("切回原生移动聊天", "Back to native chat"))
                     }
                 }
             }
@@ -221,8 +224,10 @@ fun NativeChatScreen(
     var showAvatarSheet by remember { mutableStateOf(false) }
     var deleteConfirmChannel by remember { mutableStateOf<ChatChannel?>(null) }
 
-    LaunchedEffect(state.selectedChannel != null) {
-        onInRoomChanged(state.selectedChannel != null)
+    val isTwoPane = LocalConfiguration.current.screenWidthDp >= 680
+
+    LaunchedEffect(state.selectedChannel != null, isTwoPane) {
+        onInRoomChanged(state.selectedChannel != null && !isTwoPane)
     }
     DisposableEffect(Unit) {
         onDispose { onInRoomChanged(false) }
@@ -236,7 +241,77 @@ fun NativeChatScreen(
     }
 
     val activeChannel = state.selectedChannel
-    if (activeChannel != null) {
+    val channelListPane: @Composable (Modifier) -> Unit = { paneModifier ->
+        TelegramChannelList(
+            baseUrl = baseUrl,
+            state = state,
+            imageLoader = imageLoader,
+            viewModel = viewModel,
+            showSearch = showSearch,
+            onToggleSearch = {
+                showSearch = !showSearch
+                if (!showSearch) viewModel.updateSearchQuery("")
+            },
+            onOpenCreateChannel = { showCreateChannel = true },
+            onSwitchToWeb = { useWebFallback = true },
+            onOpenChannel = { viewModel.openChannel(it) },
+            onHideChannel = { viewModel.hideChannel(it) },
+            onLeaveChannel = { viewModel.leaveChannel(it) },
+            onRequestDeleteChannel = { deleteConfirmChannel = it },
+            onOpenMyAvatar = { showAvatarSheet = true },
+            modifier = paneModifier
+        )
+    }
+
+    if (isTwoPane) {
+        Row(modifier = modifier.fillMaxSize()) {
+            channelListPane(Modifier.width(290.dp).fillMaxHeight())
+            VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+            Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                if (activeChannel != null) {
+                    BackHandler { viewModel.closeChannel() }
+                    TelegramChatRoom(
+                        baseUrl = baseUrl,
+                        resolvePhotoShare = resolvePhotoShare,
+                        channel = activeChannel,
+                        channelTitle = viewModel.displayChannelName(activeChannel),
+                        state = state,
+                        imageLoader = imageLoader,
+                        viewModel = viewModel,
+                        onBack = { viewModel.closeChannel() },
+                        onRefresh = { viewModel.reloadCurrentChannel() },
+                        onSendText = { viewModel.sendText(it) },
+                        onDownloadFile = { viewModel.downloadPostFile(it, baseUrl) },
+                        onCopyText = { text -> clipboard.setText(AnnotatedString(text)) },
+                        onDeletePost = { viewModel.deletePost(it) },
+                        onHideChannel = { viewModel.hideChannel(activeChannel) },
+                        onLeaveChannel = { viewModel.leaveChannel(activeChannel) },
+                        onRequestDeleteChannel = { deleteConfirmChannel = activeChannel },
+                        onOpenMyAvatar = { showAvatarSheet = true },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Column(
+                        modifier = Modifier.align(Alignment.Center).padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Outlined.Chat,
+                            contentDescription = null,
+                            modifier = Modifier.size(40.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                        )
+                        Text(
+                            bi("选择一个会话开始聊天", "Select a conversation"),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+    } else if (activeChannel != null) {
         BackHandler { viewModel.closeChannel() }
         TelegramChatRoom(
             baseUrl = baseUrl,
@@ -259,25 +334,7 @@ fun NativeChatScreen(
             modifier = modifier
         )
     } else {
-        TelegramChannelList(
-            baseUrl = baseUrl,
-            state = state,
-            imageLoader = imageLoader,
-            viewModel = viewModel,
-            showSearch = showSearch,
-            onToggleSearch = {
-                showSearch = !showSearch
-                if (!showSearch) viewModel.updateSearchQuery("")
-            },
-            onOpenCreateChannel = { showCreateChannel = true },
-            onSwitchToWeb = { useWebFallback = true },
-            onOpenChannel = { viewModel.openChannel(it) },
-            onHideChannel = { viewModel.hideChannel(it) },
-            onLeaveChannel = { viewModel.leaveChannel(it) },
-            onRequestDeleteChannel = { deleteConfirmChannel = it },
-            onOpenMyAvatar = { showAvatarSheet = true },
-            modifier = modifier
-        )
+        channelListPane(modifier)
     }
 
     if (showAvatarSheet) {
@@ -306,13 +363,13 @@ fun NativeChatScreen(
         }
         AlertDialog(
             onDismissRequest = { showCreateChannel = false },
-            title = { Text("新建频道 / 发起私聊") },
+            title = { Text(bi("新建频道 / 发起私聊", "New channel or direct message")) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(
                         value = name,
                         onValueChange = { name = it },
-                        label = { Text("新建群组频道名称") },
+                        label = { Text(bi("新建群组频道名称", "New channel name")) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -321,12 +378,12 @@ fun NativeChatScreen(
                         modifier = Modifier.clickable { isPrivate = !isPrivate }
                     ) {
                         Checkbox(checked = isPrivate, onCheckedChange = { isPrivate = it })
-                        Text("设为私人频道（仅受邀成员可见）", style = MaterialTheme.typography.bodyMedium)
+                        Text(bi("设为私人频道（仅受邀成员可见）", "Private channel (invitees only)"), style = MaterialTheme.typography.bodyMedium)
                     }
                     if (otherHumans.isNotEmpty()) {
                         HorizontalDivider()
                         Text(
-                            "或点击用户发起私聊：",
+                            bi("或点击用户发起私聊：", "Or choose someone to message:"),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -362,12 +419,12 @@ fun NativeChatScreen(
                         showCreateChannel = false
                     }
                 ) {
-                    Text("创建频道")
+                    Text(bi("创建频道", "Create channel"))
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showCreateChannel = false }) {
-                    Text("取消")
+                    Text(bi("取消", "Cancel"))
                 }
             }
         )
@@ -377,19 +434,19 @@ fun NativeChatScreen(
         val title = viewModel.displayChannelName(target)
         AlertDialog(
             onDismissRequest = { deleteConfirmChannel = null },
-            title = { Text("关闭频道？") },
-            text = { Text("关闭「$title」后，所有成员都将无法继续在该频道收发消息，已有消息将归档。") },
+            title = { Text(bi("关闭频道？", "Close channel?")) },
+            text = { Text(bi("关闭「$title」后，所有成员都将无法继续在该频道收发消息，已有消息将归档。", "Closing “$title” stops all members from sending or receiving messages in this channel. Existing messages will be archived.")) },
             confirmButton = {
                 Button(onClick = {
                     deleteConfirmChannel = null
                     viewModel.closeChannel(target)
                 }) {
-                    Text("关闭频道")
+                    Text(bi("关闭频道", "Close channel"))
                 }
             },
             dismissButton = {
                 TextButton(onClick = { deleteConfirmChannel = null }) {
-                    Text("取消")
+                    Text(bi("取消", "Cancel"))
                 }
             }
         )
@@ -456,7 +513,7 @@ private fun TelegramChannelList(
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
                                         Icons.Outlined.PhotoCamera,
-                                        contentDescription = "更换头像",
+                                        contentDescription = bi("更换头像", "Change avatar"),
                                         tint = MaterialTheme.colorScheme.onSurface,
                                         modifier = Modifier.size(9.dp)
                                     )
@@ -474,24 +531,24 @@ private fun TelegramChannelList(
                     IconButton(onClick = onToggleSearch) {
                         Icon(
                             if (showSearch) Icons.Outlined.Close else Icons.Outlined.Search,
-                            contentDescription = "搜索频道"
+                            contentDescription = bi("搜索频道", "Search channels")
                         )
                     }
                     IconButton(onClick = onOpenCreateChannel) {
-                        Icon(Icons.Outlined.Add, contentDescription = "新建频道")
+                        Icon(Icons.Outlined.Add, contentDescription = bi("新建频道", "New channel"))
                     }
                     IconButton(onClick = { viewModel.refreshChannels() }) {
-                        Icon(Icons.Outlined.Refresh, contentDescription = "刷新")
+                        Icon(Icons.Outlined.Refresh, contentDescription = bi("刷新", "Refresh"))
                     }
                     IconButton(onClick = onSwitchToWeb) {
-                        Icon(Icons.Outlined.Public, contentDescription = "网页版")
+                        Icon(Icons.Outlined.Public, contentDescription = bi("网页版", "Web version"))
                     }
                 }
                 if (showSearch) {
                     OutlinedTextField(
                         value = state.searchQuery,
                         onValueChange = viewModel::updateSearchQuery,
-                        placeholder = { Text("搜索频道或联系人...") },
+                        placeholder = { Text(bi("搜索频道或联系人...", "Search channels or contacts…")) },
                         singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -516,7 +573,7 @@ private fun TelegramChannelList(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        if (state.searchQuery.isNotBlank()) "没有匹配的频道" else "暂无频道或对话，点右上角 + 创建一个吧",
+                        if (state.searchQuery.isNotBlank()) bi("没有匹配的频道", "No matching channels") else bi("暂无频道或对话，点右上角 + 创建一个吧", "No channels or conversations yet. Tap + to start one."),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -531,12 +588,12 @@ private fun TelegramChannelList(
                         val title = viewModel.displayChannelName(channel)
                         val avatarColor = AVATAR_PALETTE[(channel.channelId % AVATAR_PALETTE.size).toInt().coerceAtLeast(0)]
                         val subtitle = when {
-                            channel.type == "synobot" -> "机器人通知与系统消息"
+                            channel.type == "synobot" -> bi("机器人通知与系统消息", "Bot notifications and system messages")
                             channel.purpose.isNotBlank() -> channel.purpose
-                            channel.type == "private" -> "私人频道 · ${channel.totalMemberCount} 人"
-                            channel.isDirectMessage -> "私聊"
-                            channel.type == "anonymous" -> "群聊 · ${channel.totalMemberCount} 人"
-                            else -> "公开频道 · ${channel.totalMemberCount} 位成员"
+                            channel.type == "private" -> bi("私人频道 · ${channel.totalMemberCount} 人", "Private channel · ${channel.totalMemberCount} members")
+                            channel.isDirectMessage -> bi("私聊", "Direct message")
+                            channel.type == "anonymous" -> bi("群聊 · ${channel.totalMemberCount} 人", "Group chat · ${channel.totalMemberCount} members")
+                            else -> bi("公开频道 · ${channel.totalMemberCount} 位成员", "Public channel · ${channel.totalMemberCount} members")
                         }
                         var showRowMenu by remember(channel.channelId) { mutableStateOf(false) }
                         Box {
@@ -629,21 +686,21 @@ private fun TelegramChannelList(
                             }
                             DropdownMenu(expanded = showRowMenu, onDismissRequest = { showRowMenu = false }) {
                                 if (channel.supportsHide) DropdownMenuItem(
-                                    text = { Text("隐藏对话") },
+                                    text = { Text(bi("隐藏对话", "Hide conversation")) },
                                     onClick = {
                                         showRowMenu = false
                                         onHideChannel(channel)
                                     }
                                 )
                                 if (channel.supportsLeave) DropdownMenuItem(
-                                    text = { Text("退出频道") },
+                                    text = { Text(bi("退出频道", "Leave channel")) },
                                     onClick = {
                                         showRowMenu = false
                                         onLeaveChannel(channel)
                                     }
                                 )
                                 if (channel.supportsClose) DropdownMenuItem(
-                                    text = { Text("关闭频道", color = MaterialTheme.colorScheme.error) },
+                                    text = { Text(bi("关闭频道", "Close channel"), color = MaterialTheme.colorScheme.error) },
                                     onClick = {
                                         showRowMenu = false
                                         onRequestDeleteChannel(channel)
@@ -725,7 +782,7 @@ private fun TelegramChatRoom(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回频道列表")
+                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = bi("返回频道列表", "Back to channels"))
                 }
                 ChannelAvatar(
                     title = channelTitle,
@@ -744,42 +801,42 @@ private fun TelegramChatRoom(
                     )
                     Text(
                         when {
-                            channel.type == "synobot" -> "Synology Chat 助手"
-                            channel.totalMemberCount > 0 -> "${channel.totalMemberCount} 位成员"
-                            else -> "实时同步"
+                            channel.type == "synobot" -> bi("Synology Chat 助手", "Synology Chat Assistant")
+                            channel.totalMemberCount > 0 -> bi("${channel.totalMemberCount} 位成员", "${channel.totalMemberCount} members")
+                            else -> bi("实时同步", "Live sync")
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 IconButton(onClick = onRefresh) {
-                    Icon(Icons.Outlined.Refresh, contentDescription = "刷新消息")
+                    Icon(Icons.Outlined.Refresh, contentDescription = bi("刷新消息", "Refresh messages"))
                 }
                 Box {
                     IconButton(onClick = { showRoomMenu = true }) {
-                        Icon(Icons.Outlined.MoreVert, contentDescription = "频道操作")
+                        Icon(Icons.Outlined.MoreVert, contentDescription = bi("频道操作", "Channel actions"))
                     }
                     DropdownMenu(expanded = showRoomMenu, onDismissRequest = { showRoomMenu = false }) {
                         DropdownMenuItem(
-                            text = { Text("查看成员") },
+                            text = { Text(bi("查看成员", "View members")) },
                             onClick = { showRoomMenu = false; showMembers = true }
                         )
                         if (channel.supportsHide) DropdownMenuItem(
-                            text = { Text("隐藏对话") },
+                            text = { Text(bi("隐藏对话", "Hide conversation")) },
                             onClick = {
                                 showRoomMenu = false
                                 onHideChannel()
                             }
                         )
                         if (channel.supportsLeave) DropdownMenuItem(
-                            text = { Text("退出频道") },
+                            text = { Text(bi("退出频道", "Leave channel")) },
                             onClick = {
                                 showRoomMenu = false
                                 onLeaveChannel()
                             }
                         )
                         if (channel.supportsClose) DropdownMenuItem(
-                            text = { Text("关闭频道", color = MaterialTheme.colorScheme.error) },
+                            text = { Text(bi("关闭频道", "Close channel"), color = MaterialTheme.colorScheme.error) },
                             onClick = {
                                 showRoomMenu = false
                                 onRequestDeleteChannel()
@@ -799,7 +856,7 @@ private fun TelegramChatRoom(
                 }
                 reversedPosts.isEmpty() -> {
                     Text(
-                        "暂无消息，发送第一条消息开始聊天吧",
+                        bi("暂无消息，发送第一条消息开始聊天吧", "No messages yet. Send the first one."),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.align(Alignment.Center)
@@ -833,7 +890,7 @@ private fun TelegramChatRoom(
                             } else {
                                 val isMine = myUserId != null && post.creatorId == myUserId
                                 val sender = state.usersById[post.creatorId]
-                                val senderName = sender?.displayName ?: "成员 #${post.creatorId}"
+                                val senderName = sender?.displayName ?: bi("成员 #${post.creatorId}", "Member #${post.creatorId}")
                                 val senderColor = sender?.avatarColorHex?.takeIf { it.startsWith("#") && it.length == 7 }
                                     ?.drop(1)?.toLongOrNull(16)?.let { Color(0xFF000000L or it) }
                                     ?: AVATAR_PALETTE[(post.creatorId % AVATAR_PALETTE.size).toInt().coerceAtLeast(0)]
@@ -889,7 +946,7 @@ private fun TelegramChatRoom(
                     ) {
                         if (draft.isEmpty()) {
                             Text(
-                                "输入消息...",
+                                bi("输入消息...", "Message…"),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -930,7 +987,7 @@ private fun TelegramChatRoom(
                         } else {
                             Icon(
                                 Icons.AutoMirrored.Rounded.Send,
-                                contentDescription = "发送",
+                                contentDescription = bi("发送", "Send"),
                                 tint = if (canSend) MaterialTheme.colorScheme.onPrimary
                                 else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(20.dp)
@@ -953,11 +1010,11 @@ private fun ChatAttachmentPicker(enabled: Boolean, imageLoader: ImageLoader, onS
     }
     Box {
         IconButton(onClick = { showMenu = true }, enabled = enabled, modifier = Modifier.size(42.dp)) {
-            Icon(Icons.Outlined.AttachFile, contentDescription = "添加附件")
+            Icon(Icons.Outlined.AttachFile, contentDescription = bi("添加附件", "Add attachment"))
         }
         DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
             DropdownMenuItem(
-                text = { Text("照片") },
+                text = { Text(bi("照片", "Photos")) },
                 leadingIcon = { Icon(Icons.Outlined.Photo, contentDescription = null) },
                 onClick = {
                     showMenu = false
@@ -965,7 +1022,7 @@ private fun ChatAttachmentPicker(enabled: Boolean, imageLoader: ImageLoader, onS
                 }
             )
             DropdownMenuItem(
-                text = { Text("文件") },
+                text = { Text(bi("文件", "Files")) },
                 leadingIcon = { Icon(Icons.AutoMirrored.Outlined.InsertDriveFile, contentDescription = null) },
                 onClick = {
                     showMenu = false
@@ -977,17 +1034,17 @@ private fun ChatAttachmentPicker(enabled: Boolean, imageLoader: ImageLoader, onS
     preview?.let { uri ->
         AlertDialog(
             onDismissRequest = { preview = null },
-            title = { Text("发送照片") },
+            title = { Text(bi("发送照片", "Send photo")) },
             text = {
                 AsyncImage(
-                    model = uri, imageLoader = imageLoader, contentDescription = "待发送照片",
+                    model = uri, imageLoader = imageLoader, contentDescription = bi("待发送照片", "Photo to send"),
                     contentScale = ContentScale.Fit, modifier = Modifier.fillMaxWidth().height(240.dp)
                 )
             },
             confirmButton = {
-                TextButton(enabled = enabled, onClick = { preview = null; onSend(uri, true) }) { Text("发送") }
+                TextButton(enabled = enabled, onClick = { preview = null; onSend(uri, true) }) { Text(bi("发送", "Send")) }
             },
-            dismissButton = { TextButton(onClick = { preview = null }) { Text("取消") } }
+            dismissButton = { TextButton(onClick = { preview = null }) { Text(bi("取消", "Cancel")) } }
         )
     }
 }
@@ -1012,7 +1069,7 @@ private fun ChannelMembersDialog(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            error = "读取频道成员失败：" + (e.message ?: "请求失败")
+            error = bi("读取频道成员失败：", "Could not load channel members: ") + (e.message ?: bi("请求失败", "Request failed"))
         }
     }
     ModalBottomSheet(
@@ -1033,7 +1090,7 @@ private fun ChannelMembersDialog(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    "频道成员",
+                    bi("频道成员", "Channel members"),
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold
                 )
@@ -1044,7 +1101,7 @@ private fun ChannelMembersDialog(
                         color = MaterialTheme.colorScheme.primaryContainer
                     ) {
                         Text(
-                            "$count 位成员",
+                            bi("$count 位成员", "$count members"),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onPrimaryContainer,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
@@ -1059,14 +1116,14 @@ private fun ChannelMembersDialog(
                 members == null -> Box(Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(modifier = Modifier.size(28.dp))
                 }
-                members.isEmpty() -> Text("此频道暂无可见成员", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                members.isEmpty() -> Text(bi("此频道暂无可见成员", "No members are visible in this channel"), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 else -> LazyColumn(
                     modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     items(members, key = { it }) { id ->
                         val user = users[id]
-                        val displayName = user?.displayName ?: "成员 #$id"
+                        val displayName = user?.displayName ?: bi("成员 #$id", "Member #$id")
                         val colorHex = user?.avatarColorHex
                         val avatarColor = colorHex?.takeIf { it.startsWith("#") && it.length == 7 }
                             ?.drop(1)?.toLongOrNull(16)?.let { Color(0xFF000000L or it) }
@@ -1116,7 +1173,7 @@ private fun ChannelMembersDialog(
                                         color = MaterialTheme.colorScheme.primaryContainer
                                     ) {
                                         Text(
-                                            "我自己 · 换头像",
+                                            bi("我自己 · 换头像", "Me · Change avatar"),
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onPrimaryContainer,
                                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
@@ -1128,7 +1185,7 @@ private fun ChannelMembersDialog(
                                         color = MaterialTheme.colorScheme.secondaryContainer
                                     ) {
                                         Text(
-                                            "机器人",
+                                            bi("机器人", "Bot"),
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
@@ -1157,10 +1214,10 @@ private fun ChatImagePreview(post: ChatPost, url: String, imageLoader: ImageLoad
                     .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = onClose) { Icon(Icons.Outlined.Close, "关闭预览", tint = Color.White) }
-                Text(post.fileName.ifBlank { "图片" }, modifier = Modifier.weight(1f).padding(horizontal = 6.dp), color = Color.White,
+                IconButton(onClick = onClose) { Icon(Icons.Outlined.Close, bi("关闭预览", "Close preview"), tint = Color.White) }
+                Text(post.fileName.ifBlank { bi("图片", "Image") }, modifier = Modifier.weight(1f).padding(horizontal = 6.dp), color = Color.White,
                     fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                IconButton(onClick = onDownload) { Icon(Icons.Outlined.Download, "下载图片", tint = Color.White) }
+                IconButton(onClick = onDownload) { Icon(Icons.Outlined.Download, bi("下载图片", "Download image"), tint = Color.White) }
             }
             var zoom by remember(post.postId) { mutableStateOf(1f) }
             var pan by remember(post.postId) { mutableStateOf(Offset.Zero) }
@@ -1186,7 +1243,7 @@ private fun ChatImagePreview(post: ChatPost, url: String, imageLoader: ImageLoad
                                 .graphicsLayer { scaleX = zoom; scaleY = zoom; translationX = pan.x; translationY = pan.y })
                         }
                         is AsyncImagePainter.State.Error -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Text("图片预览加载失败", color = Color.White)
+                            Text(bi("图片预览加载失败", "Could not load image preview"), color = Color.White)
                         }
                         else -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                     }
@@ -1266,7 +1323,7 @@ private fun MessageBubbleRow(
                             AsyncImage(
                                 model = thumbUrl,
                                 imageLoader = imageLoader,
-                                contentDescription = "查看图片：${post.fileName}",
+                                contentDescription = bi("查看图片：${post.fileName}", "View image: ${post.fileName}"),
                                 contentScale = ContentScale.Fit,
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1304,7 +1361,7 @@ private fun MessageBubbleRow(
                                 Spacer(Modifier.width(8.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        post.fileName.ifBlank { "附件文件" },
+                                        post.fileName.ifBlank { bi("附件文件", "Attachment") },
                                         style = MaterialTheme.typography.bodySmall,
                                         fontWeight = FontWeight.Medium,
                                         maxLines = 1,
@@ -1319,7 +1376,7 @@ private fun MessageBubbleRow(
                                     }
                                 }
                                 IconButton(onClick = onDownloadFile, modifier = Modifier.size(30.dp)) {
-                                    Icon(Icons.Outlined.Download, contentDescription = "下载", modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Outlined.Download, contentDescription = bi("下载", "Download"), modifier = Modifier.size(18.dp))
                                 }
                             }
                         }
@@ -1354,7 +1411,7 @@ private fun MessageBubbleRow(
 
             DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
                 DropdownMenuItem(
-                    text = { Text("复制内容") },
+                    text = { Text(bi("复制内容", "Copy text")) },
                     onClick = {
                         showMenu = false
                         onCopyText()
@@ -1362,7 +1419,7 @@ private fun MessageBubbleRow(
                 )
                 if (post.isFile) {
                     DropdownMenuItem(
-                        text = { Text("下载文件") },
+                        text = { Text(bi("下载文件", "Download file")) },
                         onClick = {
                             showMenu = false
                             onDownloadFile()
@@ -1371,7 +1428,7 @@ private fun MessageBubbleRow(
                 }
                 if (onDelete != null) {
                     DropdownMenuItem(
-                        text = { Text("撤回消息", color = MaterialTheme.colorScheme.error) },
+                        text = { Text(bi("撤回消息", "Unsend message"), color = MaterialTheme.colorScheme.error) },
                         onClick = {
                             showMenu = false
                             onDelete()
@@ -1471,7 +1528,7 @@ fun ChatAvatarSheet(
                     AsyncImage(
                         model = previewUri,
                         imageLoader = imageLoader,
-                        contentDescription = "新头像预览",
+                        contentDescription = bi("新头像预览", "New avatar preview"),
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize().clip(CircleShape)
                     )
@@ -1586,7 +1643,7 @@ private fun SenderAvatar(
         if (painter.state is AsyncImagePainter.State.Success) {
             Image(
                 painter = painter,
-                contentDescription = "$name 的头像",
+                contentDescription = bi("$name 的头像", "Avatar for $name"),
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .size(sizeDp.dp)

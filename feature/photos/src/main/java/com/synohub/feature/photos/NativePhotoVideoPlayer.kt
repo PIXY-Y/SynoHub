@@ -123,7 +123,7 @@ internal fun NativeVideoSurface(url: String, calls: Call.Factory) {
             setAudioAttributes(AudioAttributes.DEFAULT, true)
             setHandleAudioBecomingNoisy(true)
             addListener(object : Player.Listener {
-                override fun onPlayerError(e: PlaybackException) { error = "视频播放失败（${e.errorCodeName}）" }
+                override fun onPlayerError(e: PlaybackException) { error = bi("视频播放失败（${e.errorCodeName}）", "Video playback failed (${e.errorCodeName})") }
             })
             setMediaSource(source, position)
             playWhenReady = resume

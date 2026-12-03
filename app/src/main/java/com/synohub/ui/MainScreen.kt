@@ -1,7 +1,10 @@
 package com.synohub.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -9,17 +12,23 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -27,18 +36,27 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Chat
-import androidx.compose.material.icons.automirrored.outlined.Logout
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.CloudSync
+import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Dashboard
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Downloading
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.HelpOutline
+import androidx.compose.material.icons.outlined.ManageAccounts
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.SwapVert
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -53,30 +71,41 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -88,32 +117,49 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.synohub.AppContainer
+import com.synohub.core.player.GlassToastPill
+import com.synohub.uploadToNas
 import com.synohub.core.dsm.AppLanguage
 import com.synohub.core.dsm.AppLocale
+import com.synohub.core.dsm.AppVisualState
+import com.synohub.core.dsm.FirstVisitGuide
+import com.synohub.core.dsm.OperationSource
 import com.synohub.core.dsm.ProfileImportParser
 import com.synohub.core.dsm.ServerProfile
+import com.synohub.core.dsm.VisualStyle
 import com.synohub.core.dsm.bi
+import com.synohub.core.dsm.storageNamespace
 import com.synohub.core.network.ConnectionState
 import com.synohub.core.network.EasyTierLinkStatus
 import com.synohub.core.network.RouteMode
 import com.synohub.core.network.RoutePreference
+import com.synohub.core.network.openPhotoShareLink
 import com.synohub.feature.dashboard.DashboardScreen
 import com.synohub.feature.dashboard.DashboardViewModel
+import com.synohub.feature.downloads.TransferSection
 import com.synohub.feature.downloads.TransfersScreen
 import com.synohub.feature.dsmweb.ChatAvatarSheet
 import com.synohub.feature.dsmweb.ChatUser
 import com.synohub.feature.dsmweb.ChatUserAvatar
 import com.synohub.feature.dsmweb.ChatViewModel
-import com.synohub.core.network.openPhotoShareLink
 import com.synohub.feature.dsmweb.DsmWebScreen
 import com.synohub.feature.dsmweb.NativeChatScreen
 import com.synohub.feature.files.FilesScreen
 import com.synohub.feature.files.FilesViewModel
+import com.synohub.feature.files.btInstalledState
 import com.synohub.feature.photos.PhotosScreen
 import com.synohub.feature.photos.PhotosViewModel
+import com.synohub.ui.theme.LiveGlassOpacityPreview
+import com.synohub.ui.theme.LocalGlassOpacity
+import com.synohub.ui.theme.LocalVisualStyle
 import com.synohub.ui.theme.ThemeMode
-import com.synohub.ui.theme.ThemeModeMenuButton
+import dev.chrisbanes.haze.HazeDefaults
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeChild
+import dev.chrisbanes.haze.haze
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 enum class MainTab(
     val label: String,
@@ -124,11 +170,17 @@ enum class MainTab(
     DASHBOARD("状态", "Home", Icons.Outlined.Dashboard, Icons.Filled.Dashboard),
     FILES("文件", "Files", Icons.Outlined.Folder, Icons.Filled.Folder),
     PHOTOS("相册", "Photos", Icons.Outlined.PhotoLibrary, Icons.Filled.PhotoLibrary),
-    CHAT("聊天", "Chat", Icons.AutoMirrored.Outlined.Chat, Icons.AutoMirrored.Filled.Chat);
+    CHAT("聊天", "Chat", Icons.AutoMirrored.Outlined.Chat, Icons.AutoMirrored.Filled.Chat),
+    TRANSFERS("传输", "Transfers", Icons.Outlined.SwapVert, Icons.Outlined.SwapVert),
+    CLOUD_SYNC("网盘同步", "Cloud sync", Icons.Outlined.CloudSync, Icons.Outlined.CloudSync),
+    BT("BT 下载", "BT", Icons.Outlined.Downloading, Icons.Outlined.Downloading),
+    RECYCLE("回收站", "Recycle bin", Icons.Outlined.DeleteOutline, Icons.Outlined.DeleteOutline),
+    ACCOUNTS("账号管理", "Accounts", Icons.Outlined.ManageAccounts, Icons.Outlined.ManageAccounts);
 
     fun displayLabel(): String = bi(label, labelEn)
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MainScreen(
     container: AppContainer,
@@ -146,18 +198,138 @@ fun MainScreen(
     onChangeRoutePreference: (RoutePreference) -> Unit,
     onRedetectRoute: () -> Unit,
     onEditServer: () -> Unit,
-    onLogout: () -> Unit
+    onLogout: () -> Unit,
+    cloudSyncContent: @Composable ((OperationSource) -> Unit, () -> Unit) -> Unit,
+    accountsContent: @Composable () -> Unit,
+    filesCloudUploadContent: (@Composable (List<String>, () -> Unit, () -> Unit) -> Unit)? = null,
+    incomingFiles: com.synohub.IncomingFiles? = null,
+    onClearIncoming: () -> Unit = {},
+    visualStyle: VisualStyle = LocalVisualStyle.current,
+    onChangeVisualStyle: (VisualStyle) -> Unit = {},
+    glassOpacity: Float = LocalGlassOpacity.current,
+    onChangeGlassOpacity: (Float) -> Unit = {},
+    showInteractiveTourOnStart: Boolean = false
 ) {
     val isEnglish by AppLocale.isEnglishFlow.collectAsStateWithLifecycle()
-    var currentTab by remember { mutableStateOf(MainTab.DASHBOARD) }
+    val context = LocalContext.current
+    val isExpanded = LocalConfiguration.current.screenWidthDp >= 600
+    val dockPrefs = remember(context) { context.getSharedPreferences("synohub_dock", 0) }
+    var dock by remember(dockPrefs) { mutableStateOf(DockLayout.decode(dockPrefs.getString("order", null))) }
+    var currentTab by rememberSaveable { mutableStateOf(dock.tabs.first()) }
+    var filesToCloud by remember(sessionKey) { mutableStateOf(emptyList<String>()) }
+    var editDock by remember { mutableStateOf(false) }
     var isInChatRoom by remember { mutableStateOf(false) }
     var showNetworkSheet by remember { mutableStateOf(false) }
+    var showConnectSetup by remember { mutableStateOf(false) }
     var showGlobalAvatarSheet by remember { mutableStateOf(false) }
     var showWorkspace by remember { mutableStateOf(false) }
-    var showTransfers by remember { mutableStateOf(false) }
+    var workspaceReturn by rememberSaveable { mutableStateOf<MainTab?>(null) }
+    var transferReturn by rememberSaveable { mutableStateOf<MainTab?>(null) }
+    var recycleReturn by rememberSaveable { mutableStateOf<MainTab?>(null) }
+    var transferSection by rememberSaveable { mutableStateOf(TransferSection.NAS) }
+    LaunchedEffect(incomingFiles) {
+        if (incomingFiles != null) {
+            showWorkspace = false
+            filesToCloud = emptyList()
+            if (incomingFiles.isTorrent) {
+                currentTab = MainTab.BT
+                transferReturn = null
+                recycleReturn = null
+                workspaceReturn = null
+            }
+        }
+    }
+    val tabState = rememberSaveableStateHolder()
+    fun openTransfers(section: TransferSection) {
+        transferSection = section
+        if (currentTab != MainTab.TRANSFERS && currentTab != MainTab.RECYCLE) transferReturn = currentTab
+        else if (currentTab == MainTab.RECYCLE && transferReturn == null) transferReturn = recycleReturn ?: dock.tabs.first()
+        recycleReturn = null
+        currentTab = MainTab.TRANSFERS
+    }
+    fun closeTransfers() {
+        currentTab = transferReturn ?: dock.tabs.first()
+        transferReturn = null
+    }
+    fun openRecycle() {
+        if (currentTab != MainTab.RECYCLE && currentTab != MainTab.TRANSFERS) recycleReturn = currentTab
+        else if (currentTab == MainTab.TRANSFERS && recycleReturn == null) recycleReturn = transferReturn ?: dock.tabs.first()
+        transferReturn = null
+        currentTab = MainTab.RECYCLE
+    }
+    fun closeRecycle() {
+        currentTab = recycleReturn ?: dock.tabs.first()
+        recycleReturn = null
+    }
+    fun selectDockTab(tab: MainTab) {
+        workspaceReturn = null
+        transferReturn = null
+        recycleReturn = null
+        currentTab = tab
+    }
     var showLogoutConfirm by remember { mutableStateOf(false) }
     var showWake by remember { mutableStateOf(false) }
+    var marketOrigin by remember(sessionKey) { mutableStateOf<String?>(null) }
+    var showHardware by remember { mutableStateOf(false) }
     var showPowerSchedule by remember { mutableStateOf(false) }
+    var showAppSettingsSheet by remember { mutableStateOf(false) }
+    val coachRegistry = remember { CoachMarkRegistry() }
+    val tourSteps = remember(isEnglish) {
+        listOf(
+            CoachStep(
+                id = "dock",
+                targetId = "dock_bar",
+                title = bi("精简底部导航栏", "Streamlined Dock"),
+                body = bi("底部默认只保留最常用的「状态」「文件」「相册」三项，单手就能快速切换。", "The Dock keeps Home, Files, and Photos right at your thumb.")
+            ),
+            CoachStep(
+                id = "route_pill",
+                targetId = "route_status_pill",
+                title = bi("实时线路与延迟", "Live Route & Latency"),
+                body = bi("这里实时显示当前连接走的是「局域网」「P2P 直连」还是「中转」以及当前延迟毫秒数，点一下即可打开网络调度切换。", "Shows whether you are on LAN, P2P, or Relay with live latency. Tap anytime to open Network Scheduling.")
+            ),
+            CoachStep(
+                id = "transfers",
+                targetId = "btn_transfers",
+                title = bi("传输中心", "Transfer Center"),
+                body = bi("文件上传下载、网盘互传和 BT 任务进度全部汇集在这里。", "Monitor uploads, downloads, cloud transfers, and BT tasks in one place.")
+            ),
+            CoachStep(
+                id = "workspace_entry",
+                targetId = "btn_workspace",
+                title = bi("群晖工作台与设置", "Workspace & Settings"),
+                body = bi("点右上角设置按钮可打开工作台：里面有套件中心、DSM 桌面、聊天、网盘、应用外观和底部栏定制，点「下一步」带你进去看。", "Tap the top-right gear icon to open Workspace for Packages, DSM desktop, Cloud Drives, App Settings, and Dock customization.")
+            ),
+            CoachStep(
+                id = "edit_dock",
+                targetId = "btn_edit_dock",
+                title = bi("自定义底部栏按钮", "Customize Your Dock"),
+                body = bi("可以把聊天、网盘同步、BT 下载或账号管理按需固定到底部栏，也能调整显示顺序。", "Pin Chat, Cloud Sync, BT, or Accounts to the Dock and reorder tabs anytime."),
+                requiresWorkspaceOpen = true
+            ),
+            CoachStep(
+                id = "app_settings",
+                targetId = "card_app_settings",
+                title = bi("应用设置与悬浮玻璃", "App Settings & Glass Theme"),
+                body = bi("点这张卡片打开应用设置面板，可切换「经典极简 / 悬浮玻璃」、实时预览毛玻璃透明度、调整深浅色与语言，或重看本教程。", "Tap this card to switch Classic / Floating Glass styles, preview glass opacity live, adjust dark mode or language, or replay this guide."),
+                requiresWorkspaceOpen = true
+            )
+        )
+    }
+    var activeTourStep by remember(sessionKey, showInteractiveTourOnStart) {
+        mutableStateOf(
+            if (showInteractiveTourOnStart && FirstVisitGuide.isPending(context, FirstVisitGuide.KEY_SPOTLIGHT_TOUR_V1)) 0
+            else null
+        )
+    }
+    LaunchedEffect(activeTourStep) {
+        activeTourStep?.let { idx ->
+            val needWorkspace = tourSteps.getOrNull(idx)?.requiresWorkspaceOpen == true
+            if (showWorkspace != needWorkspace) {
+                showWorkspace = needWorkspace
+            }
+        }
+    }
     val snackbarHostState = remember { SnackbarHostState() }
     val uiScope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
@@ -200,11 +372,19 @@ fun MainScreen(
         factory = simpleFactory { ChatViewModel(container.createChatRepository(), container.transferManager) }
     )
     val chatState by chatVm.uiState.collectAsStateWithLifecycle()
-    val isChatInstalled = container.apiRegistry.hasApiPrefix("SYNO.Chat")
-    val context = LocalContext.current
+    var isChatInstalled by remember(sessionKey) { mutableStateOf(container.apiRegistry.hasApiPrefix("SYNO.Chat")) }
 
     val activeRoute = connectionState as? ConnectionState.Connected
     val activeBaseUrl = activeRoute?.baseUrl
+    val btVm: com.synohub.feature.downloads.DownloadsViewModel = viewModel(
+        key = "$sessionKey:bt", factory = simpleFactory {
+            com.synohub.feature.downloads.DownloadsViewModel(com.synohub.feature.downloads.BtPackageRepository(container.dsmClient),
+                container.transferManager.operations, profile.storageNamespace(), container.dsmClient::btInstalledState)
+        })
+    val showBtProgress = currentTab == MainTab.BT || (currentTab == MainTab.TRANSFERS && transferSection == TransferSection.BT)
+    LaunchedEffect(btVm, activeBaseUrl, showBtProgress) {
+        if (activeBaseUrl != null && showBtProgress) btVm.observeWhileVisible()
+    }
     var wasConnected by remember(sessionKey) { mutableStateOf(false) }
     LaunchedEffect(activeBaseUrl) {
         dashboardVm.onRouteChanged(activeBaseUrl)
@@ -215,235 +395,521 @@ fun MainScreen(
         wasConnected = true
     }
 
-    if (showWorkspace) {
-        BackHandler { showWorkspace = false }
-        Surface(modifier = Modifier.fillMaxSize()) {
-            Column(modifier = Modifier.fillMaxSize().systemBarsPadding()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(onClick = { showWorkspace = false }) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = bi("返回", "Back"))
-                    }
-                    Text(
-                        bi("群晖工作台", "DSM Workspace"),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.weight(1f)
-                    )
-                    RouteStatusPill(
-                        state = connectionState,
-                        linkStatus = tunnelLinkStatus,
-                        onClick = { showNetworkSheet = true }
-                    )
-                }
-                HorizontalDivider()
-                if (activeRoute == null) {
-                    RouteUnavailable(connectionState, onRedetectRoute)
-                } else {
-                    DsmWebScreen(
-                        baseUrl = activeRoute.baseUrl,
-                        sid = sid,
-                        trustSelfSigned = profile.trustSelfSigned,
-                        pinnedCertSha256 = profile.pinnedCertSha256,
-                        extraForwards = profile.easyTier.extraForwards,
-                        resolveCustomPortUrl = { lanPort, forwardPort ->
-                            val port = if (activeRoute.mode == RouteMode.LAN) lanPort else forwardPort
-                            activeRoute.baseUrl.substringBeforeLast(':') + ":" + port
-                        },
-                        onOpenNetworkSettings = { showNetworkSheet = true },
-                        modifier = Modifier.weight(1f).fillMaxWidth()
-                    )
-                }
+    BackHandler(enabled = !showWorkspace && transferReturn == null && recycleReturn == null && workspaceReturn != null) {
+        currentTab = workspaceReturn ?: dock.tabs.first()
+        workspaceReturn = null
+        showWorkspace = true
+    }
+    BackHandler(enabled = !showWorkspace && currentTab == MainTab.TRANSFERS && transferReturn != null) { closeTransfers() }
+    BackHandler(enabled = !showWorkspace && currentTab == MainTab.RECYCLE && recycleReturn != null) { closeRecycle() }
+    if (marketOrigin != null) {
+        BackHandler { marketOrigin = null }
+        val origin = activeBaseUrl
+        if (origin == null) {
+            Column(Modifier.fillMaxSize().systemBarsPadding()) {
+                TextButton({marketOrigin=null}) { Text(bi("返回","Back")) }
+                RouteUnavailable(connectionState, onRedetectRoute)
             }
-        }
-    } else if (showTransfers) {
-        BackHandler { showTransfers = false }
-        Surface(modifier = Modifier.fillMaxSize()) {
-            Column(modifier = Modifier.fillMaxSize().systemBarsPadding()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(onClick = { showTransfers = false }) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = bi("返回", "Back"))
+        } else key(origin, sessionKey) {
+            com.synohub.feature.files.DsmPackageCenterScreen(container.dsmClient, origin, marketOrigin=="chat",
+                onBack={marketOrigin=null}, onSwitchAccount={marketOrigin=null;showWorkspace=false;currentTab=MainTab.ACCOUNTS},
+                onChanged={id ->
+                    if(id=="Chat") {
+                        container.sessionManager.ensureApiRegistry(force=true)
+                        isChatInstalled=container.apiRegistry.hasApiPrefix("SYNO.Chat")
+                        if(isChatInstalled) chatVm.refreshChannels()
                     }
-                    Text(
-                        bi("传输队列", "Transfers"),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                HorizontalDivider()
-                TransfersScreen(
-                    transferManager = container.transferManager,
-                    modifier = Modifier.weight(1f).fillMaxWidth()
-                )
-            }
+                })
         }
-    } else {
-        Scaffold(
-            snackbarHost = { SnackbarHost(snackbarHostState) },
-            topBar = {
-                Surface(color = MaterialTheme.colorScheme.surface) {
-                    Column {
-                        Row(
+        return
+    }
+    Box(Modifier.fillMaxSize()) {
+        if (showWorkspace) {
+            BackHandler { showWorkspace = false }
+            val me = if (isChatInstalled) chatState.currentUser else null
+            Surface(modifier = Modifier.fillMaxSize()) {
+                Column(modifier = Modifier.fillMaxSize().systemBarsPadding()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(onClick = { showWorkspace = false }) {
+                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = bi("返回", "Back"))
+                        }
+                        Text(
+                            bi("群晖工作台", "DSM Workspace"),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = { editDock = true },
+                            modifier = Modifier.coachTarget(coachRegistry, "btn_edit_dock")
+                        ) { Text(bi("编辑 Dock", "Edit Dock")) }
+                    }
+                    HorizontalDivider()
+                    val appSettingsSummary = buildString {
+                        append(
+                            if (visualStyle == VisualStyle.GLASS) bi("悬浮玻璃 ${(glassOpacity * 100).roundToInt()}%", "Glass ${(glassOpacity * 100).roundToInt()}%")
+                            else bi("经典极简", "Classic")
+                        )
+                        append(" · ")
+                        append(themeMode.displayLabel())
+                    }
+                    val shortcuts: @Composable () -> Unit = {
+                        WorkspaceShortcuts(pinnedTabs = dock.tabs, onRequestLogout = { showLogoutConfirm = true }) { tab ->
+                            transferReturn = null
+                            recycleReturn = null
+                            workspaceReturn = if (tab !in dock.tabs) workspaceReturn ?: currentTab else null
+                            currentTab = tab
+                            showWorkspace = false
+                        }
+                    }
+                    if (activeRoute == null) {
+                        val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
+                        Column(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .statusBarsPadding()
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                                .weight(1f)
+                                .verticalScroll(rememberScrollState())
+                                .padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 28.dp)
+                                .navigationBarsPadding(),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Text(
-                                profile.name.ifBlank { "SynoHub" },
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f).padding(end = 6.dp)
-                            )
-                            ThemeModeMenuButton(
-                                themeMode = themeMode,
-                                onChangeThemeMode = onChangeThemeMode,
-                                appLanguage = appLanguage,
-                                onChangeLanguage = onChangeLanguage,
-                                modifier = Modifier.size(38.dp)
-                            )
-                            IconButton(
-                                onClick = { showTransfers = true },
-                                modifier = Modifier.size(38.dp)
+                            shortcuts()
+                            Surface(
+                                onClick = { showAppSettingsSheet = true },
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .coachTarget(coachRegistry, "card_app_settings")
                             ) {
-                                if (activeTransferCount > 0) {
-                                    BadgedBox(
-                                        badge = { Badge { Text(activeTransferCount.toString()) } }
+                                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Outlined.Palette, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                    Spacer(Modifier.width(12.dp))
+                                    Column {
+                                        Text(bi("应用设置", "App Settings"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                        Text(appSettingsSummary, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
+                            Surface(
+                                onClick = { showNetworkSheet = true },
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Outlined.Tune, contentDescription = null)
+                                    Spacer(Modifier.width(12.dp))
+                                    Column {
+                                        Text(bi("网络调度", "Network Scheduling"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                        Text(bi("局域网 / EasyTier 切换与连接状态", "Switch LAN / EasyTier & inspect tunnel"), style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                            }
+                            RouteUnavailable(connectionState, onRedetectRoute)
+                            Surface(
+                                onClick = { runCatching { uriHandler.openUri("https://github.com/PIXY-Y/SynoHub") } },
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Outlined.Code, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(bi("开源项目 · 原版地址", "Open Source · Official Repo"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                        Text("github.com/PIXY-Y/SynoHub", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = bi("在浏览器中打开", "Open in browser"), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    } else {
+                        DsmWebScreen(
+                            baseUrl = activeRoute.baseUrl,
+                            sid = sid,
+                            trustSelfSigned = profile.trustSelfSigned,
+                            pinnedCertSha256 = profile.pinnedCertSha256,
+                            extraForwards = profile.easyTier.extraForwards,
+                            resolveCustomPortUrl = { lanPort, forwardPort ->
+                                val port = if (activeRoute.mode == RouteMode.LAN) lanPort else forwardPort
+                                activeRoute.baseUrl.substringBeforeLast(':') + ":" + port
+                            },
+                            onOpenNetworkSettings = { showNetworkSheet = true },
+                            onOpenPackages = { marketOrigin = "workspace" },
+                            nativeShortcuts = shortcuts,
+                            onOpenAppSettings = { showAppSettingsSheet = true },
+                            appSettingsSummary = appSettingsSummary,
+                            appSettingsModifier = Modifier.coachTarget(coachRegistry, "card_app_settings"),
+                            modifier = Modifier.weight(1f).fillMaxWidth()
+                        )
+                    }
+                }
+            }
+        } else {
+            val showBottomDock = activeBaseUrl == null || !(currentTab == MainTab.CHAT && isInChatRoom)
+            val hazeState = remember { HazeState() }
+            Scaffold(
+                snackbarHost = {
+                    SnackbarHost(
+                        hostState = snackbarHostState,
+                        modifier = Modifier.padding(bottom = if (visualStyle == VisualStyle.GLASS && showBottomDock) 92.dp else 0.dp)
+                    ) { data -> GlassToastPill(data) }
+                },
+                topBar = {
+                    Surface(color = MaterialTheme.colorScheme.surface) {
+                        Column {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .statusBarsPadding()
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                val showBackFromTransfers = currentTab == MainTab.TRANSFERS && transferReturn != null
+                                val showBackFromRecycle = currentTab == MainTab.RECYCLE && recycleReturn != null
+                                if (showBackFromTransfers || showBackFromRecycle) {
+                                    GlassCircleIconButton(
+                                        visualStyle = visualStyle,
+                                        onClick = { if (showBackFromTransfers) closeTransfers() else closeRecycle() },
+                                        modifier = Modifier.padding(end = 6.dp)
                                     ) {
                                         Icon(
-                                            Icons.Outlined.SwapVert,
-                                            contentDescription = "传输",
-                                            modifier = Modifier.size(20.dp)
+                                            Icons.AutoMirrored.Outlined.ArrowBack,
+                                            contentDescription = bi("返回", "Back"),
+                                            modifier = Modifier.size(18.dp)
                                         )
                                     }
-                                } else {
+                                }
+                                Text(
+                                    profile.name.ifBlank { "SynoHub" },
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f).padding(end = 4.dp)
+                                )
+                                RouteStatusPill(
+                                    connectionState = connectionState,
+                                    tunnelLinkStatus = tunnelLinkStatus,
+                                    visualStyle = visualStyle,
+                                    glassOpacity = glassOpacity,
+                                    onClick = { showNetworkSheet = true },
+                                    modifier = Modifier
+                                        .padding(end = 4.dp)
+                                        .coachTarget(coachRegistry, "route_status_pill")
+                                )
+                                if (currentTab != MainTab.RECYCLE) {
+                                    GlassCircleIconButton(
+                                        visualStyle = visualStyle,
+                                        onClick = ::openRecycle,
+                                        modifier = Modifier.padding(end = 4.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Outlined.DeleteOutline,
+                                            contentDescription = bi("回收站", "Recycle bin"),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                                if (currentTab != MainTab.TRANSFERS) {
+                                    GlassCircleIconButton(
+                                        visualStyle = visualStyle,
+                                        onClick = {
+                                            openTransfers(
+                                                when (currentTab) {
+                                                    MainTab.CLOUD_SYNC -> TransferSection.CLOUD
+                                                    MainTab.BT -> TransferSection.BT
+                                                    else -> TransferSection.NAS
+                                                }
+                                            )
+                                        },
+                                        modifier = Modifier
+                                            .padding(end = 4.dp)
+                                            .coachTarget(coachRegistry, "btn_transfers")
+                                    ) {
+                                        if (activeTransferCount > 0) {
+                                            BadgedBox(
+                                                badge = { Badge { Text(activeTransferCount.toString()) } }
+                                            ) {
+                                                Icon(
+                                                    Icons.Outlined.SwapVert,
+                                                    contentDescription = bi("传输中心", "Transfer center"),
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        } else {
+                                            Icon(
+                                                Icons.Outlined.SwapVert,
+                                                contentDescription = bi("传输中心", "Transfer center"),
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                GlassCircleIconButton(
+                                    visualStyle = visualStyle,
+                                    onClick = { showWorkspace = true },
+                                    modifier = Modifier.coachTarget(coachRegistry, "btn_workspace")
+                                ) {
                                     Icon(
-                                        Icons.Outlined.SwapVert,
-                                        contentDescription = "传输",
-                                        modifier = Modifier.size(20.dp)
+                                        Icons.Outlined.Settings,
+                                        contentDescription = bi("工作台", "Workspace"),
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
                             }
-                            IconButton(
-                                onClick = { showWorkspace = true },
-                                modifier = Modifier.size(38.dp)
-                            ) {
-                                Icon(
-                                    Icons.Outlined.Apps,
-                                    contentDescription = "工作台",
-                                    modifier = Modifier.size(20.dp)
-                                )
+                            if (visualStyle != VisualStyle.GLASS) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
                             }
-                            Spacer(Modifier.width(4.dp))
-                            RouteStatusPill(
-                                state = connectionState,
-                                linkStatus = tunnelLinkStatus,
-                                onClick = { showNetworkSheet = true }
+                        }
+                    }
+                },
+                bottomBar = {
+                    if (showBottomDock && !isExpanded && visualStyle != VisualStyle.GLASS) {
+                        Column(Modifier.coachTarget(coachRegistry, "dock_bar")) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                            NavigationBar(
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                tonalElevation = 0.dp
+                            ) {
+                                dock.tabs.forEach { tab ->
+                                    val selected = currentTab == tab
+                                    NavigationBarItem(
+                                        selected = selected,
+                                        onClick = { selectDockTab(tab) },
+                                        icon = {
+                                            Icon(
+                                                if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                                contentDescription = tab.displayLabel()
+                                            )
+                                        },
+                                        label = { Text(tab.displayLabel(), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            ) { innerPadding ->
+                val mainContent: @Composable () -> Unit = {
+                    Box(Modifier.fillMaxSize()) {
+                        when {
+                            currentTab == MainTab.DASHBOARD -> DashboardScreen(
+                                viewModel = dashboardVm,
+                                routeMode = activeRoute?.mode,
+                                onNavigateToFiles = { currentTab = MainTab.FILES },
+                                onNavigateToPhotos = { currentTab = MainTab.PHOTOS },
+                                onNavigateToDownloads = { openTransfers(TransferSection.NAS) },
+                                onNavigateToDsmWeb = { showWorkspace = true },
+                                onOpenNetworkControl = { showNetworkSheet = true },
+                                onOpenHardware = { showHardware = true },
+                                onWake = { showWake = true },
+                                onSchedule = { showPowerSchedule = true },
+                                onReconnect = onRedetectRoute
                             )
-                            Spacer(Modifier.width(2.dp))
-                            IconButton(
-                                onClick = { showLogoutConfirm = true },
-                                modifier = Modifier.size(38.dp)
+                            currentTab == MainTab.TRANSFERS -> tabState.SaveableStateProvider("transfers") {
+                                TransfersScreen(container.transferManager, transferSection, { transferSection = it })
+                            }
+                            currentTab == MainTab.ACCOUNTS -> accountsContent()
+                            activeBaseUrl == null -> RouteUnavailable(connectionState, onRedetectRoute)
+                            currentTab == MainTab.CLOUD_SYNC -> tabState.SaveableStateProvider(sessionKey) {
+                                cloudSyncContent({ openTransfers(TransferSection.forSource(it)) }, { currentTab = MainTab.ACCOUNTS })
+                            }
+                            currentTab == MainTab.RECYCLE -> com.synohub.feature.files.RecycleScreen(
+                                container.dsmClient, activeBaseUrl, profile.storageNamespace(), { currentTab = MainTab.ACCOUNTS }
+                            )
+                            currentTab == MainTab.BT -> {
+                                val folders = remember(container) { container.createFilesRepository() }
+                                val seed = incomingFiles?.takeIf { it.isTorrent }?.items?.singleOrNull()
+                                com.synohub.feature.downloads.DownloadsScreen(
+                                    btVm, accountScope = profile.storageNamespace(),
+                                    incomingSeed = seed?.let { com.synohub.feature.downloads.IncomingTorrent(it.uri, it.name, it.size) },
+                                    onClearIncomingSeed = onClearIncoming,
+                                    installer = {
+                                        com.synohub.feature.files.BtPackageInstall(container.dsmClient, activeBaseUrl, onSwitchAccount = { currentTab = MainTab.ACCOUNTS })
+                                    }
+                                ) { path, _, pick, close ->
+                                    com.synohub.feature.files.CloudNasPicker(
+                                        folders, true, path, { selected, _ -> pick(selected) }, close,
+                                        writableFolders = true
+                                    )
+                                }
+                            }
+                            currentTab == MainTab.FILES -> FilesScreen(
+                                baseUrl = activeBaseUrl,
+                                viewModel = filesVm,
+                                onOpenArchiveTasks = { openTransfers(TransferSection.NAS) },
+                                onUploadToCloud = if (filesCloudUploadContent != null) ({ paths -> filesToCloud = paths }) else null,
+                                onRecycle = if (com.synohub.feature.files.RecyclePreference.isEnabled(context, profile.storageNamespace()))
+                                    ({ paths -> filesVm.recycleFiles(paths, activeBaseUrl, profile.storageNamespace()) }) else null,
+                                imageLoader = container.imageLoader
+                            )
+                            currentTab == MainTab.PHOTOS -> PhotosScreen(
+                                baseUrl = activeBaseUrl,
+                                viewModel = photosVm,
+                                imageLoader = container.imageLoader
+                            )
+                            currentTab == MainTab.CHAT -> NativeChatScreen(
+                                viewModel = chatVm,
+                                imageLoader = container.imageLoader,
+                                baseUrl = activeBaseUrl,
+                                sid = sid,
+                                trustSelfSigned = profile.trustSelfSigned,
+                                pinnedCertSha256 = profile.pinnedCertSha256,
+                                isChatInstalled = isChatInstalled,
+                                resolvePhotoShare = { link -> profile.toNetworkConfig().openPhotoShareLink(activeBaseUrl, link) },
+                                onOpenWorkspace = { marketOrigin = "chat" },
+                                onInRoomChanged = { inRoom -> isInChatRoom = inRoom }
+                            )
+                        }
+                    }
+                }
+                if (visualStyle == VisualStyle.GLASS) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding)
+                            .consumeWindowInsets(innerPadding)
+                    ) {
+                        Box(Modifier.fillMaxSize().haze(state = hazeState)) {
+                            mainContent()
+                        }
+                        if (showBottomDock) {
+                            FloatingGlassDock(
+                                tabs = dock.tabs,
+                                currentTab = currentTab,
+                                hazeState = hazeState,
+                                glassOpacity = glassOpacity,
+                                onSelect = ::selectDockTab,
+                                modifier = Modifier
+                                    .coachTarget(coachRegistry, "dock_bar")
+                                    .align(Alignment.BottomCenter)
+                                    .navigationBarsPadding()
+                                    .padding(horizontal = 20.dp, vertical = 10.dp)
+                                    .widthIn(max = if (isExpanded) 420.dp else 360.dp)
+                            )
+                        }
+                    }
+                } else if (isExpanded) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding)
+                            .consumeWindowInsets(innerPadding)
+                    ) {
+                        if (activeBaseUrl == null || !(currentTab == MainTab.CHAT && isInChatRoom)) {
+                            NavigationRail(
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                modifier = Modifier.coachTarget(coachRegistry, "dock_bar")
                             ) {
-                                Icon(
-                                    Icons.AutoMirrored.Outlined.Logout,
-                                    contentDescription = "退出登录",
-                                    modifier = Modifier.size(20.dp)
-                                )
+                                Spacer(Modifier.height(8.dp))
+                                dock.tabs.forEach { tab ->
+                                    val selected = currentTab == tab
+                                    NavigationRailItem(
+                                        selected = selected,
+                                        onClick = { selectDockTab(tab) },
+                                        icon = {
+                                            Icon(
+                                                if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                                contentDescription = tab.displayLabel()
+                                            )
+                                        },
+                                        label = { Text(tab.displayLabel(), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                    )
+                                }
                             }
+                            VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
                         }
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-                    }
-                }
-            },
-            bottomBar = {
-                if (activeBaseUrl == null || !(currentTab == MainTab.CHAT && isInChatRoom)) {
-                    Column {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-                        NavigationBar(
-                            containerColor = MaterialTheme.colorScheme.surface,
-                            tonalElevation = 0.dp
-                        ) {
-                            MainTab.entries.forEach { tab ->
-                                val selected = currentTab == tab
-                                NavigationBarItem(
-                                    selected = selected,
-                                    onClick = { currentTab = tab },
-                                    icon = {
-                                        Icon(
-                                            if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                            contentDescription = tab.displayLabel()
-                                        )
-                                    },
-                                    label = { Text(tab.displayLabel()) }
-                                )
-                            }
+                        Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                            mainContent()
                         }
                     }
-                }
-            }
-        ) { innerPadding ->
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-                    .consumeWindowInsets(innerPadding)
-            ) {
-                when {
-                    currentTab == MainTab.DASHBOARD -> DashboardScreen(
-                        viewModel = dashboardVm,
-                        routeMode = activeRoute?.mode,
-                        onNavigateToFiles = { currentTab = MainTab.FILES },
-                        onNavigateToPhotos = { currentTab = MainTab.PHOTOS },
-                        onNavigateToDownloads = { showTransfers = true },
-                        onNavigateToDsmWeb = { showWorkspace = true },
-                        onOpenNetworkControl = { showNetworkSheet = true },
-                        onWake = { showWake = true },
-                        onSchedule = { showPowerSchedule = true },
-                        onReconnect = onRedetectRoute
-                    )
-                    activeBaseUrl == null -> RouteUnavailable(connectionState, onRedetectRoute)
-                    currentTab == MainTab.FILES -> FilesScreen(
-                        baseUrl = activeBaseUrl,
-                        viewModel = filesVm,
-                        imageLoader = container.imageLoader
-                    )
-                    currentTab == MainTab.PHOTOS -> PhotosScreen(
-                        baseUrl = activeBaseUrl,
-                        viewModel = photosVm,
-                        imageLoader = container.imageLoader
-                    )
-                    else -> NativeChatScreen(
-                        viewModel = chatVm,
-                        imageLoader = container.imageLoader,
-                        baseUrl = activeBaseUrl,
-                        sid = sid,
-                        trustSelfSigned = profile.trustSelfSigned,
-                        pinnedCertSha256 = profile.pinnedCertSha256,
-                        isChatInstalled = isChatInstalled,
-                        resolvePhotoShare = { link -> profile.toNetworkConfig().openPhotoShareLink(activeBaseUrl, link) },
-                        onOpenWorkspace = { showWorkspace = true },
-                        onInRoomChanged = { inRoom -> isInChatRoom = inRoom }
-                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding)
+                            .consumeWindowInsets(innerPadding)
+                    ) {
+                        mainContent()
+                    }
                 }
             }
         }
+
+        activeTourStep?.let { stepIdx ->
+            CoachMarkOverlay(
+                steps = tourSteps,
+                currentIndex = stepIdx,
+                registry = coachRegistry,
+                onPrev = {
+                    if (stepIdx > 0) activeTourStep = stepIdx - 1
+                },
+                onNext = {
+                    if (stepIdx < tourSteps.lastIndex) {
+                        activeTourStep = stepIdx + 1
+                    } else {
+                        activeTourStep = null
+                        showWorkspace = false
+                        FirstVisitGuide.dismiss(context, FirstVisitGuide.KEY_SPOTLIGHT_TOUR_V1)
+                    }
+                },
+                onSkip = {
+                    activeTourStep = null
+                    showWorkspace = false
+                    FirstVisitGuide.dismiss(context, FirstVisitGuide.KEY_SPOTLIGHT_TOUR_V1)
+                }
+            )
+        }
     }
 
+    if (filesToCloud.isNotEmpty()) {
+        filesCloudUploadContent?.invoke(filesToCloud, { filesToCloud = emptyList() }, {
+            filesToCloud = emptyList()
+            openTransfers(TransferSection.CLOUD)
+        })
+    }
+    UploadNameConflictDialog(container.transferManager.uploadNamePrompts, profile.storageNamespace())
+    if (incomingFiles != null && !incomingFiles.isTorrent && activeBaseUrl != null) key(incomingFiles) {
+        val folders = remember(container) { container.createFilesRepository() }
+        val count = incomingFiles.items.size
+        var submitted by remember { mutableStateOf(false) }
+        com.synohub.feature.files.CloudNasPicker(folders, true, "", { destination, _ ->
+            if (!submitted) {
+                submitted = true
+                onClearIncoming()
+                incomingFiles.uploadToNas(context,container.transferManager,destination)
+                openTransfers(TransferSection.NAS)
+            }
+        }, onClearIncoming, writableFolders = true, allowCreate = true,
+            titleText = bi("上传 ${count} 项到 NAS","Upload $count items to NAS"),
+            pickText = bi("上传到这里","Upload here"))
+    }
+    if (editDock) DockSettingsDialog(dock, onDismiss = { editDock = false }) { updated ->
+        if (currentTab in dock.tabs && currentTab !in updated.tabs) currentTab = updated.tabs.first()
+        dock = updated
+        dockPrefs.edit().putString("order", updated.encode()).apply()
+        editDock = false
+    }
     if (showWake) WakeNasDialog(profile.lanHost) { showWake = false }
+    if (showHardware && activeBaseUrl != null) {
+        androidx.compose.ui.window.Dialog(
+            onDismissRequest = { showHardware = false },
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+        ) { key(activeBaseUrl, sid) {
+            var moreDsm by remember { mutableStateOf(false) }
+            if (moreDsm) {
+                com.synohub.feature.dsmweb.DsmHardwareScreen(activeBaseUrl, sid, profile.trustSelfSigned, profile.pinnedCertSha256) { moreDsm = false }
+            } else {
+                com.synohub.feature.dashboard.NasHardwarePanel(container.dsmClient, { moreDsm = true }, { showHardware = false })
+            }
+        } }
+    }
     if (showPowerSchedule) {
         val schedule = remember(container) { com.synohub.feature.dashboard.DashboardPowerSchedule(container.dsmClient) }
         com.synohub.feature.dashboard.PowerScheduleDialog(schedule) { showPowerSchedule = false }
@@ -476,21 +942,11 @@ fun MainScreen(
         )
     }
 
+    if (showConnectSetup) com.synohub.feature.files.ConnectSetupDialog(container.dsmClient,container.profileStore,
+        onConfigured={ updated -> container.router.configure(updated.toNetworkConfig()) },onDismiss={showConnectSetup=false})
     if (showNetworkSheet) {
-        val me = if (isChatInstalled) chatState.currentUser else null
         NetworkControlSheet(
             profile = profile,
-            themeMode = themeMode,
-            onChangeThemeMode = onChangeThemeMode,
-            appLanguage = appLanguage,
-            onChangeLanguage = onChangeLanguage,
-            currentChatUser = me,
-            currentAvatarUrl = if (me != null && activeBaseUrl != null) chatVm.avatarUrl(me, activeBaseUrl) else null,
-            imageLoader = container.imageLoader,
-            onOpenChangeAvatar = {
-                showNetworkSheet = false
-                showGlobalAvatarSheet = true
-            },
             connectionState = connectionState,
             tunnelRunning = tunnelRunning,
             tunnelLinkStatus = tunnelLinkStatus,
@@ -498,11 +954,12 @@ fun MainScreen(
             isDetectingEasyTier = isDetectingEasyTier,
             easyTierDetectStatus = easyTierDetectStatus,
             onAutoDetectEasyTier = onAutoDetectEasyTier,
+            onInstallEasyTier = { showNetworkSheet = false; showConnectSetup = true },
             onCopyFamilyInvite = {
-                val inviteText = "打开 SynoHub，点「一键粘贴家人分享码」即可连回家里群晖：\n${ProfileImportParser.exportFamilyInvite(profile)}"
+                val inviteText = bi("打开 SynoHub，点「一键粘贴家人分享码」即可连回家里群晖：\n${ProfileImportParser.exportFamilyInvite(profile)}", "Open SynoHub and tap Paste family share code to connect to the NAS:\n${ProfileImportParser.exportFamilyInvite(profile)}")
                 clipboard.setText(AnnotatedString(inviteText))
                 uiScope.launch {
-                    snackbarHostState.showSnackbar("已复制家人分享码（不含密码），直接微信发给家人即可")
+                    snackbarHostState.showSnackbar(bi("已复制家人分享码（不含密码），直接微信发给家人即可", "Family share code copied. It contains the network key, not a DSM password. Share it privately."))
                 }
             },
             onChangeRoutePreference = onChangeRoutePreference,
@@ -510,10 +967,6 @@ fun MainScreen(
             onEditServer = {
                 showNetworkSheet = false
                 onEditServer()
-            },
-            onLogout = {
-                showNetworkSheet = false
-                showLogoutConfirm = true
             },
             onDismiss = { showNetworkSheet = false }
         )
@@ -533,6 +986,47 @@ fun MainScreen(
                 onRemoveAvatar = { chatVm.removeMyAvatar() },
                 onDismiss = { showGlobalAvatarSheet = false }
             )
+        }
+    }
+
+    if (showAppSettingsSheet) {
+        val me = if (isChatInstalled) chatState.currentUser else null
+        val settingsSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showAppSettingsSheet = false },
+            sheetState = settingsSheetState
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(start = 16.dp, end = 16.dp, bottom = 24.dp)
+                    .navigationBarsPadding()
+            ) {
+                WorkspaceAppSettingsCard(
+                    visualStyle = visualStyle,
+                    onChangeVisualStyle = onChangeVisualStyle,
+                    glassOpacity = glassOpacity,
+                    onChangeGlassOpacity = onChangeGlassOpacity,
+                    themeMode = themeMode,
+                    onChangeThemeMode = onChangeThemeMode,
+                    appLanguage = appLanguage,
+                    onChangeLanguage = onChangeLanguage,
+                    currentChatUser = me,
+                    currentAvatarUrl = if (me != null && activeBaseUrl != null) chatVm.avatarUrl(me, activeBaseUrl) else null,
+                    imageLoader = container.imageLoader,
+                    onOpenChangeAvatar = {
+                        showAppSettingsSheet = false
+                        showWorkspace = false
+                        showGlobalAvatarSheet = true
+                    },
+                    onReplayTour = {
+                        showAppSettingsSheet = false
+                        showWorkspace = false
+                        activeTourStep = 0
+                    }
+                )
+            }
         }
     }
 }
@@ -590,52 +1084,219 @@ private fun RouteUnavailable(state: ConnectionState, onRetry: () -> Unit) {
 }
 
 @Composable
-private fun RouteStatusPill(
-    state: ConnectionState,
-    linkStatus: EasyTierLinkStatus,
-    onClick: () -> Unit
+internal fun RouteStatusPill(
+    connectionState: ConnectionState,
+    tunnelLinkStatus: EasyTierLinkStatus,
+    visualStyle: VisualStyle,
+    glassOpacity: Float,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    val (dotColor, text) = when (state) {
-        is ConnectionState.Connected -> when (state.mode) {
-            RouteMode.LAN -> Color(0xFF16A34A) to bi("局域网", "LAN") + " · ${state.latencyMs}ms"
-            RouteMode.EASYTIER -> when (linkStatus) {
-                is EasyTierLinkStatus.P2P -> Color(0xFF16A34A) to "ET P2P · ${state.latencyMs}ms"
-                is EasyTierLinkStatus.Relay -> Color(0xFFD97706) to bi("ET 中转", "ET Relay") + " · ${state.latencyMs}ms"
-                else -> Color(0xFF2563EB) to "EasyTier · ${state.latencyMs}ms"
+    val isDark = MaterialTheme.colorScheme.background.red < 0.2f
+    val (dotColor, label) = when (connectionState) {
+        is ConnectionState.Connected -> when (connectionState.mode) {
+            RouteMode.LAN -> Color(0xFF16A34A) to (bi("局域网", "LAN") + " ${connectionState.latencyMs}ms")
+            RouteMode.EASYTIER -> when (tunnelLinkStatus) {
+                is EasyTierLinkStatus.P2P -> Color(0xFF16A34A) to "P2P ${connectionState.latencyMs}ms"
+                is EasyTierLinkStatus.Relay -> Color(0xFFD97706) to (bi("中转", "Relay") + " ${connectionState.latencyMs}ms")
+                else -> Color(0xFF52525B) to "EasyTier ${connectionState.latencyMs}ms"
             }
         }
-        is ConnectionState.Probing -> Color(0xFFD97706) to bi("探测中...", "Probing...")
-        is ConnectionState.Error -> Color(0xFFDC2626) to bi("连接异常", "Error")
-        ConnectionState.Disconnected -> Color(0xFF64748B) to bi("未连接", "Offline")
+        is ConnectionState.Probing -> Color(0xFFD97706) to bi("探测中", "Probing")
+        ConnectionState.Disconnected, is ConnectionState.Error -> Color(0xFFDC2626) to bi("未连接", "Offline")
     }
-
+    val pillBg = if (visualStyle == VisualStyle.GLASS) {
+        if (isDark) Color(0xFF1B1B20) else Color.White
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerLow
+    }
+    val pillBorder = if (visualStyle == VisualStyle.GLASS) {
+        BorderStroke(1.dp, if (isDark) Color.White.copy(alpha = 0.12f) else Color(0xFFE8EAEE))
+    } else {
+        BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
+    }
+    val pillModifier = if (visualStyle == VisualStyle.GLASS) {
+        modifier.shadow(
+            elevation = 2.dp,
+            shape = RoundedCornerShape(999.dp),
+            ambientColor = Color.Black.copy(alpha = 0.08f),
+            spotColor = Color.Black.copy(alpha = 0.08f),
+            clip = false
+        )
+    } else {
+        modifier
+    }
     Surface(
+        onClick = onClick,
         shape = RoundedCornerShape(999.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        modifier = Modifier
-            .clip(RoundedCornerShape(999.dp))
-            .clickable(onClick = onClick)
+        color = pillBg,
+        border = pillBorder,
+        modifier = pillModifier
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(7.dp)
-                    .clip(CircleShape)
-                    .background(dotColor)
+            Box(Modifier.size(7.dp).clip(CircleShape).background(dotColor))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false
             )
-            Spacer(Modifier.width(5.dp))
-            Text(text, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Medium)
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun NetworkControlSheet(
-    profile: ServerProfile,
+private fun GlassCircleIconButton(
+    visualStyle: VisualStyle,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    if (visualStyle != VisualStyle.GLASS) {
+        IconButton(onClick = onClick, modifier = modifier.size(38.dp), content = content)
+        return
+    }
+    val isDark = MaterialTheme.colorScheme.background.red < 0.2f
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = if (isDark) Color(0xFF1B1B20) else Color.White,
+        border = BorderStroke(1.dp, if (isDark) Color.White.copy(alpha = 0.12f) else Color(0xFFE8EAEE)),
+        modifier = modifier
+            .size(34.dp)
+            .shadow(
+                elevation = 3.dp,
+                shape = CircleShape,
+                ambientColor = Color.Black.copy(alpha = 0.06f),
+                spotColor = Color.Black.copy(alpha = 0.06f),
+                clip = false
+            )
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            content()
+        }
+    }
+}
+
+@Composable
+private fun FloatingGlassDock(
+    tabs: List<MainTab>,
+    currentTab: MainTab,
+    hazeState: HazeState,
+    glassOpacity: Float,
+    onSelect: (MainTab) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isDark = MaterialTheme.colorScheme.background.red < 0.2f
+    val glassBg = if (isDark) {
+        Color(0xFF18181C).copy(alpha = (glassOpacity * 0.88f).coerceIn(0.45f, 0.88f))
+    } else {
+        Color(0xFFECEEF2).copy(alpha = (glassOpacity * 0.84f).coerceIn(0.42f, 0.84f))
+    }
+    val rimColor = if (isDark) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.92f)
+    val blurDp = (14f + (1f - glassOpacity) * 16f).dp
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = Color.Transparent,
+        border = BorderStroke(1.dp, rimColor),
+        modifier = modifier
+            .shadow(
+                elevation = 16.dp,
+                shape = RoundedCornerShape(999.dp),
+                ambientColor = Color.Black.copy(alpha = 0.14f),
+                spotColor = Color.Black.copy(alpha = 0.14f),
+                clip = false
+            )
+            .clip(RoundedCornerShape(999.dp))
+            .hazeChild(
+                state = hazeState,
+                style = HazeDefaults.style(
+                    backgroundColor = Color.Transparent,
+                    tint = HazeTint(glassBg),
+                    blurRadius = blurDp
+                )
+            )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .selectableGroup()
+                .padding(horizontal = 6.dp, vertical = 5.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            tabs.forEach { tab ->
+                val selected = currentTab == tab
+                val selectedTint = if (isDark) Color.White else Color(0xFF141416)
+                val idleTint = if (isDark) Color(0xFFA1A1AA) else Color(0xFF71717A)
+                val bubbleModifier = if (selected) {
+                    Modifier
+                        .weight(1f)
+                        .shadow(
+                            elevation = if (isDark) 0.dp else 4.dp,
+                            shape = RoundedCornerShape(999.dp),
+                            ambientColor = Color.Black.copy(alpha = 0.12f),
+                            spotColor = Color.Black.copy(alpha = 0.12f),
+                            clip = false
+                        )
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(if (isDark) Color.White.copy(alpha = 0.15f) else Color.White.copy(alpha = 0.96f))
+                        .border(
+                            width = 0.75.dp,
+                            color = if (isDark) Color.White.copy(alpha = 0.22f) else Color.White,
+                            shape = RoundedCornerShape(999.dp)
+                        )
+                } else {
+                    Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(999.dp))
+                }
+                Box(
+                    modifier = bubbleModifier
+                        .selectable(
+                            selected = selected,
+                            role = Role.Tab,
+                            onClick = { onSelect(tab) }
+                        )
+                        .padding(vertical = 7.dp, horizontal = 4.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Icon(
+                            if (selected) tab.selectedIcon else tab.unselectedIcon,
+                            contentDescription = tab.displayLabel(),
+                            tint = if (selected) selectedTint else idleTint,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            tab.displayLabel(),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (selected) selectedTint else idleTint,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WorkspaceAppSettingsCard(
+    visualStyle: VisualStyle,
+    onChangeVisualStyle: (VisualStyle) -> Unit,
+    glassOpacity: Float,
+    onChangeGlassOpacity: (Float) -> Unit,
     themeMode: ThemeMode,
     onChangeThemeMode: (ThemeMode) -> Unit,
     appLanguage: AppLanguage,
@@ -644,6 +1305,144 @@ private fun NetworkControlSheet(
     currentAvatarUrl: String?,
     imageLoader: coil.ImageLoader,
     onOpenChangeAvatar: () -> Unit,
+    onReplayTour: () -> Unit,
+    modifier: Modifier = Modifier,
+    styleTargetModifier: Modifier = Modifier
+) {
+    val isDark = MaterialTheme.colorScheme.background.red < 0.2f
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow.copy(
+            alpha = if (visualStyle == VisualStyle.GLASS) glassOpacity else 1f
+        ),
+        border = if (visualStyle == VisualStyle.GLASS) {
+            BorderStroke(1.dp, if (isDark) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.90f))
+        } else null,
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Column(
+                modifier = styleTargetModifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(bi("应用设置", "App Settings"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(bi("界面风格", "Theme Style"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val styles = listOf(
+                        VisualStyle.CLASSIC to bi("经典极简", "Classic"),
+                        VisualStyle.GLASS to bi("悬浮玻璃", "Floating Glass")
+                    )
+                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                        styles.forEachIndexed { idx, (style, label) ->
+                            SegmentedButton(
+                                selected = visualStyle == style,
+                                onClick = { onChangeVisualStyle(style) },
+                                shape = SegmentedButtonDefaults.itemShape(idx, styles.size)
+                            ) {
+                                Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+            }
+
+            AnimatedVisibility(visible = visualStyle == VisualStyle.GLASS) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(bi("玻璃透明度", "Glass Opacity"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("${(glassOpacity * 100).roundToInt()}%", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                    }
+                    LiveGlassOpacityPreview(glassOpacity = glassOpacity)
+                    Slider(
+                        value = glassOpacity,
+                        onValueChange = onChangeGlassOpacity,
+                        valueRange = AppVisualState.MIN_GLASS_OPACITY..AppVisualState.MAX_GLASS_OPACITY
+                    )
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(bi("明暗模式", "Brightness"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    ThemeMode.entries.forEachIndexed { idx, mode ->
+                        SegmentedButton(
+                            selected = themeMode == mode,
+                            onClick = { onChangeThemeMode(mode) },
+                            shape = SegmentedButtonDefaults.itemShape(idx, ThemeMode.entries.size)
+                        ) {
+                            Text(mode.displayLabel(), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(bi("界面语言", "Language"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val langs = listOf(
+                    AppLanguage.SYSTEM to bi("跟随系统", "System"),
+                    AppLanguage.ZH to "中文",
+                    AppLanguage.EN to "English"
+                )
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    langs.forEachIndexed { idx, (lang, label) ->
+                        SegmentedButton(
+                            selected = appLanguage == lang,
+                            onClick = { onChangeLanguage(lang) },
+                            shape = SegmentedButtonDefaults.itemShape(idx, langs.size)
+                        ) {
+                            Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+
+            if (currentChatUser != null) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ChatUserAvatar(
+                        user = currentChatUser,
+                        avatarUrl = currentAvatarUrl,
+                        imageLoader = imageLoader,
+                        sizeDp = 34
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(currentChatUser.displayName, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("@${currentChatUser.username}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    OutlinedButton(onClick = onOpenChangeAvatar) {
+                        Text(bi("更换头像", "Avatar"))
+                    }
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+            OutlinedButton(
+                onClick = onReplayTour,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Icon(Icons.Outlined.HelpOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(bi("重看新手指引", "Replay Interactive Guide"))
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun NetworkControlSheet(
+    profile: ServerProfile,
     connectionState: ConnectionState,
     tunnelRunning: Boolean,
     tunnelLinkStatus: EasyTierLinkStatus,
@@ -652,24 +1451,29 @@ private fun NetworkControlSheet(
     easyTierDetectStatus: String?,
     onAutoDetectEasyTier: () -> Unit,
     onCopyFamilyInvite: () -> Unit,
+    onInstallEasyTier: () -> Unit,
     onChangeRoutePreference: (RoutePreference) -> Unit,
     onRedetect: () -> Unit,
     onEditServer: () -> Unit,
-    onLogout: () -> Unit,
     onDismiss: () -> Unit
 ) {
     var copiedInlineNotice by remember { mutableStateOf(false) }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .widthIn(max = 640.dp)
                 .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
+                .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text(bi("连接与 EasyTier 调度", "Connection & EasyTier"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Text(bi("网络调度与 EasyTier", "Network Scheduling & EasyTier"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
 
             val detail = when (connectionState) {
                 is ConnectionState.Connected -> bi("当前路径: ", "Route: ") + "${connectionState.baseUrl} (${connectionState.latencyMs}ms)"
@@ -696,89 +1500,22 @@ private fun NetworkControlSheet(
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(bi("外观主题", "Appearance"), style = MaterialTheme.typography.labelLarge)
-                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                    ThemeMode.entries.forEachIndexed { idx, mode ->
-                        SegmentedButton(
-                            selected = themeMode == mode,
-                            onClick = { onChangeThemeMode(mode) },
-                            shape = SegmentedButtonDefaults.itemShape(idx, ThemeMode.entries.size)
-                        ) {
-                            Text(mode.displayLabel())
-                        }
-                    }
-                }
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(bi("界面语言", "Language"), style = MaterialTheme.typography.labelLarge)
-                val langOptions = listOf(
-                    AppLanguage.SYSTEM to bi("跟随系统", "System"),
-                    AppLanguage.ZH to "中文",
-                    AppLanguage.EN to "English"
-                )
-                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                    langOptions.forEachIndexed { idx, (lang, label) ->
-                        SegmentedButton(
-                            selected = appLanguage == lang,
-                            onClick = { onChangeLanguage(lang) },
-                            shape = SegmentedButtonDefaults.itemShape(idx, langOptions.size)
-                        ) {
-                            Text(label)
-                        }
-                    }
-                }
-            }
-
-            if (currentChatUser != null) {
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        ChatUserAvatar(
-                            user = currentChatUser,
-                            avatarUrl = currentAvatarUrl,
-                            imageLoader = imageLoader,
-                            sizeDp = 38
-                        )
-                        Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                currentChatUser.displayName,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                "@${currentChatUser.username}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        OutlinedButton(onClick = onOpenChangeAvatar) {
-                            Text(bi("更换头像", "Change Avatar"))
-                        }
-                    }
-                }
-            }
-
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(onClick = onRedetect, modifier = Modifier.weight(1f)) {
-                    Icon(Icons.Outlined.Refresh, contentDescription = null)
+                Button(
+                    onClick = onRedetect,
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
+                ) {
+                    Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(bi("重新探测路线", "Probe Route"))
+                    Text(bi("探测路线", "Probe Route"), maxLines = 1, softWrap = false)
                 }
-                OutlinedButton(onClick = onEditServer, modifier = Modifier.weight(1f)) {
-                    Text(bi("修改配置", "Edit Server"))
+                OutlinedButton(
+                    onClick = onEditServer,
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
+                ) {
+                    Text(bi("修改配置", "Edit Server"), maxLines = 1, softWrap = false)
                 }
             }
 
@@ -795,6 +1532,9 @@ private fun NetworkControlSheet(
                     Text(bi("从群晖自动读取 EasyTier 配置", "Auto-detect EasyTier from NAS"))
                 }
             }
+            if (!profile.easyTier.isConfigured()) OutlinedButton(onClick=onInstallEasyTier, modifier=Modifier.fillMaxWidth()) {
+                Text(bi("一键配置 EasyTier 远程连接", "Set up EasyTier remote access"))
+            }
 
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -803,9 +1543,9 @@ private fun NetworkControlSheet(
             ) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     val summary = if (profile.easyTier.isConfigured()) {
-                        "EasyTier 已就绪：${profile.easyTier.networkName} → ${profile.easyTier.nasVirtualIp}:${profile.easyTier.nasPort}"
+                        bi("EasyTier 已就绪：${profile.easyTier.networkName} → ${profile.easyTier.nasVirtualIp}:${profile.easyTier.nasPort}", "EasyTier ready: ${profile.easyTier.networkName} → ${profile.easyTier.nasVirtualIp}:${profile.easyTier.nasPort}")
                     } else {
-                        "EasyTier 尚未配置完成"
+                        bi("EasyTier 尚未配置完成", "EasyTier is not configured yet")
                     }
                     Text(
                         summary,
@@ -832,11 +1572,11 @@ private fun NetworkControlSheet(
                 ) {
                     Icon(Icons.Outlined.ContentCopy, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
-                    Text("复制分享码给家人（不含密码）")
+                    Text(bi("复制分享码给家人（不含密码）", "Copy family share code (no DSM password)"))
                 }
                 if (copiedInlineNotice) {
                     Text(
-                        "已复制到剪贴板，直接微信发给家人即可！",
+                        bi("已复制到剪贴板，直接微信发给家人即可！", "Copied. Send the code privately to your family."),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary
                     )
@@ -844,13 +1584,13 @@ private fun NetworkControlSheet(
             }
 
             val linkSummary = when {
-                !tunnelRunning -> "已休眠"
-                tunnelLinkStatus is EasyTierLinkStatus.P2P -> "P2P 直连 (${tunnelLinkStatus.protocol}) · no-tun 端口转发"
-                tunnelLinkStatus is EasyTierLinkStatus.Relay -> "中转转发 (${tunnelLinkStatus.protocol}) · no-tun 端口转发"
-                else -> "运行中 (${tunnelLinkStatus.shortLabel()}) · no-tun 端口转发"
+                !tunnelRunning -> bi("已休眠", "Idle")
+                tunnelLinkStatus is EasyTierLinkStatus.P2P -> bi("P2P 直连 (${tunnelLinkStatus.protocol}) · no-tun 端口转发", "Direct P2P (${tunnelLinkStatus.protocol}) · no-tun port forwarding")
+                tunnelLinkStatus is EasyTierLinkStatus.Relay -> bi("中转转发 (${tunnelLinkStatus.protocol}) · no-tun 端口转发", "Relay (${tunnelLinkStatus.protocol}) · no-tun port forwarding")
+                else -> bi("运行中 (${tunnelLinkStatus.shortLabel()}) · no-tun 端口转发", "Running (${tunnelLinkStatus.shortLabel()}) · no-tun port forwarding")
             }
             Text(
-                "EasyTier 内核状态: $linkSummary",
+                bi("EasyTier 内核状态: $linkSummary", "EasyTier status: $linkSummary"),
                 style = MaterialTheme.typography.labelLarge,
                 color = when {
                     tunnelRunning && tunnelLinkStatus is EasyTierLinkStatus.P2P -> Color(0xFF16A34A)
@@ -867,7 +1607,7 @@ private fun NetworkControlSheet(
             ) {
                 if (tunnelLogs.isEmpty()) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text("暂无 EasyTier 日志", style = MaterialTheme.typography.labelSmall)
+                        Text(bi("暂无 EasyTier 日志", "No EasyTier log entries yet"), style = MaterialTheme.typography.labelSmall)
                     }
                 } else {
                     LazyColumn(modifier = Modifier.padding(8.dp)) {
@@ -882,9 +1622,6 @@ private fun NetworkControlSheet(
                 }
             }
 
-            TextButton(onClick = onLogout, modifier = Modifier.align(Alignment.End)) {
-                Text(bi("退出登录", "Sign Out"), color = MaterialTheme.colorScheme.error)
-            }
         }
     }
 }

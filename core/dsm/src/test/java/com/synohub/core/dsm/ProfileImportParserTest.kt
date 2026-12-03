@@ -3,10 +3,13 @@ package com.synohub.core.dsm
 import com.synohub.core.network.EasyTierConfig
 import com.synohub.core.network.PortForwardRule
 import com.synohub.core.network.RoutePreference
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Base64
 
 class ProfileImportParserTest {
     @Test fun `login and partial imports keep the paired DSM port independent from LAN`() {
@@ -20,9 +23,76 @@ class ProfileImportParserTest {
         assertEquals(5443, partial.tunnelNasPortForLogin(5444))
 
         // Existing family codes legitimately omit nasPort=5000, even when their LAN uses 8443.
-        val code = ProfileImportParser.exportFamilyInvite(paired.copy(easyTier = paired.easyTier.copy(nasPort = 5000)))
+        val oldJson = """{"lanPort":8443,"easyTier":{"enabled":true,"networkName":"home","nasVirtualIp":"10.48.0.1"}}"""
+        val code = ProfileImportParser.INVITE_PREFIX + Base64.getUrlEncoder().withoutPadding()
+            .encodeToString(oldJson.toByteArray(Charsets.UTF_8))
         val imported = ProfileImportParser.parseAndMerge(code, fresh).profile
         assertEquals(5000, imported.tunnelNasPortForLogin(imported.lanPort))
+    }
+
+    @Test fun `old compact family code restores connection defaults but identical plain JSON stays a patch`() {
+        val stale = ServerProfile(
+            lanHost = "192.0.2.99", lanPort = 6443, useHttps = true, trustSelfSigned = false,
+            username = "recipient", password = "local-pw", deviceId = "local-id", pinnedCertSha256 = "local-pin",
+            routePreference = RoutePreference.LAN_ONLY, easyTier = EasyTierConfig(enabled = true,
+                networkName = "old", peers = listOf("tcp://public.easytier.top:11010"), nasPort = 5443,
+                ipv4 = "10.42.0.99", localForwardPort = 18990)
+        )
+        val raw = """{"easyTier":{"enabled":true,"networkName":"family","networkSecret":"fixture","nasVirtualIp":"10.42.0.11"}}"""
+        fun importCode(json: String) = ProfileImportParser.parseAndMerge(ProfileImportParser.INVITE_PREFIX +
+            Base64.getUrlEncoder().withoutPadding().encodeToString(json.toByteArray(Charsets.UTF_8)), stale).profile
+        val merged = importCode(raw)
+        assertEquals(EasyTierConfig(enabled = true, networkName = "family", networkSecret = "fixture",
+            nasVirtualIp = "10.42.0.11"), merged.easyTier)
+        assertEquals(RoutePreference.AUTO, merged.routePreference)
+        assertEquals("", merged.lanHost)
+        assertEquals(5000, merged.lanPort)
+        assertFalse(merged.useHttps)
+        val tagged = importCode(raw.replaceFirst("{", """{"username":"sender","password":"sender-pw","deviceId":"sender-id","trustSelfSigned":true,"pinnedCertSha256":"sender-pin","""))
+        assertEquals(stale.username, tagged.username)
+        assertEquals(stale.password, tagged.password)
+        assertEquals(stale.deviceId, tagged.deviceId)
+        assertEquals(stale.pinnedCertSha256, tagged.pinnedCertSha256)
+        assertFalse(tagged.trustSelfSigned)
+        val patch = ProfileImportParser.parseAndMerge(raw, stale).profile
+        assertEquals(stale.easyTier.peers, patch.easyTier.peers)
+        assertEquals(stale.easyTier.ipv4, patch.easyTier.ipv4)
+        assertEquals(stale.easyTier.nasPort, patch.easyTier.nasPort)
+        assertEquals(stale.routePreference, patch.routePreference)
+        assertEquals(stale.lanHost, patch.lanHost)
+        assertEquals(stale.lanPort, patch.lanPort)
+    }
+
+    @Test fun `family invite replaces stale phone routing while preserving local account and pin`() {
+        val sender = ServerProfile(
+            lanHost = "192.0.2.10", username = "sender", password = "sender-pw", deviceId = "sender-id",
+            pinnedCertSha256 = "sender-pin", routePreference = RoutePreference.EASYTIER_ONLY,
+            easyTier = EasyTierConfig(enabled = true, networkName = "family", networkSecret = "fixture-key",
+                nasVirtualIp = "10.42.0.11", ipv4 = "10.42.0.21")
+        )
+        val receiver = ServerProfile(
+            lanHost = sender.lanHost, lanPort = 5443, useHttps = true, trustSelfSigned = false,
+            username = "recipient", password = "recipient-pw", deviceId = "recipient-id",
+            pinnedCertSha256 = "recipient-pin", routePreference = RoutePreference.LAN_ONLY,
+            easyTier = EasyTierConfig(enabled = true, networkName = "family",
+                peers = listOf("tcp://public.easytier.top:11010"), nasVirtualIp = "10.42.0.77",
+                nasPort = 6443, ipv4 = "10.42.0.99")
+        )
+        val code = ProfileImportParser.exportFamilyInvite(sender)
+        val merged = ProfileImportParser.parseAndMerge(code, receiver).profile
+        assertEquals(sender.easyTier.peers, merged.easyTier.peers)
+        assertEquals(sender.easyTier.copy(ipv4 = ""), merged.easyTier)
+        assertEquals(RoutePreference.AUTO, merged.routePreference)
+        assertEquals(sender.lanPort, merged.lanPort)
+        assertEquals(sender.useHttps, merged.useHttps)
+        assertEquals(receiver.trustSelfSigned, merged.trustSelfSigned)
+        assertEquals(receiver.username, merged.username)
+        assertEquals(receiver.password, merged.password)
+        assertEquals(receiver.deviceId, merged.deviceId)
+        assertEquals(receiver.pinnedCertSha256, merged.pinnedCertSha256)
+        val payload = Base64.getUrlDecoder().decode(code.removePrefix(ProfileImportParser.INVITE_PREFIX))
+        val fields = Json.parseToJsonElement(payload.toString(Charsets.UTF_8)).jsonObject
+        assertTrue(fields.keys.intersect(setOf("username", "password", "deviceId", "pinnedCertSha256")).isEmpty())
     }
 
 

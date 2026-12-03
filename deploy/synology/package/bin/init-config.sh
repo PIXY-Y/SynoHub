@@ -16,7 +16,7 @@ cd "$state"
 # Identity survives package upgrades and HTTPS port changes. A hard link
 # publishes only a complete record, even if two install/start hooks overlap.
 tmp=$(mktemp -d .synohub.XXXXXX)
-trap 'rm -f "$tmp/identity" "$tmp/server.toml" "$tmp/client.toml"; rmdir "$tmp"' EXIT
+trap 'rm -f "$tmp/identity" "$tmp/server.toml" "$tmp/client.toml" "$tmp/default" "$tmp/old" "$tmp/nas" "$tmp/phone"; rmdir "$tmp"' EXIT
 trap 'exit 1' HUP INT TERM
 random_hex() { od -An -N "$1" -tx1 /dev/urandom | tr -d ' \n'; }
 if [ ! -f identity ]; then
@@ -29,10 +29,34 @@ if [ ! -f identity ]; then
     ln "$tmp/identity" identity 2>/dev/null || [ -f identity ]
 fi
 { IFS= read -r name && IFS= read -r secret && IFS= read -r addr; } < identity || exit 1
-shared() {
-    cat <<EOF
+cat > "$tmp/default" <<'EOF'
 [[peer]]
-uri = "tcp://public.easytier.top:11010"
+uri = "tcp://dreamlife.indevs.in:11010"
+[[peer]]
+uri = "wss://easytier-us.slarker.me:11011"
+EOF
+printf '%s\n' '[[peer]]' 'uri = "tcp://public.easytier.top:11010"' > "$tmp/old"
+# r3 generated one exact peer. Treat any other peer block as an administrator's config.
+read_peers() {
+    awk '/^[[:space:]]*\[/{inside=($0 ~ /^[[:space:]]*\[\[peer\]\][[:space:]]*(#.*)?$/)}
+         inside && $0 !~ /^[[:space:]]*($|#)/ {print}' "$1"
+}
+peers=$tmp/default
+if [ -f server.toml ]; then
+    read_peers server.toml > "$tmp/nas"
+    if ! cmp -s "$tmp/nas" "$tmp/old" && ! cmp -s "$tmp/nas" "$tmp/default"; then peers=$tmp/nas; fi
+fi
+phone_peers=$peers
+if [ -f client.toml ]; then
+    read_peers client.toml > "$tmp/phone"
+    if ! cmp -s "$tmp/phone" "$tmp/old" && ! cmp -s "$tmp/phone" "$tmp/default"; then
+        phone_peers=$tmp/phone
+        if [ "$peers" = "$tmp/default" ]; then peers=$phone_peers; fi
+    fi
+fi
+shared() {
+    cat "$1"
+    cat <<EOF
 
 [network_identity]
 network_name = "$name"
@@ -61,7 +85,7 @@ tcp_whitelist = ["$port"]
 udp_whitelist = ["0"]
 
 EOF
-    shared
+    shared "$peers"
     echo 'no_tun = true'
 } > "$tmp/server.toml"
 {
@@ -73,7 +97,7 @@ nas_port = $port
 listeners = []
 
 EOF
-    shared
+    shared "$phone_peers"
 } > "$tmp/client.toml"
 mv -f "$tmp/server.toml" server.toml
 mv -f "$tmp/client.toml" client.toml

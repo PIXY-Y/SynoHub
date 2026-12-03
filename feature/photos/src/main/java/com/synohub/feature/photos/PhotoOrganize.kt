@@ -56,10 +56,10 @@ internal suspend fun PhotosRepository.canOrganize(item:PhotoItem):Boolean {
 private suspend fun PhotosRepository.faces(item:PhotoItem):List<DetectedFace> {
     val data = client.get("${item.space.apiPrefix}.Browse.Item",7,"list_face",
         mapOf("id_item" to item.id.toString(), "additional" to """["thumbnail"]"""))
-    return (data.arr("list") ?: error("Photos 未返回人脸列表")).map {
+    return (data.arr("list") ?: error(bi("Photos 未返回人脸列表", "Photos did not return the face list"))).map {
         val row = it.jsonObject
         val id = row.longVal("face_id")
-        check(id > 0L) { "Photos 未返回人脸编号" }
+        check(id > 0L) { bi("Photos 未返回人脸编号", "Photos did not return a face ID") }
         DetectedFace(id,row.str("name"),row.obj("additional")?.obj("thumbnail")?.str("cache_key").orEmpty())
     }
 }
@@ -71,27 +71,27 @@ internal sealed interface OrganizeEdit {
 }
 
 internal suspend fun PhotosRepository.organizePhoto(item:PhotoItem, edit:OrganizeEdit):PhotoItem {
-    check(canOrganize(item)) { "当前项目没有原始照片的整理权限" }
+    check(canOrganize(item)) { bi("当前项目没有原始照片的整理权限", "You do not have permission to organize the original photo") }
     val api = "${item.space.apiPrefix}.Browse.Item"
     val result = when(edit) {
         is OrganizeEdit.Time -> client.post(api,7,"set",mapOf("id" to "[${item.id}]","time" to edit.epoch.toString()))
         OrganizeEdit.TurnLeft -> {
-            require(!item.isVideo) { "视频不支持照片旋转" }
+            require(!item.isVideo) { bi("视频不支持照片旋转", "Rotation is not supported for videos") }
             client.post(api,7,"set",mapOf("id" to "[${item.id}]","rotate_action" to "counter_clockwise"))
         }
         is OrganizeEdit.Mark -> {
             require(edit.name.isNotBlank() && (edit.existingPerson == null || edit.existingPerson > 0))
-            check(faces(item).any { it.id == edit.face }) { "这张照片的人脸已更新，请重新选择" }
+            check(faces(item).any { it.id == edit.face }) { bi("这张照片的人脸已更新，请重新选择", "The faces in this photo have changed. Select again.") }
             client.post("${item.space.apiPrefix}.Browse.Person",1,"separate",buildMap {
                 put("face_id","[${edit.face}]"); put("name",edit.name.trim())
                 edit.existingPerson?.let { put("target_id",it.toString()) }
             })
         }
     }
-    check(result.arr("error_list").isNullOrEmpty()) { "Photos 未更新此项目" }
+    check(result.arr("error_list").isNullOrEmpty()) { bi("Photos 未更新此项目", "Photos did not update this item") }
     if(edit is OrganizeEdit.Mark) return item
     val data = client.get(api,7,"get",mapOf("id" to "[${item.id}]","additional" to """["thumbnail","video_meta"]"""))
-    return parsePhotoItems(data,item.space).singleOrNull { it.id==item.id } ?: error("操作已提交，但重新读取项目失败")
+    return parsePhotoItems(data,item.space).singleOrNull { it.id==item.id } ?: error(bi("操作已提交，但重新读取项目失败", "The operation was submitted, but the updated item could not be loaded"))
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -114,14 +114,14 @@ internal fun PhotoOrganize(item:PhotoItem, vm:PhotosViewModel, baseUrl:String, l
         scope.launch {
             try {
                 val refreshed = vm.repository.organizePhoto(item,change)
-                op=""; message=when(change) { is OrganizeEdit.Time -> "拍摄时间已保存"; OrganizeEdit.TurnLeft -> "已向左旋转，NAS 可能需要片刻更新缩略图"; is OrganizeEdit.Mark -> "人物标记已保存" }
+                op=""; message=when(change) { is OrganizeEdit.Time -> bi("拍摄时间已保存", "Date taken saved"); OrganizeEdit.TurnLeft -> bi("已向左旋转，NAS 可能需要片刻更新缩略图", "Rotated left. The NAS may need a moment to update the thumbnail."); is OrganizeEdit.Mark -> bi("人物标记已保存", "Face tags saved") }
                 onUpdated(refreshed)
                 vm.reload()
-            } catch(e:CancellationException){throw e} catch(e:Exception){failure=e.message ?: "保存失败"} finally {busy=false}
+            } catch(e:CancellationException){throw e} catch(e:Exception){failure=e.message ?: bi("保存失败", "Could not save")} finally {busy=false}
         }
     }
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-    Text("照片整理", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+    Text(bi("照片整理", "Organize photo"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -129,20 +129,20 @@ internal fun PhotoOrganize(item:PhotoItem, vm:PhotosViewModel, baseUrl:String, l
         FilledTonalButton(onClick = { failure = null; op = "time" }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
             Icon(Icons.Outlined.Schedule, null, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(5.dp))
-            Text("拍摄时间")
+            Text(bi("拍摄时间", "Date taken"))
         }
         if (!item.isVideo) {
             FilledTonalButton(onClick = { failure = null; op = "rotate" }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
                 Icon(Icons.AutoMirrored.Outlined.RotateLeft, null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(5.dp))
-                Text("向左旋转")
+                Text(bi("向左旋转", "Rotate left"))
             }
         }
         if (!item.isVideo && vm.repository.client.isApiAvailable("${item.space.apiPrefix}.Browse.Person")) {
             FilledTonalButton(onClick = { failure = null; op = "faces" }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
                 Icon(Icons.Outlined.Face, null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(5.dp))
-                Text("标记人物")
+                Text(bi("标记人物", "Tag people"))
             }
         }
         if (!item.isVideo && vm.repository.client.isApiAvailable("${item.space.apiPrefix}.Upload.Face") &&
@@ -150,7 +150,7 @@ internal fun PhotoOrganize(item:PhotoItem, vm:PhotosViewModel, baseUrl:String, l
             FilledTonalButton(onClick = { failure = null; op = "manual" }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
                 Icon(Icons.Outlined.CropFree, null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(5.dp))
-                Text("手动框选人脸")
+                Text(bi("手动框选人脸", "Select a face manually"))
             }
         }
     }
@@ -163,20 +163,20 @@ internal fun PhotoOrganize(item:PhotoItem, vm:PhotosViewModel, baseUrl:String, l
         "time" -> {
             var value by remember { mutableStateOf(if(item.timeEpochSec>0) formatCameraTime(item.timeEpochSec) else "") }
             val timestamp = runCatching { organizeEpoch(value) }.getOrNull()
-            AlertDialog(onDismissRequest={if(!busy)op=""},title={Text("调整拍摄时间")},text={
+            AlertDialog(onDismissRequest={if(!busy)op=""},title={Text(bi("调整拍摄时间", "Adjust date taken"))},text={
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value,{value=it},enabled=!busy,singleLine=true,label={Text("年-月-日 时:分:秒")},placeholder={Text("2026-04-25 13:45:00")})
-                    Text("输入相机记录的日期和时间。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    OutlinedTextField(value,{value=it},enabled=!busy,singleLine=true,label={Text(bi("年-月-日 时:分:秒", "YYYY-MM-DD HH:mm:ss"))},placeholder={Text("2026-04-25 13:45:00")})
+                    Text(bi("输入相机记录的日期和时间。", "Enter the date and time recorded by the camera."),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                     failure?.let { Text(it,color=MaterialTheme.colorScheme.error) }
                 }
-            },confirmButton={Button(enabled=timestamp!=null && !busy,onClick={timestamp?.let{save(OrganizeEdit.Time(it))}}){Text("保存")}},
-                dismissButton={TextButton(enabled=!busy,onClick={op=""}){Text("取消")}})
+            },confirmButton={Button(enabled=timestamp!=null && !busy,onClick={timestamp?.let{save(OrganizeEdit.Time(it))}}){Text(bi("保存", "Save"))}},
+                dismissButton={TextButton(enabled=!busy,onClick={op=""}){Text(bi("取消", "Cancel"))}})
         }
-        "rotate" -> AlertDialog(onDismissRequest={if(!busy)op=""},title={Text("向左旋转 90°？")},text={Column {Text("将在 NAS 上更新「${item.filename}」的显示方向。");failure?.let { Text(it,color=MaterialTheme.colorScheme.error) }}},
-            confirmButton={Button(enabled=!busy,onClick={save(OrganizeEdit.TurnLeft)}){Text("旋转")}},dismissButton={TextButton(enabled=!busy,onClick={op=""}){Text("取消")}})
+        "rotate" -> AlertDialog(onDismissRequest={if(!busy)op=""},title={Text(bi("向左旋转 90°？", "Rotate 90° to the left?"))},text={Column {Text(bi("将在 NAS 上更新「${item.filename}」的显示方向。", "The display orientation of “${item.filename}” will be updated on the NAS."));failure?.let { Text(it,color=MaterialTheme.colorScheme.error) }}},
+            confirmButton={Button(enabled=!busy,onClick={save(OrganizeEdit.TurnLeft)}){Text(bi("旋转", "Rotate"))}},dismissButton={TextButton(enabled=!busy,onClick={op=""}){Text(bi("取消", "Cancel"))}})
         "faces" -> MarkFaceDialog(item,vm.repository,baseUrl,loader,busy,failure,{op=""},::save)
         "manual" -> ManualFaceDialog(item,vm,baseUrl,loader,{op=""}) {
-            op=""; message="已保存人脸标记"; vm.reload()
+            op=""; message=bi("已保存人脸标记", "Face tags saved"); vm.reload()
         }
     }
 }
@@ -205,10 +205,10 @@ private fun MarkFaceDialog(item:PhotoItem,repo:PhotosRepository,baseUrl:String,l
             }
         } catch(e:CancellationException){throw e} catch(_:Exception){ }
     }
-    AlertDialog(onDismissRequest={if(!busy)dismiss()},title={Text("标记照片中已检测的人脸")},text={
+    AlertDialog(onDismissRequest={if(!busy)dismiss()},title={Text(bi("标记照片中已检测的人脸", "Tag detected faces"))},text={
         LazyColumn(Modifier.fillMaxWidth().heightIn(max=360.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if(faces==null && error==null) item { CircularProgressIndicator() }
-            if(faces?.isEmpty()==true) item {Text("NAS 尚未在这张照片中识别到人脸。")}
+            if(faces?.isEmpty()==true) item {Text(bi("NAS 尚未在这张照片中识别到人脸。", "The NAS has not recognized any faces in this photo yet."))}
             items(faces.orEmpty(),key={ it.id }) { row ->
                 Surface(
                     shape = RoundedCornerShape(12.dp),
@@ -222,19 +222,19 @@ private fun MarkFaceDialog(item:PhotoItem,repo:PhotosRepository,baseUrl:String,l
                         AsyncImage(url,null,imageLoader=loader,contentScale=ContentScale.Crop,
                             modifier=Modifier.padding(4.dp).size(44.dp).clip(CircleShape))
                         Spacer(Modifier.width(6.dp))
-                        Text(row.name.ifBlank { "未命名人脸 #${row.id}" }, fontWeight = FontWeight.Medium)
+                        Text(row.name.ifBlank { bi("未命名人脸 #${row.id}", "Unnamed face #${row.id}") }, fontWeight = FontWeight.Medium)
                     }
                 }
             }
             if(chosen!=null) {
-                item { OutlinedTextField(name,{name=it;person=null},singleLine=true,enabled=!busy,label={Text("人物姓名")},modifier=Modifier.fillMaxWidth()) }
+                item { OutlinedTextField(name,{name=it;person=null},singleLine=true,enabled=!busy,label={Text(bi("人物姓名", "Person’s name"))},modifier=Modifier.fillMaxWidth()) }
                 items(suggest,key={it.id}) { candidate ->
-                    FilledTonalButton(enabled=!busy,onClick={name=candidate.name;person=candidate},modifier=Modifier.fillMaxWidth()) { Text("选择已有人物：${candidate.name}") }
+                    FilledTonalButton(enabled=!busy,onClick={name=candidate.name;person=candidate},modifier=Modifier.fillMaxWidth()) { Text(bi("选择已有人物：${candidate.name}", "Choose existing person: ${candidate.name}")) }
                 }
             }
             (error ?: writeError)?.let { msg->item {Text(msg,color=MaterialTheme.colorScheme.error)} }
         }
     },confirmButton={Button(enabled=!busy && chosen!=null && name.isNotBlank(),onClick={
         chosen?.let {save(OrganizeEdit.Mark(it.id,name,person?.id))}
-    }){Text("保存标记")}},dismissButton={TextButton(enabled=!busy,onClick=dismiss){Text("取消")}})
+    }){Text(bi("保存标记", "Save tags"))}},dismissButton={TextButton(enabled=!busy,onClick=dismiss){Text(bi("取消", "Cancel"))}})
 }

@@ -231,10 +231,15 @@ class DsmClientTest {
         assertFileUpload(3, overwrite = true, expectedOverwrite = "overwrite")
     }
 
+    @Test fun `interactive uploads omit overwrite rather than silently skipping on v2 and v3`() = runTest {
+        assertFileUpload(2, null, null)
+        assertFileUpload(3, null, null)
+    }
+
     private suspend fun assertFileUpload(
         minVersion: Int,
-        overwrite: Boolean,
-        expectedOverwrite: String,
+        overwrite: Boolean?,
+        expectedOverwrite: String?,
         payload: ByteArray = byteArrayOf(0, -1, 13, 10, 0x7f, -128, 42)
     ) {
         val uploadInfo = """

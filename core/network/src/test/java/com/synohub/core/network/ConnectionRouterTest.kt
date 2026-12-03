@@ -36,6 +36,25 @@ class ConnectionRouterTest {
     private fun online() = MockResponse().setBody("""{"success":true,"data":{"SYNO.API.Auth":{}}}""")
 
     @Test
+    fun `slow relay response is not subject to the LAN probe timeout`() = runTest {
+        MockWebServer().use { lan ->
+            MockWebServer().use { tunnel ->
+                lan.start()
+                tunnel.start()
+                lan.enqueue(online().setHeadersDelay(350, java.util.concurrent.TimeUnit.MILLISECONDS))
+                tunnel.enqueue(online().setHeadersDelay(350, java.util.concurrent.TimeUnit.MILLISECONDS))
+                val router = ConnectionRouter(FakeTunnelEngine(), probeTimeoutMs = 100, easyTierPollTimeoutMs = 2000)
+                router.configure(NetworkConfig(lanHost = "127.0.0.1", lanPort = lan.port,
+                    easyTier = EasyTierConfig(enabled = true, networkName = "test", nasVirtualIp = "10.0.0.2",
+                        localForwardPort = tunnel.port)))
+                assertEquals(RouteMode.EASYTIER, (router.refreshRoute() as ConnectionState.Connected).mode)
+                assertEquals(1, lan.requestCount)
+                assertEquals(1, tunnel.requestCount)
+            }
+        }
+    }
+
+    @Test
     fun `wifi to mobile to wifi uses the new uplink and ignores late loss`() = runTest {
         MockWebServer().use { lan ->
             MockWebServer().use { tunnel ->

@@ -29,7 +29,12 @@ case " $gids " in
 esac
 
 profile=/var/packages/SynoHubConnect/var/client.toml
-content=$(cat "$profile" 2>/dev/null) && [ -n "$content" ] ||
-    fail '503 Service Unavailable' '配对文件尚未就绪，请在套件中心检查服务状态。'
+if [ -S "${profile%/*}/pair.sock" ]; then
+    # HTTP runs under DSM's web account: never grant that account access to the secret file.
+    content=$(printf '%s' "${HTTP_COOKIE:-}" | curl -fsS --noproxy '*' --max-time 9 --unix-socket "${profile%/*}/pair.sock" --data-binary @- http://localhost/browser) || fail '403 Forbidden' '请重新登录 DSM 后配对。'
+else
+    content=$(cat "$profile" 2>/dev/null) || fail '503 Service Unavailable' '配对文件尚未就绪，请在套件中心检查服务状态。'
+fi
+[ -n "$content" ] || fail '503 Service Unavailable' '配对文件尚未就绪。'
 printf 'Content-Type: text/plain; charset=utf-8\r\nContent-Disposition: attachment; filename="client.toml"\r\n\r\n'
 printf '%s\n' "$content"

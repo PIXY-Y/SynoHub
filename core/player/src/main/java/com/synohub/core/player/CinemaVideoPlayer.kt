@@ -203,9 +203,13 @@ private data class MountedExternalSubtitle(
 private data class EmbeddedTrackChoice(
     val groupIndex: Int,
     val trackIndex: Int,
-    val label: String,
+    private val rawLabel: String,
+    private val audio: Boolean,
+    private val number: Int,
     val selected: Boolean
-)
+) {
+    val label get() = rawLabel.ifBlank { if (audio) bi("音轨 $number", "Audio $number") else bi("字幕轨 $number", "Subtitle $number") }
+}
 
 private val SPEED_OPTIONS = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 3.0f)
 
@@ -1772,15 +1776,12 @@ private fun extractTrackChoices(
                 .filter { it.isNotBlank() && it != "und" }
                 .distinct()
                 .joinToString(" · ")
-            val fallback = if (trackType == C.TRACK_TYPE_AUDIO) {
-                bi("音轨 ${choices.size + 1}", "Audio ${choices.size + 1}")
-            } else {
-                bi("字幕轨 ${choices.size + 1}", "Subtitle ${choices.size + 1}")
-            }
             choices += EmbeddedTrackChoice(
                 groupIndex = groupIdx,
                 trackIndex = i,
-                label = rawLabel.ifBlank { fallback },
+                rawLabel = rawLabel,
+                audio = trackType == C.TRACK_TYPE_AUDIO,
+                number = choices.size + 1,
                 selected = group.isTrackSelected(i)
             )
         }

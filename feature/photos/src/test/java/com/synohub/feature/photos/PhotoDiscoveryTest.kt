@@ -11,7 +11,7 @@ class PhotoDiscoveryTest {
         val ids = discoveryCategoryIds(Json.parseToJsonElement("""{"list":[{"id":"recently_added"},{"id":"person"},{"id":"video"}]}""").jsonObject)
         assertEquals(listOf("recently_added", "person", "video"), ids)
         val source = DiscoveryGroup(3, "甲", 2, null, "person", "", "甲", true)
-        val target = source.copy(id = 9, title = "乙", name = "乙")
+        val target = source.copy(id = 9, rawTitle = "乙", name = "乙")
         for (space in PhotoSpace.entries) {
             val rename = discoveryWrite(space, DiscoveryCategory.PEOPLE, DiscoveryEdit.Rename(source, " 新名 "))
             assertEquals("${space.apiPrefix}.Browse.Person", rename.api)
@@ -71,8 +71,39 @@ class PhotoDiscoveryTest {
         assertEquals("unit", tag.coverType)
         assertEquals("cover-99", tag.cacheKey)
         val place = group("""{"id":14,"country":"中国","first_level":"浙江","name":""}""", DiscoveryCategory.PLACES)
-        assertEquals("中国 · 浙江", place.title)
+        assertEquals("浙江", place.title)
+        assertEquals("中国", place.placeContext)
         assertNull(place.coverId)
+    }
+
+    @Test fun placeCardsShowSmallestKnownAreaAndKeepTheNasFilterId() {
+        val rows = parseDiscoveryGroups(Json.parseToJsonElement("""{"list":[
+            {"id":20,"name":"China","country":"China","first_level":"甲省","second_level":"甲市"},
+            {"id":21,"name":"乙市, 乙省","country":"China","first_level":"乙省","second_level":"乙市"},
+            {"id":22,"country":"China","first_level":"乙省"},
+            {"id":23,"country":"China","name":"china"},
+            {"id":24,"country":"China","first_level":"同名","second_level":"同名"}
+        ]}""").jsonObject, DiscoveryCategory.PLACES)
+        assertEquals(listOf("甲市","乙市","乙省","china","同名"), rows.map { it.title })
+        assertEquals(listOf("甲省 · China","乙省 · China","China","","China"), rows.map { it.placeContext })
+        for (space in PhotoSpace.entries) for (row in rows) {
+            val drill = discoveryRequest(space, DiscoveryCategory.PLACES, row.id, 0, 1)
+            assertEquals("${space.apiPrefix}.Browse.Item", drill.api)
+            assertEquals(row.id.toString(), drill.params["geocoding_id"])
+        }
+    }
+
+    @Test fun mapReadsTheActualBrowseItemAddressShapeRatherThanOnlyCountry() {
+        val row = Json.parseToJsonElement("""{"country":"China","state":"甲省","city":"甲市","district":"甲区","city_id":"1234"}""").jsonObject
+        assertEquals("甲区 · 甲市 · 甲省 · China", photoPlaceLabel(row).full)
+        assertEquals("China", photoPlaceLabel(Json.parseToJsonElement("""{"state":"","city":null,"country":"China"}""").jsonObject).full)
+    }
+
+    @Test fun placeFilterShowsCityFirstAndUsesItsOwnIdNotTheCountryId() {
+        val opts=quickChoices(Json.parseToJsonElement("""{"geocoding":[{"id":7,"name":"China","children":[
+            {"id":8,"name":"甲省","children":[{"id":9,"name":"甲市"}]}]}]}""").jsonObject).getValue("geocoding")
+        assertEquals(listOf("China","甲省 · China","甲市 · 甲省 · China"),opts.map { it.title })
+        assertEquals(listOf("7","8","9"),opts.map { it.value.toString() })
     }
 
     @Test fun noResultsMalformedResponsesAndPermissionDeniedAreDistinct() {

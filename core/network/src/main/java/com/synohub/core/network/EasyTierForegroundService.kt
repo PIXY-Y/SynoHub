@@ -19,12 +19,6 @@ class EasyTierForegroundService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return START_NOT_STICKY
-        }
-
         ensureChannel()
         val notification = buildNotification()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -36,7 +30,8 @@ class EasyTierForegroundService : Service() {
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
-        return START_STICKY
+        gate.promoted { stopSelfResult(startId) }
+        return START_NOT_STICKY // An orphan notification must not be restarted without a tunnel.
     }
 
     private fun ensureChannel() {
@@ -44,10 +39,10 @@ class EasyTierForegroundService : Service() {
         if (manager.getNotificationChannel(CHANNEL_ID) != null) return
         val channel = NotificationChannel(
             CHANNEL_ID,
-            "EasyTier P2P 通道",
+            networkText("EasyTier P2P 通道", "EasyTier P2P tunnel"),
             NotificationManager.IMPORTANCE_LOW
         ).apply {
-            description = "保持远程直连 NAS 的 P2P 隧道活跃"
+            description = networkText("保持远程直连 NAS 的 P2P 隧道活跃", "Keeps the remote P2P tunnel to your NAS active")
             setShowBadge(false)
         }
         manager.createNotificationChannel(channel)
@@ -63,7 +58,7 @@ class EasyTierForegroundService : Service() {
         )
         return Notification.Builder(this, CHANNEL_ID)
             .setContentTitle("SynoHub · EasyTier P2P")
-            .setContentText("无 TUN 直连隧道运行中")
+            .setContentText(networkText("无 TUN 直连隧道运行中", "Direct tunnel running (no TUN)"))
             .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
             .setOngoing(true)
             .setContentIntent(contentIntent)
@@ -73,17 +68,14 @@ class EasyTierForegroundService : Service() {
     companion object {
         private const val CHANNEL_ID = "synohub_easytier"
         private const val NOTIFICATION_ID = 1001
-        private const val ACTION_STOP = "com.synohub.action.STOP_EASYTIER"
+        private val gate = TunnelForegroundGate()
 
         fun start(context: Context) {
-            val intent = Intent(context, EasyTierForegroundService::class.java)
-            context.startForegroundService(intent)
+            gate.start { context.startForegroundService(Intent(context, EasyTierForegroundService::class.java)) }
         }
 
         fun stop(context: Context) {
-            val intent = Intent(context, EasyTierForegroundService::class.java)
-                .setAction(ACTION_STOP)
-            context.stopService(intent)
+            gate.stop { context.stopService(Intent(context, EasyTierForegroundService::class.java)) }
         }
     }
 }

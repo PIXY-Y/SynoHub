@@ -7,23 +7,19 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.synohub.core.dsm.DsmClient
 import com.synohub.core.dsm.TransferManager
+import com.synohub.core.dsm.bi
+import kotlinx.serialization.json.*
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
-enum class PickerMode(val label: String) {
-    MOVE("移动"),
-    COPY("复制")
+enum class PickerMode(private val zh: String, private val en: String) {
+    MOVE("移动", "Move"),
+    COPY("复制", "Copy");
+    val label get() = bi(zh, en)
 }
-
-data class PendingUploadConflict(
-    val uri: Uri,
-    val destPath: String,
-    val fileName: String,
-    val mime: String,
-    val size: Long
-)
 
 data class PendingCopyMoveConflict(
     val mode: PickerMode,
@@ -39,16 +35,19 @@ data class FilesUiState(
     val isGridView: Boolean = false,
     val searchQuery: String = "",
     val isSearching: Boolean = false,
+    val searchedFolders: Int = 0,
+    val skippedFolders: Int = 0,
     val selectedPaths: Set<String> = emptySet(),
     val pickerMode: PickerMode? = null,
     val pickerPath: String = "",
     val pickerFolders: List<NasFileItem> = emptyList(),
     val isPickerLoading: Boolean = false,
-    val pendingUploadConflict: PendingUploadConflict? = null,
     val pendingCopyMoveConflict: PendingCopyMoveConflict? = null,
     val previewTextItem: NasFileItem? = null,
     val previewTextContent: String? = null,
     val isLoadingPreview: Boolean = false,
+    val archiveBusy: Boolean = false,
+    val deleteBusy: Boolean = false,
     val message: String? = null,
     val error: String? = null
 ) {
@@ -64,13 +63,32 @@ class FilesViewModel(
     val uiState: StateFlow<FilesUiState> = _uiState.asStateFlow()
     val dsmClient: DsmClient get() = repository.client
 
+    private var listingJob: kotlinx.coroutines.Job? = null
+
     init {
         loadPath("")
+        val account = repository.client.sessionManager.gatewayAccountScope()
+        viewModelScope.launch {
+            transferManager.confirmedUploads.collect { upload ->
+                if (upload.account != account || upload.account != repository.client.sessionManager.gatewayAccountScope()) return@collect
+                val state = _uiState.value
+                val folder = upload.directory.trimEnd('/')
+                val current = state.currentPath.trimEnd('/')
+                if (state.isSearching && (folder == current || folder.startsWith("$current/"))) {
+                    search(state.searchQuery, keepView = true)
+                } else if (!state.isSearching && folder == current) {
+                    listPath(state.currentPath, keepView = true)
+                }
+            }
+        }
     }
 
-    fun loadPath(path: String) {
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(
+    fun loadPath(path: String) = listPath(path, keepView = false)
+
+    private fun listPath(path: String, keepView: Boolean) {
+        listingJob?.cancel()
+        listingJob = viewModelScope.launch {
+            if (!keepView) _uiState.value = _uiState.value.copy(
                 currentPath = path,
                 isLoading = true,
                 isSearching = false,
@@ -84,11 +102,11 @@ class FilesViewModel(
                 } else {
                     repository.listFolder(path)
                 }
-                _uiState.value = _uiState.value.copy(items = list, isLoading = false)
-            } catch (e: Exception) {
+                _uiState.value = _uiState.value.copy(items = list, isLoading = false, error = null)
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                 _uiState.value = _uiState.value.copy(
                     isLoading = false,
-                    error = e.message ?: "读取目录失败"
+                    error = e.message ?: bi("读取目录失败", "Could not read the folder")
                 )
             }
         }
@@ -104,6 +122,7 @@ class FilesViewModel(
             return true
         }
         val current = _uiState.value.currentPath
+        if (_uiState.value.isSearching) { loadPath(current); return true }
         if (current.isBlank()) return false
         val parent = current.substringBeforeLast('/', "")
         loadPath(if (parent.count { it == '/' } == 0) "" else parent)
@@ -111,7 +130,8 @@ class FilesViewModel(
     }
 
     fun refresh() {
-        loadPath(_uiState.value.currentPath)
+        val st = _uiState.value
+        if (st.isSearching) search(st.searchQuery) else loadPath(st.currentPath)
     }
 
     fun toggleSelection(path: String) {
@@ -171,7 +191,7 @@ class FilesViewModel(
             } catch (e: Exception) {
                 _uiState.value = _uiState.value.copy(
                     isPickerLoading = false,
-                    error = e.message ?: "读取目标目录失败"
+                    error = e.message ?: bi("读取目标目录失败", "Could not read the destination")
                 )
             }
         }
@@ -192,7 +212,7 @@ class FilesViewModel(
                 repository.createFolder(parent, name.trim())
                 loadPickerPath(parent)
             } catch (e: Exception) {
-                _uiState.value = _uiState.value.copy(error = e.message ?: "新建文件夹失败")
+                _uiState.value = _uiState.value.copy(error = e.message ?: bi("新建文件夹失败", "Could not create the folder"))
             }
         }
     }
@@ -230,7 +250,7 @@ class FilesViewModel(
             } catch (e: Exception) {
                 _uiState.value = _uiState.value.copy(
                     isLoading = false,
-                    error = e.message ?: "${mode.label}失败"
+                    error = e.message ?: bi("${mode.label}失败", "${mode.label} failed")
                 )
             }
         }
@@ -256,7 +276,7 @@ class FilesViewModel(
             } catch (e: Exception) {
                 _uiState.value = _uiState.value.copy(
                     isLoading = false,
-                    error = e.message ?: "${conflict.mode.label}失败"
+                    error = e.message ?: bi("${conflict.mode.label}失败", "${conflict.mode.label} failed")
                 )
             }
         }
@@ -281,28 +301,99 @@ class FilesViewModel(
         )
         _uiState.value = _uiState.value.copy(
             selectedPaths = emptySet(),
-            message = "已${mode.label} ${paths.size} 项到 $destPath"
+            message = bi("已${mode.label} ${paths.size} 项到 $destPath", "${mode.label} complete: ${paths.size} items → $destPath")
         )
         loadPath(refreshPath)
     }
 
-    fun deleteSelected() {
-        val paths = _uiState.value.selectedPaths.toList()
-        if (paths.isEmpty()) return
+    private var recycleReady: Pair<String, String>? = null
+
+    fun recycleFiles(paths: List<String>, origin: String, owner: String) = removeFiles(paths) {
+        val api = NasDriveControl(dsmClient, owner, origin, PackageControlEndpoint.RECYCLE)
+        if (recycleReady != (owner to origin)) {
+            check(api.call("list").jsonObject["central_storage"]?.jsonPrimitive?.booleanOrNull == true) {
+                bi("请在工作台安装或更新回收站套件。","Install or update the recycle package in Workspace.")
+            }
+            recycleReady = owner to origin
+        }
+        var moved = 0
+        var reason: String? = null
+        for (batch in paths.chunked(150)) {
+            val rows = api.call("trash", buildJsonObject { put("paths", JsonArray(batch.map(::JsonPrimitive))) })
+                .jsonObject.getValue("items").jsonArray.map { it.jsonObject }
+            val done = batch.toSet() - remainingRecyclePaths(batch, rows).toSet()
+            forgetRemoved(done)
+            dsmClient.notifyLibraryFilesChanged(owner, done)
+            moved += done.size
+            if (reason == null) reason = rows.firstOrNull { it["ok"]?.jsonPrimitive?.booleanOrNull != true }
+                ?.get("error")?.jsonPrimitive?.contentOrNull
+        }
+        val remaining = paths.size - moved
+        if (remaining == 0) bi("已移入回收站 $moved 项","Moved $moved items to the recycle bin")
+        else bi("已移入 $moved 项，$remaining 项未移入","Moved $moved items; $remaining not moved") +
+            reason?.let { "：$it" }.orEmpty()
+    }
+
+    fun deleteFiles(paths: List<String>) = removeFiles(paths) {
+        val owner = dsmClient.sessionManager.gatewayAccountScope()
+        repository.deleteMultiple(paths)
+        forgetRemoved(paths.toSet())
+        dsmClient.notifyLibraryFilesChanged(owner, paths.toSet())
+        bi("已删除 ${paths.size} 项","Deleted ${paths.size} items")
+    }
+
+    private fun forgetRemoved(removed: Set<String>) {
+        if (removed.isEmpty()) return
+        fun removedPath(path: String) = path in removed || removed.any { path.startsWith("$it/") }
+        val state = _uiState.value
+        _uiState.value = state.copy(items = state.items.filterNot { removedPath(it.path) },
+            selectedPaths = state.selectedPaths.filterNot(::removedPath).toSet())
+    }
+
+    private fun removeFiles(paths: List<String>, action: suspend () -> String) {
+        if (_uiState.value.deleteBusy || paths.isEmpty() || paths.any { it.trim('/').indexOf('/') < 0 }) return
+        _uiState.value = _uiState.value.copy(deleteBusy = true, error = null, message = null)
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isLoading = true, error = null)
             try {
-                repository.deleteMultiple(paths)
-                _uiState.value = _uiState.value.copy(
-                    selectedPaths = emptySet(),
-                    message = "已删除 ${paths.size} 项"
-                )
-                refresh()
+                val result = action()
+                _uiState.value = _uiState.value.copy(message = result)
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { _uiState.value = _uiState.value.copy(error = e.message ?: bi("删除失败","Delete failed")) }
+            finally { _uiState.value = _uiState.value.copy(deleteBusy = false) }
+        }
+    }
+
+    internal fun archiveSelected(stem: String, format: ArchiveFormat, password: String) {
+        val state = _uiState.value
+        if (state.archiveBusy || state.currentPath.isBlank() || state.selectedPaths.isEmpty()) return
+        val parent = state.currentPath
+        val filename = archiveName(stem, format) ?: return
+        val center = transferManager.operations
+        val op = center.begin(com.synohub.core.dsm.OperationSource.ARCHIVE, filename, com.synohub.core.dsm.bi("正在提交到群晖", "Submitting to NAS"))
+        _uiState.value = state.copy(archiveBusy = true, error = null, message = null)
+        viewModelScope.launch {
+            var submitted = false
+            try {
+                val task = repository.startArchive(state.selectedPaths.toList(), parent, stem, format, password)
+                submitted = true
+                val compressing = com.synohub.core.dsm.bi("群晖后台压缩中", "Compressing on NAS")
+                center.report(op, compressing)
+                if (_uiState.value.currentPath == parent && _uiState.value.selectedPaths == state.selectedPaths) clearSelection()
+                repository.awaitArchive(task) { progress -> center.report(op, compressing, progress) }
+                center.complete(op, com.synohub.core.dsm.bi("已创建", "Created") + " " + filename)
+                _uiState.value = _uiState.value.copy(message = bi("已创建 ${archiveName(stem, format)}", "Created ${archiveName(stem, format)}"))
+                if (_uiState.value.currentPath == parent && !_uiState.value.isSelectionMode) refresh()
+            } catch (e: CancellationException) {
+                if (submitted) center.unconfirmed(op, com.synohub.core.dsm.bi("已停止查询，请在群晖查看任务结果", "Monitoring stopped; check the NAS for the result"))
+                else center.unconfirmed(op, com.synohub.core.dsm.bi("提交中断，结果未确认", "Submission interrupted; outcome unknown"))
+                throw e
             } catch (e: Exception) {
-                _uiState.value = _uiState.value.copy(
-                    isLoading = false,
-                    error = e.message ?: "批量删除失败"
-                )
+                val pollingInterrupted = submitted && (e is java.io.IOException || e is com.synohub.core.dsm.DsmException && e.code !in 1300..1301)
+                val reason = if (pollingInterrupted) bi("已提交到群晖，进度查询中断；请查看 File Station 后台任务", "Submitted to DSM. Progress updates stopped; check File Station background tasks.") else e.message ?: bi("创建压缩包失败", "Could not create the archive")
+                if (pollingInterrupted) center.unconfirmed(op, reason) else center.fail(op, reason)
+                _uiState.value = _uiState.value.copy(error = reason)
+            } finally {
+                _uiState.value = _uiState.value.copy(archiveBusy = false)
             }
         }
     }
@@ -315,13 +406,13 @@ class FilesViewModel(
             expectedSize = item.sizeBytes,
             subfolder = "SynoHub"
         )
-        _uiState.value = _uiState.value.copy(message = "已加入传输队列: ${item.name}")
+        _uiState.value = _uiState.value.copy(message = bi("已加入传输队列: ${item.name}", "Queued: ${item.name}"))
     }
 
     fun downloadSelected(baseUrl: String) {
         val files = _uiState.value.items.filter { it.path in _uiState.value.selectedPaths && !it.isDir }
         if (files.isEmpty()) {
-            _uiState.value = _uiState.value.copy(message = "请选择非文件夹文件进行下载")
+            _uiState.value = _uiState.value.copy(message = bi("请选择非文件夹文件进行下载", "Select files rather than folders to download"))
             return
         }
         files.forEach { file ->
@@ -334,33 +425,28 @@ class FilesViewModel(
         }
         _uiState.value = _uiState.value.copy(
             selectedPaths = emptySet(),
-            message = "已加入传输队列（共 ${files.size} 项）"
+            message = bi("已加入传输队列（共 ${files.size} 项）", "${files.size} items queued")
         )
     }
 
-    fun search(query: String) {
-        val trimmed = query.trim()
+    fun search(query: String) = search(query, keepView = false)
+
+    private fun search(query: String, keepView: Boolean) {
+        val term = query.trim()
         val path = _uiState.value.currentPath
-        if (trimmed.isEmpty() || path.isBlank()) {
-            loadPath(path)
-            return
-        }
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(
-                searchQuery = trimmed,
-                isSearching = true,
-                isLoading = true,
-                error = null
-            )
+        if (term.isEmpty()) { loadPath(path); return }
+        listingJob?.cancel()
+        listingJob = viewModelScope.launch {
+            if (!keepView) _uiState.value = _uiState.value.copy(searchQuery=term,isSearching=true,isLoading=true,searchedFolders=0,skippedFolders=0,
+                items=emptyList(),selectedPaths=emptySet(),error=null)
             try {
-                val results = repository.search(path, trimmed)
-                _uiState.value = _uiState.value.copy(items = results, isLoading = false)
-            } catch (e: Exception) {
-                _uiState.value = _uiState.value.copy(
-                    isLoading = false,
-                    error = e.message ?: "搜索失败"
-                )
-            }
+                val results=repository.search(path,term) { hits,folders,skipped ->
+                    val state = _uiState.value
+                    _uiState.value = state.copy(items=if (keepView) state.items else hits,searchedFolders=folders,skippedFolders=skipped)
+                }
+                _uiState.value = _uiState.value.copy(items=results,isLoading=false,error=null)
+            } catch(e:kotlinx.coroutines.CancellationException) {throw e}
+            catch(e:Exception) {_uiState.value=_uiState.value.copy(isLoading=false,error=e.localizedMessage?:bi("搜索失败", "Search failed"))}
         }
     }
 
@@ -372,7 +458,7 @@ class FilesViewModel(
                 repository.createFolder(parent, name.trim())
                 loadPath(parent)
             } catch (e: Exception) {
-                _uiState.value = _uiState.value.copy(error = e.message ?: "新建文件夹失败")
+                _uiState.value = _uiState.value.copy(error = e.message ?: bi("新建文件夹失败", "Could not create the folder"))
             }
         }
     }
@@ -384,18 +470,7 @@ class FilesViewModel(
                 repository.rename(item.path, newName.trim())
                 refresh()
             } catch (e: Exception) {
-                _uiState.value = _uiState.value.copy(error = e.message ?: "重命名失败")
-            }
-        }
-    }
-
-    fun deleteItem(item: NasFileItem) {
-        viewModelScope.launch {
-            try {
-                repository.delete(item.path)
-                refresh()
-            } catch (e: Exception) {
-                _uiState.value = _uiState.value.copy(error = e.message ?: "删除失败")
+                _uiState.value = _uiState.value.copy(error = e.message ?: bi("重命名失败", "Rename failed"))
             }
         }
     }
@@ -403,7 +478,7 @@ class FilesViewModel(
     fun uploadUri(context: Context, uri: Uri) {
         val destPath = _uiState.value.currentPath
         if (destPath.isBlank()) {
-            _uiState.value = _uiState.value.copy(error = "请先进入一个共享文件夹再上传")
+            _uiState.value = _uiState.value.copy(error = bi("请先进入一个共享文件夹再上传", "Open a shared folder before uploading"))
             return
         }
         val resolver = context.contentResolver
@@ -423,82 +498,15 @@ class FilesViewModel(
             }.getOrDefault(-1L)
         }
         val mime = resolver.getType(uri) ?: "application/octet-stream"
-        val hasCollision = _uiState.value.items.any { it.name.equals(fileName, ignoreCase = true) }
-        if (hasCollision) {
-            _uiState.value = _uiState.value.copy(
-                pendingUploadConflict = PendingUploadConflict(
-                    uri = uri,
-                    destPath = destPath,
-                    fileName = fileName,
-                    mime = mime,
-                    size = size
-                )
-            )
-            return
-        }
-        enqueueUploadInternal(context, uri, destPath, fileName, mime, size, overwrite = false)
-    }
-
-    fun resolveUploadConflict(context: Context, overwrite: Boolean) {
-        val conflict = _uiState.value.pendingUploadConflict ?: return
-        _uiState.value = _uiState.value.copy(pendingUploadConflict = null)
-        val finalName = if (overwrite) {
-            conflict.fileName
-        } else {
-            val existingNames = _uiState.value.items.map { it.name.lowercase() }.toSet()
-            uniqueFileName(conflict.fileName, existingNames)
-        }
-        enqueueUploadInternal(
-            context = context,
-            uri = conflict.uri,
-            destPath = conflict.destPath,
-            fileName = finalName,
-            mime = conflict.mime,
-            size = conflict.size,
-            overwrite = overwrite
-        )
-    }
-
-    fun dismissUploadConflict() {
-        _uiState.value = _uiState.value.copy(pendingUploadConflict = null)
-    }
-
-    private fun enqueueUploadInternal(
-        context: Context,
-        uri: Uri,
-        destPath: String,
-        fileName: String,
-        mime: String,
-        size: Long,
-        overwrite: Boolean
-    ) {
         val appContext = context.applicationContext
         transferManager.enqueueUpload(
             destFolderPath = destPath,
             fileName = fileName,
             mimeType = mime,
             contentLength = size,
-            overwrite = overwrite,
-            openStream = { appContext.contentResolver.openInputStream(uri) ?: error("无法读取选中的文件") },
-            onCompleted = {
-                if (_uiState.value.currentPath == destPath) {
-                    loadPath(destPath)
-                }
-            }
+            openStream = { appContext.contentResolver.openInputStream(uri) ?: error(bi("无法读取选中的文件", "Could not read the selected file")) }
         )
-        _uiState.value = _uiState.value.copy(message = "已加入上传队列: $fileName")
-    }
-
-    private fun uniqueFileName(original: String, existingLower: Set<String>): String {
-        val dot = original.lastIndexOf('.')
-        val base = if (dot > 0) original.substring(0, dot) else original
-        val ext = if (dot > 0) original.substring(dot) else ""
-        var idx = 1
-        while (true) {
-            val candidate = "$base ($idx)$ext"
-            if (candidate.lowercase() !in existingLower) return candidate
-            idx++
-        }
+        _uiState.value = _uiState.value.copy(message = bi("已加入上传队列: $fileName", "Upload queued: $fileName"))
     }
 
     fun streamUrl(item: NasFileItem, baseUrl: String): String = repository.buildStreamUrl(item.path, baseUrl)
@@ -523,7 +531,7 @@ class FilesViewModel(
                 _uiState.value = _uiState.value.copy(
                     previewTextItem = null,
                     isLoadingPreview = false,
-                    error = e.message ?: "读取文件预览失败"
+                    error = e.message ?: bi("读取文件预览失败", "Could not load the file preview")
                 )
             }
         }

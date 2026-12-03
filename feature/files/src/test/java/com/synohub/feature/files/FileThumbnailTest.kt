@@ -33,8 +33,9 @@ class FileThumbnailTest {
             assertEquals(654L,video.sizeBytes)
             assertEquals("321",video.revision)
             assertEquals(if (hasThumb) "SYNO.FileStation.Thumb" else null,video.serverThumbnail?.toHttpUrl()?.queryParameter("api"))
-            val image = (repo.thumbnailModel(item.copy(name="夜景.jpg",path="/films/夜景.jpg"),"medium",base) as String).toHttpUrl()
-            assertEquals(if (hasThumb) "SYNO.FileStation.Thumb" else "SYNO.FileStation.Download",image.queryParameter("api"))
+            val image = repo.thumbnailModel(item.copy(name="夜景.webp",path="/films/夜景.webp"),"medium",base) as com.synohub.core.player.PhotoThumbnailModel
+            assertEquals(if (hasThumb) "SYNO.FileStation.Thumb" else null,image.serverThumbnail?.toHttpUrl()?.queryParameter("api"))
+            assertEquals("/films/夜景.webp",image.originalUrl.toHttpUrl().queryParameter("path"))
         }
     }
 }

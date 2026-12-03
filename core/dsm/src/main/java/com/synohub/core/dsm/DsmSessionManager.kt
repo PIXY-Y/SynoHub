@@ -3,6 +3,8 @@ package com.synohub.core.dsm
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -13,6 +15,7 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.FormBody
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
@@ -23,7 +26,8 @@ class DsmSessionManager(
     private val profileRepository: ProfileRepository,
     private val apiRegistry: DsmApiRegistry,
     private val baseUrlProvider: () -> String,
-    private val httpClientProvider: () -> OkHttpClient
+    private val httpClientProvider: () -> OkHttpClient,
+    private val activeLanRoute: () -> Boolean = { false }
 ) {
     private val mutex = Mutex()
     private val json = Json { ignoreUnknownKeys = true }
@@ -31,13 +35,36 @@ class DsmSessionManager(
     private val _sid = MutableStateFlow<String?>(null)
     val sid: StateFlow<String?> = _sid.asStateFlow()
 
-    suspend fun ensureApiRegistry() = withContext(Dispatchers.IO) {
-        if (apiRegistry.isPopulated()) return@withContext
+    val packageWizardAccount = profileRepository.profileFlow.map { it?.username.orEmpty() }.distinctUntilChanged()
+
+    private fun packageLanIdentity(p: ServerProfile?): PackageLanIdentity? {
+        if (p == null) return null
+        if (!activeLanRoute() || sid.value == null || !p.hasCredentials()) return null
+        val route = runCatching { baseUrlProvider().toHttpUrlOrNull() }.getOrNull() ?: return null
+        if (!route.host.equals(p.lanHost.trim(),true) || route.port != p.lanPort) return null
+        return PackageLanIdentity(p.lanHost.trim(), p.username)
+    }
+    fun gatewayAccountScope():String? = profileRepository.load()?.storageNamespace()
+    fun packageLanIdentity(): PackageLanIdentity? = packageLanIdentity(profileRepository.load())
+
+    /** Used only after SSH has verified the administrator-confirmed NAS host key. */
+    fun <T> withPackagePassword(expected: PackageLanIdentity, use: (String) -> T): T {
+        val profile = profileRepository.load()
+        check(packageLanIdentity(profile) == expected && profile != null) { "DSM account or LAN route changed" }
+        return use(profile.password)
+    }
+
+    /** Certificate pin already approved for this DSM profile (never learn a new pin in the wizard). */
+    fun packageWizardTlsPin(): String? = profileRepository.load()?.takeIf { it.trustSelfSigned }
+        ?.pinnedCertSha256?.takeIf { it.isNotBlank() }
+
+    suspend fun ensureApiRegistry(force: Boolean = false) = withContext(Dispatchers.IO) {
+        if (!force && apiRegistry.isPopulated()) return@withContext
         val url = "${baseUrlProvider()}/webapi/query.cgi?api=SYNO.API.Info&version=1&method=query&query=all"
         val request = Request.Builder().url(url).get().build()
         httpClientProvider().newCall(request).execute().use { resp ->
-            check(resp.isSuccessful) { "获取 SYNO.API.Info 失败: HTTP ${resp.code}" }
-            val body = resp.body?.string() ?: error("SYNO.API.Info 响应为空")
+            check(resp.isSuccessful) { bi("获取 SYNO.API.Info 失败: HTTP ${resp.code}", "Could not fetch SYNO.API.Info: HTTP ${resp.code}") }
+            val body = resp.body?.string() ?: error(bi("SYNO.API.Info 响应为空", "SYNO.API.Info returned an empty response"))
             apiRegistry.loadFromJson(body)
         }
     }
@@ -127,15 +154,15 @@ class DsmSessionManager(
 
         return withContext(Dispatchers.IO) {
             httpClientProvider().newCall(request).execute().use { resp ->
-                check(resp.isSuccessful) { "登录请求失败: HTTP ${resp.code}" }
-                val raw = resp.body?.string() ?: error("登录响应为空")
+                check(resp.isSuccessful) { bi("登录请求失败: HTTP ${resp.code}", "Sign-in request failed: HTTP ${resp.code}") }
+                val raw = resp.body?.string() ?: error(bi("登录响应为空", "Sign-in returned an empty response"))
                 val root = json.parseToJsonElement(raw).jsonObject
                 if (root["success"]?.jsonPrimitive?.booleanOrNull != true) {
                     val code = root["error"]?.jsonObject?.get("code")?.jsonPrimitive?.intOrNull ?: 100
                     throw DsmException.fromCode(code, authEndpoint.api)
                 }
                 val data = root["data"]!!.jsonObject
-                val sidValue = data["sid"]?.jsonPrimitive?.content ?: error("登录响应缺少 sid")
+                val sidValue = data["sid"]?.jsonPrimitive?.content ?: error(bi("登录响应缺少 sid", "The sign-in response has no session ID"))
                 val didValue = data["did"]?.jsonPrimitive?.content
                 sidValue to didValue
             }
@@ -144,7 +171,7 @@ class DsmSessionManager(
 
     suspend fun refreshSession(): String = mutex.withLock {
         val profile = profileRepository.load()
-            ?: throw IllegalStateException("没有已保存的登录信息")
+            ?: throw IllegalStateException(bi("没有已保存的登录信息", "No saved sign-in details"))
         val authEndpoint = apiRegistry.resolve("SYNO.API.Auth", preferredMaxVersion = 7)
             ?: ResolvedEndpoint("SYNO.API.Auth", "entry.cgi", 3)
 
@@ -168,8 +195,8 @@ class DsmSessionManager(
 
         val refreshedSid = withContext(Dispatchers.IO) {
             httpClientProvider().newCall(request).execute().use { resp ->
-                check(resp.isSuccessful) { "刷新会话失败: HTTP ${resp.code}" }
-                val raw = resp.body?.string() ?: error("刷新会话响应为空")
+                check(resp.isSuccessful) { bi("刷新会话失败: HTTP ${resp.code}", "Session refresh failed: HTTP ${resp.code}") }
+                val raw = resp.body?.string() ?: error(bi("刷新会话响应为空", "Session refresh returned an empty response"))
                 val root = json.parseToJsonElement(raw).jsonObject
                 if (root["success"]?.jsonPrimitive?.booleanOrNull != true) {
                     val code = root["error"]?.jsonObject?.get("code")?.jsonPrimitive?.intOrNull ?: 100
@@ -203,3 +230,5 @@ class DsmSessionManager(
         const val SESSION_NAME = "SynoHub"
     }
 }
+
+data class PackageLanIdentity(val host: String, val account: String)

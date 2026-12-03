@@ -1,4 +1,4 @@
-"""Build an offline-installable DSM 7.2+ x86_64 SPK; Python 3.9+ stdlib only.
+"""Build an offline-installable DSM 7.2+ x86_64 SPK; Python 3.9+ and Go (stdlib only).
 
 Run on the build machine, never on the NAS. Optional --cache is an external
 download cache; hashes are checked even when files already exist.
@@ -6,6 +6,7 @@ download cache; hashes are checked even when files already exist.
 import argparse
 import gzip
 import hashlib
+import importlib.util
 import io
 import json
 from pathlib import Path
@@ -13,6 +14,8 @@ import shutil
 import struct
 import tarfile
 import tempfile
+import os
+import subprocess
 import urllib.request
 import zipfile
 import zlib
@@ -22,7 +25,7 @@ ET = "v2.6.4"
 REV = "8428a89d2dabc94c97d370ec607c6ca142473626"
 ZIP = "easytier-linux-x86_64-v2.6.4.zip"
 SOURCE = "EasyTier-v2.6.4-source.tar.gz"
-SPK = "SynoHubConnect-x86_64-0.1.0-2.spk"
+SPK = "SynoHubConnect-0.1.0-4-x86_64.spk"
 INPUTS = {
     ZIP: ("https://github.com/EasyTier/EasyTier/releases/download/" + ET + "/" + ZIP,
           "61b659eaedba658fa66fe47d17e1426cdd77e5d02fa15fed447bb4357c09dfd6"),
@@ -59,6 +62,15 @@ def archive(files):
             tf.addfile(info, io.BytesIO(bits))
     return out.getvalue()
 
+def package_archive(files):
+    """Validate the final SPK, not its inner payload, before any builder writes it."""
+    spec = importlib.util.spec_from_file_location("synohub_layout", ROOT.parent / "layout" / "verify_package_layout.py")
+    layout = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(layout)
+    data = archive(files)
+    layout.packaged_spk(io.BytesIO(data), "SPK build", layout.source_packages(ROOT.parent))
+    return data
+
 def icon(n):
     # The same two-bay NAS motif as the Android launcher, generated at DSM sizes.
     def chunk(kind, payload):
@@ -80,12 +92,17 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cache",type=Path,default=Path.home()/".cache"/"synohub-spk")
     parser.add_argument("--out",type=Path,default=ROOT.parents[1]/"releases"/"synology")
+    parser.add_argument("--go",default="go")
     parser.add_argument("--apk",type=Path,help="also stage this Android APK and include it in SHA256SUMS")
     args=parser.parse_args()
     args.cache.mkdir(parents=True,exist_ok=True)
     args.out.mkdir(parents=True,exist_ok=True)
     source=fetch(args.cache,SOURCE)
     payload={}
+    with tempfile.TemporaryDirectory() as tmp:
+        exe=Path(tmp)/"pair-service"
+        subprocess.run([args.go,"build","-trimpath","-buildvcs=false","-ldflags=-s -w -buildid=","-o",str(exe),"pair.go"],cwd=ROOT/"control",env={**os.environ, "GOOS":"linux", "GOARCH":"amd64", "CGO_ENABLED":"0"},check=True)
+        payload["bin/pair-service"]=(exe.read_bytes(),0o755)
     with zipfile.ZipFile(fetch(args.cache,ZIP)) as z:
         for bin_name in ("easytier-core","easytier-cli"):
             blob=z.read("easytier-linux-x86_64/"+bin_name)
@@ -98,7 +115,7 @@ def main():
         if not p.is_file(): raise FileNotFoundError(rel)
         payload[rel]=(read(p),0o755 if rel.endswith((".cgi",".sh")) else 0o644)
     for rel in ("bin/init-config.sh","licenses/SynoHub-LICENSE.txt","licenses/THIRD-PARTY.txt","licenses/EasyTier-LICENSE.txt",
-                "licenses/GPL-3.0.txt","ui/config","ui/index.html","ui/pairing.cgi"):
+                "licenses/GPL-3.0.txt","ui/config","ui/index.html","ui/pairing.cgi","ui/app-pair.cgi"):
         required(rel)
     if payload["licenses/SynoHub-LICENSE.txt"][0] != read(ROOT.parents[1]/"LICENSE"):
         raise ValueError("Sync package/licenses/SynoHub-LICENSE.txt with repository LICENSE")
@@ -119,7 +136,7 @@ def main():
         f=ROOT/"scripts"/name
         if name in ("postinst","start-stop-status") and not f.is_file(): raise FileNotFoundError(name)
         outer["scripts/"+name]=(read(f) if f.is_file() else b"#!/bin/sh\nexit 0\n",0o755)
-    (args.out/SPK).write_bytes(archive(outer))
+    (args.out/SPK).write_bytes(package_archive(outer))
     if source.resolve() != (args.out/SOURCE).resolve(): shutil.copyfile(source,args.out/SOURCE)
     assets=[SPK,SOURCE]
     if args.apk:

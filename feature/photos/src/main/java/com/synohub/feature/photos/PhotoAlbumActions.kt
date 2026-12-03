@@ -46,10 +46,13 @@ internal fun albumCall(edit: AlbumAction): AlbumCall {
 internal suspend fun PhotosRepository.changeAlbum(action: AlbumAction) {
     val call = albumCall(action)
     val result = client.post(call.api, 1, call.method, call.params)
-    check(result.arr("error_list").isNullOrEmpty()) { "部分项目未更新，请刷新相册后核对" }
+    check(result.arr("error_list").isNullOrEmpty()) { bi("部分项目未更新，请刷新相册后核对", "Some items were not updated. Refresh the album to check.") }
 }
 
-internal enum class RuleMedia(val label: String) { ALL("全部"), PHOTO("照片"), VIDEO("视频") }
+internal enum class RuleMedia(private val zh: String, private val en: String) { ALL("全部", "All"), PHOTO("照片", "Photos"), VIDEO("视频", "Videos");
+
+    val label: String get() = bi(zh, en)
+}
 internal data class AlbumRules(
     val media: RuleMedia = RuleMedia.ALL, val favorite: Boolean = false, val keywords: String = "",
     val matchAllWords: Boolean = false, val ratings: Set<Int> = emptySet()
@@ -62,7 +65,7 @@ private val advancedKeys = readOnlyIdFilters + directFilters
 internal fun albumTimeRange(start: String, end: String): JsonObject? {
     val from = start.trim().takeIf { it.isNotEmpty() }?.let(LocalDate::parse)
     val to = end.trim().takeIf { it.isNotEmpty() }?.let(LocalDate::parse)
-    require(from == null || to == null || !from.isAfter(to)) { "开始日期晚于结束日期" }
+    require(from == null || to == null || !from.isAfter(to)) { bi("开始日期晚于结束日期", "The start date is later than the end date.") }
     if (from == null && to == null) return null
     return buildJsonObject {
         from?.let { put("start_time", it.atStartOfDay().toEpochSecond(ZoneOffset.UTC)) }
@@ -83,13 +86,13 @@ internal fun normalizedAlbumCondition(raw: JsonObject): JsonObject = buildJsonOb
     for ((key, value) in raw) {
         when {
             key in readOnlyIdFilters -> {
-                val array = value as? JsonArray ?: error("无法识别已有筛选：$key")
+                val array = value as? JsonArray ?: error(bi("无法识别已有筛选：$key", "Unrecognized existing filter: $key"))
                 put(key, JsonArray(array.map { entry ->
-                    if (entry is JsonObject) entry["id"] ?: error("已有筛选缺少编号：$key") else entry
+                    if (entry is JsonObject) entry["id"] ?: error(bi("已有筛选缺少编号：$key", "Existing filter has no ID: $key")) else entry
                 }))
             }
             key in directFilters || key in setOf("user_id", "item_type", "favorite", "rating", "keyword") || key.endsWith("_policy") -> put(key, value)
-            else -> error("此相册含本机尚未支持的筛选「$key」，现有规则未修改")
+            else -> error(bi("此相册含本机尚未支持的筛选「$key」，现有规则未修改", "This album uses an unsupported filter ($key). The original rule has not been changed."))
         }
     }
 }
@@ -100,7 +103,7 @@ internal fun readAlbumRules(raw: JsonObject): AlbumRules {
         emptySet<Int>(), setOf(0,1,2,3,4,5) -> RuleMedia.ALL
         setOf(-1), setOf(0,2,3,4) -> RuleMedia.PHOTO
         setOf(-2), setOf(1,5) -> RuleMedia.VIDEO
-        else -> error("已有媒体类型须在网页中编辑，现有规则未修改")
+        else -> error(bi("已有媒体类型须在网页中编辑，现有规则未修改", "Edit the existing media type on the web. The original rule has not been changed."))
     }
     return AlbumRules(media, raw.arr("favorite").orEmpty().any { it.jsonPrimitive.booleanOrNull == true },
         raw.arr("keyword").orEmpty().joinToString("\n") { it.jsonPrimitive.content },
@@ -130,9 +133,9 @@ internal suspend fun PhotosRepository.createConditionAlbum(name: String, conditi
 
 private suspend fun PhotosRepository.conditionFor(album: PhotoAlbum): JsonObject {
     val data = client.get(CONDITIONS, 4, "get", mapOf("id" to "[${album.id}]", "additional" to """["condition_object"]"""))
-    val row = data.arr("list")?.singleOrNull() as? JsonObject ?: error("条件相册不存在")
-    check(row.longVal("id") == album.id) { "Photos 返回了不同的相册" }
-    return normalizedAlbumCondition(row.obj("additional")?.obj("condition_object") ?: error("Photos 未返回条件规则"))
+    val row = data.arr("list")?.singleOrNull() as? JsonObject ?: error(bi("条件相册不存在", "Conditional album not found"))
+    check(row.longVal("id") == album.id) { bi("Photos 返回了不同的相册", "Photos returned a different album") }
+    return normalizedAlbumCondition(row.obj("additional")?.obj("condition_object") ?: error(bi("Photos 未返回条件规则", "Photos did not return the album rules")))
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -154,10 +157,10 @@ internal fun SmartAlbumDialog(repo: PhotosRepository, space: PhotoSpace, album: 
             error = null
             val value = if (album != null) repo.conditionFor(album) else {
                 val uid = if (space == PhotoSpace.SHARED) 0L else repo.client.get("SYNO.Foto.UserInfo",1,"me",
-                    mapOf("profile" to "false")).longVal("id").takeIf { it > 0 } ?: error("Photos 未返回当前用户编号")
+                    mapOf("profile" to "false")).longVal("id").takeIf { it > 0 } ?: error(bi("Photos 未返回当前用户编号", "Photos did not return the current user ID"))
                 buildJsonObject { put("user_id", uid) }
             }
-            require(value.longVal("user_id", -1) >= 0) { "Photos 未返回条件来源空间" }
+            require(value.longVal("user_id", -1) >= 0) { bi("Photos 未返回条件来源空间", "Photos did not return the source space") }
             rules = readAlbumRules(value)
             advanced = PhotoFilters(value.filterKeys { it in advancedKeys }.mapValues { it.value.jsonArray.toList() })
             allOf = setOf("person","general_tag").filterTo(mutableSetOf()) { value.str("${it}_policy") == "and" }
@@ -172,19 +175,19 @@ internal fun SmartAlbumDialog(repo: PhotosRepository, space: PhotoSpace, album: 
         var from by remember { mutableStateOf(display("start_time")) }
         var to by remember { mutableStateOf(display("end_time")) }
         var dateError by remember { mutableStateOf<String?>(null) }
-        AlertDialog(onDismissRequest={dates=false}, title={Text("拍摄日期范围")}, text={Column {
-            Text("格式：年-月-日；可留空表示不限。")
-            OutlinedTextField(from,{from=it}, label={Text("开始日期")},singleLine=true)
-            OutlinedTextField(to,{to=it}, label={Text("结束日期")},singleLine=true)
+        AlertDialog(onDismissRequest={dates=false}, title={Text(bi("拍摄日期范围", "Date taken"))}, text={Column {
+            Text(bi("格式：年-月-日；可留空表示不限。", "Use YYYY-MM-DD. Leave a field blank for no limit."))
+            OutlinedTextField(from,{from=it}, label={Text(bi("开始日期", "Start date"))},singleLine=true)
+            OutlinedTextField(to,{to=it}, label={Text(bi("结束日期", "End date"))},singleLine=true)
             dateError?.let { Text(it,color=MaterialTheme.colorScheme.error) }
         }}, confirmButton={TextButton(onClick={
             try {
                 val range = albumTimeRange(from,to)
                 advanced = PhotoFilters(if (range==null) advanced.values-"time" else advanced.values+("time" to listOf(range)))
                 dates=false
-            } catch (e:java.time.format.DateTimeParseException) { dateError="请输入有效日期，例如 2025-08-01" }
+            } catch (e:java.time.format.DateTimeParseException) { dateError=bi("请输入有效日期，例如 2025-08-01", "Enter a date such as 2025-08-01.") }
               catch (e:IllegalArgumentException) { dateError=e.message }
-        }) { Text("应用") }}, dismissButton={TextButton(onClick={dates=false}){Text("取消")}})
+        }) { Text(bi("应用", "Apply")) }}, dismissButton={TextButton(onClick={dates=false}){Text(bi("取消", "Cancel"))}})
         return
     }
     if (showAdvanced && base != null) PhotoFilterDialog(repo,
@@ -192,39 +195,39 @@ internal fun SmartAlbumDialog(repo: PhotosRepository, space: PhotoSpace, album: 
         apply={ choice -> advanced = PhotoFilters(advanced.values.filterKeys { it=="time" } + choice.values); showAdvanced=false },
         close={showAdvanced=false}, keys=advancedKeys-"time")
     if (showAdvanced) return
-    AlertDialog(onDismissRequest = { if (!busy) onDismiss() }, title = { Text(if (album == null) "创建条件相册" else "编辑收录条件") },
+    AlertDialog(onDismissRequest = { if (!busy) onDismiss() }, title = { Text(if (album == null) bi("创建条件相册", "Create conditional album") else bi("编辑收录条件", "Edit album rules")) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 val original = base
                 if (original != null) {
-                    Text("来源：" + if (original.longVal("user_id") == 0L) "共享空间" else "个人空间")
-                    OutlinedButton(onClick={ dates=true }) { Text(if ("time" in advanced.values) "调整拍摄日期范围" else "添加拍摄日期范围") }
-                    OutlinedButton(onClick={ showAdvanced=true }) { Text("人物、地点、相机及文件夹等条件（${(advanced.values-"time").values.sumOf { it.size }}）") }
+                    Text(bi("来源：", "Source:") + if (original.longVal("user_id") == 0L) bi("共享空间", "Shared Space") else bi("个人空间", "Personal Space"))
+                    OutlinedButton(onClick={ dates=true }) { Text(if ("time" in advanced.values) bi("调整拍摄日期范围", "Change date range") else bi("添加拍摄日期范围", "Add date range")) }
+                    OutlinedButton(onClick={ showAdvanced=true }) { Text(bi("人物、地点、相机及文件夹等条件（${(advanced.values-"time").values.sumOf { it.size }}）", "People, places, cameras and folders (${(advanced.values-"time").values.sumOf { it.size }})")) }
                     if (advanced.values.isNotEmpty()) Text(advanced.values.keys.joinToString(" · ") { quickLabels[it] ?: it })
                     listOf("person","general_tag").filter { advanced.values[it].orEmpty().size > 1 }.forEach { k ->
                         Row(verticalAlignment=Alignment.CenterVertically) {
                             Checkbox(k in allOf, { on -> allOf=if (on) allOf+k else allOf-k })
-                            Text("同时符合全部${quickLabels[k]}（否则任一）")
+                            Text(bi("同时符合全部${quickLabels[k]}（否则任一）", "Match all ${quickLabels[k]} (otherwise match any)"))
                         }
                     }
-                    if (album == null) OutlinedTextField(name, { name = it }, label = { Text("相册名称") }, singleLine = true)
+                    if (album == null) OutlinedTextField(name, { name = it }, label = { Text(bi("相册名称", "Album name")) }, singleLine = true)
                     else Text(album.name)
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         RuleMedia.entries.forEach { media -> FilterChip(selected = rules.media == media,
                             onClick = { rules = rules.copy(media = media) }, label = { Text(media.label) }) }
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(checked = rules.favorite, onCheckedChange = { rules = rules.copy(favorite = it) }); Text("仅收藏") }
-                    OutlinedTextField(rules.keywords, {rules = rules.copy(keywords = it)}, label = {Text("文件名或描述关键词（每行一项）")})
+                    Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(checked = rules.favorite, onCheckedChange = { rules = rules.copy(favorite = it) }); Text(bi("仅收藏", "Favorites only")) }
+                    OutlinedTextField(rules.keywords, {rules = rules.copy(keywords = it)}, label = {Text(bi("文件名或描述关键词（每行一项）", "Keywords in filename or description (one per line)"))})
                     if (rules.keywords.lines().count { it.isNotBlank() } > 1)
-                        Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(rules.matchAllWords, { rules = rules.copy(matchAllWords = it) }); Text("须符合全部关键词") }
-                    Text("评分（未选即不限）")
+                        Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(rules.matchAllWords, { rules = rules.copy(matchAllWords = it) }); Text(bi("须符合全部关键词", "Match all keywords")) }
+                    Text(bi("评分（未选即不限）", "Rating (no selection means any rating)"))
                     for (range in listOf(0..2, 3..5)) Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         range.forEach { n -> FilterChip(n in rules.ratings, { rules = rules.copy(ratings = if (n in rules.ratings) rules.ratings - n else rules.ratings + n) },
-                            label = { Text(if (n == 0) "无评分" else "$n 星") }) }
+                            label = { Text(if (n == 0) bi("无评分", "Unrated") else bi("$n 星", "$n stars")) }) }
                     }
                 } else if (error == null) CircularProgressIndicator()
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                if (original == null && error != null) TextButton(onClick = { attempt++ }) { Text("重试") }
+                if (original == null && error != null) TextButton(onClick = { attempt++ }) { Text(bi("重试", "Retry")) }
             }
         }, confirmButton = {
             TextButton(enabled = base != null && !busy && (album != null || name.isNotBlank()), onClick = {
@@ -238,41 +241,46 @@ internal fun SmartAlbumDialog(repo: PhotosRepository, space: PhotoSpace, album: 
                         onDone()
                     } catch (e: CancellationException) { throw e } catch (e: Exception) { error = e.message } finally { busy = false }
                 }
-            }) { Text(if (busy) "正在保存…" else "保存") }
-        }, dismissButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text("取消") } })
+            }) { Text(if (busy) bi("正在保存…", "Saving…") else bi("保存", "Save")) }
+        }, dismissButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text(bi("取消", "Cancel")) } })
+}
+
+private enum class AlbumMenuAction(private val zh: String, private val en: String) {
+    SHARE("共享与邀请", "Sharing and invitations"), RENAME("重命名", "Rename"), EDIT("编辑条件", "Edit rules"), DELETE("删除相册", "Delete album");
+    val title: String get() = bi(zh, en)
 }
 
 @Composable
 internal fun AlbumActionsMenu(album: PhotoAlbum, viewModel: PhotosViewModel, baseUrl: String = "") {
     var expanded by remember { mutableStateOf(false) }
-    var dialog by remember { mutableStateOf("") }
+    var dialog by remember { mutableStateOf<AlbumMenuAction?>(null) }
     Box {
-        IconButton(onClick = { expanded = true }) { Icon(Icons.Outlined.MoreVert, "管理${album.name}") }
+        IconButton(onClick = { expanded = true }) { Icon(Icons.Outlined.MoreVert, bi("管理${album.name}", "Manage ${album.name}")) }
         DropdownMenu(expanded, { expanded = false }) {
             val actions = buildList {
-                if (baseUrl.isNotBlank() && album.space == PhotoSpace.PERSONAL) add("共享与邀请")
-                add("重命名")
-                if (album.type == "condition") add("编辑条件")
-                add("删除相册")
+                if (baseUrl.isNotBlank() && album.space == PhotoSpace.PERSONAL) add(AlbumMenuAction.SHARE)
+                add(AlbumMenuAction.RENAME)
+                if (album.type == "condition") add(AlbumMenuAction.EDIT)
+                add(AlbumMenuAction.DELETE)
             }
             for (op in actions) {
-                DropdownMenuItem(text = { Text(op) }, onClick = { dialog = op; expanded = false })
+                DropdownMenuItem(text = { Text(op.title) }, onClick = { dialog = op; expanded = false })
             }
         }
     }
-    if (dialog == "共享与邀请" && baseUrl.isNotBlank()) {
-        AlbumInviteDialog(viewModel.repository, album.id, baseUrl, { dialog = "" }) { dialog = ""; viewModel.reload() }
-    } else if (dialog == "编辑条件") {
-        SmartAlbumDialog(viewModel.repository, album.space, album, { dialog = "" }) { dialog = ""; viewModel.reload() }
-    } else if (dialog.isNotEmpty()) {
+    if (dialog == AlbumMenuAction.SHARE && baseUrl.isNotBlank()) {
+        AlbumInviteDialog(viewModel.repository, album.id, baseUrl, { dialog = null }) { dialog = null; viewModel.reload() }
+    } else if (dialog == AlbumMenuAction.EDIT) {
+        SmartAlbumDialog(viewModel.repository, album.space, album, { dialog = null }) { dialog = null; viewModel.reload() }
+    } else if (dialog != null) {
         var name by remember(album.id, dialog) { mutableStateOf(album.name) }
-        val rename = dialog == "重命名"
-        AlertDialog(onDismissRequest = { dialog = "" }, title = { Text(dialog) }, text = {
-            if (rename) OutlinedTextField(name, { name = it }, singleLine = true, label = { Text("相册名称") })
-            else Text("删除「${album.name}」？仅删除相册，原始照片和视频保留。")
+        val rename = dialog == AlbumMenuAction.RENAME
+        AlertDialog(onDismissRequest = { dialog = null }, title = { Text(dialog?.title.orEmpty()) }, text = {
+            if (rename) OutlinedTextField(name, { name = it }, singleLine = true, label = { Text(bi("相册名称", "Album name")) })
+            else Text(bi("删除「${album.name}」？仅删除相册，原始照片和视频保留。", "Delete “${album.name}”? Only the album will be deleted. Its original photos and videos will be kept."))
         }, confirmButton = { Button(enabled = !rename || name.isNotBlank(), onClick = {
             viewModel.manageAlbum(if (rename) AlbumAction.Rename(album.id, name) else AlbumAction.Delete(album.id))
-            dialog = ""
-        }) { Text("确认") } }, dismissButton = { TextButton(onClick = { dialog = "" }) { Text("取消") } })
+            dialog = null
+        }) { Text(bi("确认", "Confirm")) } }, dismissButton = { TextButton(onClick = { dialog = null }) { Text(bi("取消", "Cancel")) } })
     }
 }

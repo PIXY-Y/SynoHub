@@ -1,5 +1,6 @@
 package com.synohub.feature.dsmweb
 
+import com.synohub.core.dsm.bi
 import android.net.Uri
 import android.webkit.ValueCallback
 import android.webkit.WebView
@@ -83,25 +84,25 @@ fun ChatWebScreen(
                     tint = MaterialTheme.colorScheme.primary
                 )
                 Text(
-                    "群晖尚未安装 Synology Chat 套件",
+                    bi("当前登录尚未发现 Synology Chat 服务", "Synology Chat was not found for this account"),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(
-                    "请在右上角「工作台 → 套件中心」安装 Synology Chat 后重新登录即可使用；如果你配了独立入口也可尝试打开 /chat。",
+                    bi("在 SynoHub 套件中心选择安装 Chat Server 后即可使用。", "Install Chat Server from SynoHub Package Center to use chat."),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
                 )
                 Spacer(Modifier.height(4.dp))
                 Button(onClick = onOpenWorkspace) {
-                    Text("去工作台安装套件")
+                    Text(bi("查看并安装 Chat Server", "View and install Chat Server"))
                 }
                 OutlinedButton(onClick = {
                     useAliasPath = true
                     forceOpenWeb = true
                 }) {
-                    Text("仍尝试打开 /chat")
+                    Text(bi("仍尝试打开 /chat", "Try opening /chat anyway"))
                 }
             }
         }
@@ -125,7 +126,7 @@ fun ChatWebScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    "群晖 Chat",
+                    bi("群晖 Chat", "Synology Chat"),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f)
@@ -137,7 +138,7 @@ fun ChatWebScreen(
                         loadError = null
                         webViewRef?.loadUrl("$baseUrl/?forceDesktop=1&launchApp=SYNO.SDS.Chat.Application")
                     },
-                    label = { Text("DSM 入口") }
+                    label = { Text(bi("DSM 入口", "DSM address")) }
                 )
                 Spacer(Modifier.width(6.dp))
                 FilterChip(
@@ -153,7 +154,7 @@ fun ChatWebScreen(
                     loadError = null
                     webViewRef?.reload()
                 }) {
-                    Icon(Icons.Outlined.Refresh, contentDescription = "刷新")
+                    Icon(Icons.Outlined.Refresh, contentDescription = bi("刷新", "Refresh"))
                 }
             }
         }

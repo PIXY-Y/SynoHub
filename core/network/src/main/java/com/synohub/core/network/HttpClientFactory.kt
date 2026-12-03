@@ -43,7 +43,7 @@ class PinnedSelfSignedTrustManager(
             if (currentPin.isNotBlank()) {
                 if (!leafPin.equals(currentPin, ignoreCase = true)) {
                     throw CertificateException(
-                        "群晖 HTTPS 证书指纹不匹配（预期 ${currentPin.take(12)}...，收到 ${leafPin.take(12)}...）"
+                        networkText("群晖 HTTPS 证书指纹不匹配（预期 ${currentPin.take(12)}...，收到 ${leafPin.take(12)}...）", "DSM HTTPS certificate fingerprint mismatch (expected ${currentPin.take(12)}…, received ${leafPin.take(12)}…).")
                     )
                 }
             } else {

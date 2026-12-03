@@ -83,7 +83,7 @@ internal fun cropFace(source:Bitmap,b:FaceBox):Bitmap {
 
 internal suspend fun PhotosRepository.createFace(item:PhotoItem,box:FaceBox,name:String,personId:Long?,tempId:String):Long {
     require(!item.isVideo && name.isNotBlank() && (personId==null || personId>0))
-    check(canOrganize(item)) {"没有此照片的整理权限"}
+    check(canOrganize(item)) {bi("没有此照片的整理权限", "You do not have permission to organize this photo")}
     val face=buildJsonObject {
         put("face_id_temp",tempId);put("face_bounding_box",box.json())
         if(personId!=null)put("person_id",personId) else put("name",name.trim())
@@ -91,12 +91,12 @@ internal suspend fun PhotosRepository.createFace(item:PhotoItem,box:FaceBox,name
     val data=client.post("${item.space.apiPrefix}.Browse.Person",3,"add_face",
         mapOf("id_item" to item.id.toString(),"face" to JsonArray(listOf(face)).toString()))
     val confirmed=data.arr("list").orEmpty().mapNotNull { it as? JsonObject }.singleOrNull { it.str("face_id_temp")==tempId }
-    return confirmed?.longVal("face_id")?.takeIf {it>0} ?: error("NAS 未确认对应的人脸编号，未上传裁片。请先重新打开照片检查标记。")
+    return confirmed?.longVal("face_id")?.takeIf {it>0} ?: error(bi("NAS 未确认对应的人脸编号，未上传裁片。请先重新打开照片检查标记。", "The NAS did not confirm the face ID. No crop was uploaded. Reopen the photo and check its markers."))
 }
 
 internal suspend fun PhotosRepository.uploadFace(item:PhotoItem,faceId:Long,bytes:ByteArray) {
     require(faceId>0 && bytes.isNotEmpty())
-    check(canOrganize(item)) {"没有此照片的整理权限"}
+    check(canOrganize(item)) {bi("没有此照片的整理权限", "You do not have permission to organize this photo")}
     client.postMultipart("${item.space.apiPrefix}.Upload.Face",1,"upload",mapOf("face_id" to faceId.toString()),
         "file","face.jpg","image/jpeg",bytes.size.toLong()){bytes.inputStream()}
 }
@@ -121,7 +121,7 @@ internal fun ManualFaceDialog(item:PhotoItem,vm:PhotosViewModel,baseUrl:String,l
             // The same upright XL thumbnail supplies both the editing coordinates and the actual JPEG pixels.
             val result=loader.execute(ImageRequest.Builder(context).data(vm.thumbUrl(item,true,baseUrl)).allowHardware(false)
                 .size(coil.size.Size.ORIGINAL).build())
-            check(result is SuccessResult) {"NAS 照片预览载入失败"}
+            check(result is SuccessResult) {bi("NAS 照片预览载入失败", "Could not load the NAS photo preview")}
             image=result.drawable.toBitmap()
         } catch(e:CancellationException){throw e} catch(e:Exception){error=e.message}
     }
@@ -144,7 +144,7 @@ internal fun ManualFaceDialog(item:PhotoItem,vm:PhotosViewModel,baseUrl:String,l
     Dialog(onDismissRequest={if(!busy)dismiss()}) {
         Surface(shape=MaterialTheme.shapes.large) {
             LazyColumn(Modifier.fillMaxWidth().heightIn(max=650.dp),contentPadding=PaddingValues(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
-                item {Text("手动框选人脸",style=MaterialTheme.typography.titleMedium); Text("从脸部一角向对角拖出方框；可重新拖选，检查裁片后再保存。",style=MaterialTheme.typography.bodySmall)}
+                item {Text(bi("手动框选人脸", "Select a face manually"),style=MaterialTheme.typography.titleMedium); Text(bi("从脸部一角向对角拖出方框；可重新拖选，检查裁片后再保存。", "Drag between opposite corners of the face. You can redraw the box and review the crop before saving."),style=MaterialTheme.typography.bodySmall)}
                 item {
                     val src=image
                     if(src==null && error==null) CircularProgressIndicator() else if(src!=null)
@@ -174,26 +174,26 @@ internal fun ManualFaceDialog(item:PhotoItem,vm:PhotosViewModel,baseUrl:String,l
                 item {
                     preview?.let { bitmap ->
                         Row(verticalAlignment=Alignment.CenterVertically) {
-                            Image(bitmap.asImageBitmap(),"将上传的人脸裁片",Modifier.size(72.dp))
-                            Text("裁片预览 · ${bitmap.width}×${bitmap.height}",Modifier.padding(8.dp))
+                            Image(bitmap.asImageBitmap(),bi("将上传的人脸裁片", "Face crop to upload"),Modifier.size(72.dp))
+                            Text(bi("裁片预览 · ${bitmap.width}×${bitmap.height}", "Crop preview · ${bitmap.width}×${bitmap.height}"),Modifier.padding(8.dp))
                         }
                     }
-                    OutlinedTextField(name,{name=it;target=null},label={Text("人物姓名")},singleLine=true,enabled=!locked && !busy)
+                    OutlinedTextField(name,{name=it;target=null},label={Text(bi("人物姓名", "Person’s name"))},singleLine=true,enabled=!locked && !busy)
                 }
                 if(!locked) items(suggestions,key={it.first}) { p ->
-                    TextButton(enabled=!busy,onClick={target=p.first;name=p.second}) {Text("选择已有人物：${p.second}")}
+                    TextButton(enabled=!busy,onClick={target=p.first;name=p.second}) {Text(bi("选择已有人物：${p.second}", "Choose existing person: ${p.second}"))}
                 }
                 item {
                     error?.let {Text(it,color=MaterialTheme.colorScheme.error)}
                     Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                        TextButton(enabled=!busy,onClick=dismiss){Text("关闭")}
+                        TextButton(enabled=!busy,onClick=dismiss){Text(bi("关闭", "Close"))}
                         Button(enabled=!busy && (!locked || faceId!=null) && preview!=null && name.isNotBlank(),onClick={
                             val b=box ?: return@Button;val crop=preview ?: return@Button
                             busy=true;error=null
                             scope.launch {
                                 try {
                                     val jpeg=withContext(Dispatchers.Default){ByteArrayOutputStream().use {
-                                        check(crop.compress(Bitmap.CompressFormat.JPEG,92,it)) {"裁片编码失败"};it.toByteArray()
+                                        check(crop.compress(Bitmap.CompressFormat.JPEG,92,it)) {bi("裁片编码失败", "Could not encode the crop")};it.toByteArray()
                                     }}
                                     if(faceId==null) {
                                         locked=true
@@ -202,11 +202,11 @@ internal fun ManualFaceDialog(item:PhotoItem,vm:PhotosViewModel,baseUrl:String,l
                                     vm.repository.uploadFace(item,faceId!!,jpeg)
                                     done()
                                 } catch(e:CancellationException){throw e} catch(e:Exception){
-                                    error=if(faceId!=null) "人物已创建，裁片未确认上传。可以只重传裁片：${e.message}"
-                                        else "人脸创建未获确认：${e.message}。请关闭后检查 NAS 记录。"
+                                    error=if(faceId!=null) bi("人物已创建，裁片未确认上传。可以只重传裁片：${e.message}", "The person was created, but the crop upload was not confirmed. Retry just the crop: ${e.message}")
+                                        else bi("人脸创建未获确认：${e.message}。请关闭后检查 NAS 记录。", "Face creation was not confirmed: ${e.message}. Close and check the NAS record.")
                                 } finally {busy=false}
                             }
-                        }) {Text(if(busy)"正在保存…" else if(faceId!=null)"重传裁片" else "保存人脸和裁片")}
+                        }) {Text(if(busy)bi("正在保存…", "Saving…") else if(faceId!=null)bi("重传裁片", "Retry crop upload") else bi("保存人脸和裁片", "Save face and crop"))}
                     }
                 }
             }

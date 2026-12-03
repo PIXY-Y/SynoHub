@@ -123,3 +123,7 @@ org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.9.0
 org.jetbrains.kotlinx:kotlinx-serialization-core-jvm:1.7.3
 org.jetbrains.kotlinx:kotlinx-serialization-json-jvm:1.7.3
 org.jetbrains:annotations:23.0.0
+
+com.github.mwiede:jsch:2.28.0 (JSch SSH client)
+Project: https://github.com/mwiede/jsch
+Licenses: JSch-LICENSE.txt, JSch-LICENSE.jBCrypt.txt, JSch-LICENSE.JZlib.txt.

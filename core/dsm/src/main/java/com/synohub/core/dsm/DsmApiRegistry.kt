@@ -62,7 +62,7 @@ class DsmApiRegistry(
 
     fun require(api: String, preferredMaxVersion: Int): ResolvedEndpoint =
         resolve(api, preferredMaxVersion)
-            ?: throw IllegalStateException("群晖未安装或未启用接口: $api")
+            ?: throw IllegalStateException(bi("群晖未安装或未启用接口: $api", "DSM API is not installed or enabled: $api"))
 
     fun clear() {
         endpoints = emptyMap()

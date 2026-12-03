@@ -1,0 +1,3 @@
+<resources>
+    <bool name="synohub_bundles_nas_packages">true</bool>
+</resources>

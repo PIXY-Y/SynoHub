@@ -3,6 +3,7 @@ package com.synohub.core.dsm
 import android.content.Context
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import com.synohub.core.network.CONNECT_BOOTSTRAP_PEERS
 import com.synohub.core.network.EasyTierConfig
 import com.synohub.core.network.NetworkConfig
 import com.synohub.core.network.RoutePreference
@@ -54,6 +55,38 @@ interface ProfileRepository {
     fun clear()
 }
 
+/** LAN-first key stays stable if EasyTier is discovered after this account's first login. */
+fun ServerProfile.loginKey(): String = listOf(
+    if (lanHost.isNotBlank()) "lan:" + lanHost.trim().lowercase(java.util.Locale.ROOT)
+    else "et:" + easyTier.networkName + ":" + easyTier.nasVirtualIp,
+    (if (lanHost.isNotBlank()) lanPort else easyTier.nasPort).toString(), username.trim()
+).joinToString("\u0000")
+
+internal fun List<ServerProfile>.rememberLogin(profile: ServerProfile): List<ServerProfile> =
+    if (!profile.hasCredentials()) this else listOf(profile) + filterNot { it.loginKey() == profile.loginKey() }
+
+private fun ServerProfile.migrateRetiredBootstrap(): ServerProfile {
+    if (easyTier.peers != listOf("tcp://public.easytier.top:11010") ||
+        easyTier.networkName.isBlank() || easyTier.networkSecret.isBlank() || easyTier.nasVirtualIp.isBlank()
+    ) return this
+    return copy(easyTier = easyTier.copy(peers = CONNECT_BOOTSTRAP_PEERS))
+}
+
+/** Restore before exposing either flow: a tunnel-only login cannot wait for a DSM session to migrate. */
+internal fun restoreStoredProfiles(
+    json: Json, currentRaw: String?, accountsRaw: String?, persistChanged: (String?, String?) -> Unit
+): Pair<ServerProfile?, List<ServerProfile>> {
+    val oldCurrent = currentRaw?.let { json.decodeFromString<ServerProfile>(it) }
+    val oldAccounts = accountsRaw?.let { json.decodeFromString<List<ServerProfile>>(it) }
+    val current = oldCurrent?.migrateRetiredBootstrap()
+    val accounts = oldAccounts?.map { it.migrateRetiredBootstrap() }
+        ?: listOfNotNull(current?.takeIf { it.hasCredentials() })
+    val changedCurrent = current?.takeIf { it !== oldCurrent }?.let { json.encodeToString(it) }
+    val changedAccounts = if (accounts != oldAccounts) json.encodeToString(accounts) else null
+    if (changedCurrent != null || changedAccounts != null) persistChanged(changedCurrent, changedAccounts)
+    return current to accounts
+}
+
 class EncryptedServerProfileStore(context: Context) : ProfileRepository {
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
@@ -68,14 +101,41 @@ class EncryptedServerProfileStore(context: Context) : ProfileRepository {
         EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
     )
 
-    private val _profileFlow = MutableStateFlow(readFromPrefs())
+    private val _profileFlow: MutableStateFlow<ServerProfile?>
+    private val _accounts: MutableStateFlow<List<ServerProfile>>
+
+    init {
+        val (current, saved) = restoreStoredProfiles(
+            json, prefs.getString(KEY_PROFILE, null), prefs.getString(KEY_ACCOUNTS, null)
+        ) { changedCurrent, changedAccounts ->
+            val edit = prefs.edit()
+            if (changedCurrent != null) edit.putString(KEY_PROFILE, changedCurrent)
+            if (changedAccounts != null) edit.putString(KEY_ACCOUNTS, changedAccounts)
+            edit.apply()
+        }
+        _profileFlow = MutableStateFlow(current)
+        _accounts = MutableStateFlow(saved)
+    }
     override val profileFlow: StateFlow<ServerProfile?> = _profileFlow.asStateFlow()
+    val accounts = _accounts.asStateFlow()
+
+    private fun writeAccounts(accounts: List<ServerProfile>) {
+        prefs.edit().putString(KEY_ACCOUNTS, json.encodeToString(accounts)).apply()
+        _accounts.value = accounts
+    }
+
+    /** Only validated login credentials are added to the saved-account picker. */
+    @Synchronized fun rememberVerified(profile: ServerProfile) = writeAccounts(_accounts.value.rememberLogin(profile))
+    @Synchronized fun forgetLogin(profile: ServerProfile) = writeAccounts(_accounts.value.filterNot { it.loginKey() == profile.loginKey() })
 
     override fun load(): ServerProfile? = _profileFlow.value
 
-    override fun save(profile: ServerProfile) {
+    @Synchronized override fun save(profile: ServerProfile) {
         prefs.edit().putString(KEY_PROFILE, json.encodeToString(profile)).apply()
         _profileFlow.value = profile
+        // Keep a known login's route, certificate and trusted-device ID current without saving an unverified password.
+        if (_accounts.value.any { it.loginKey() == profile.loginKey() && it.password == profile.password && it != profile })
+            writeAccounts(_accounts.value.rememberLogin(profile))
     }
 
     override fun clear() {
@@ -83,13 +143,9 @@ class EncryptedServerProfileStore(context: Context) : ProfileRepository {
         _profileFlow.value = null
     }
 
-    private fun readFromPrefs(): ServerProfile? {
-        val raw = prefs.getString(KEY_PROFILE, null) ?: return null
-        return json.decodeFromString<ServerProfile>(raw)
-    }
-
     companion object {
         private const val PREF_NAME = "synohub_secure_profile"
         private const val KEY_PROFILE = "server_profile_v1"
+        private const val KEY_ACCOUNTS = "saved_accounts_v1"
     }
 }

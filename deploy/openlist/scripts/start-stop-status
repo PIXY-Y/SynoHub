@@ -1,0 +1,59 @@
+#!/bin/sh
+set -eu
+umask 077
+var=${SYNOPKG_PKGVAR:?}; bin=${SYNOPKG_PKGDEST:?}/bin/openlist
+cd "$var"
+sock="$var/api.sock"; pidfile="$var/service.pid"
+alive() {
+    [ -s "$pidfile" ] || return 1
+    read -r pid < "$pidfile"; case "$pid" in ''|*[!0-9]*) return 1;; esac
+    [ "$(readlink "/proc/$pid/exe" 2>/dev/null)" = "$(readlink -f "$bin")" ]
+}
+api() { curl --noproxy '*' --unix-socket "$sock" -fsS --max-time 3 "$@"; }
+ready() { alive && [ "$(api http://localhost/ping 2>/dev/null)" = pong ]; }
+stop() {
+    if [ -s "$var/control.pid" ]; then
+        read -r cpid < "$var/control.pid"
+        case "$cpid" in ""|*[!0-9]*) ;; *) [ "$(readlink "/proc/$cpid/exe" 2>/dev/null)" != "$(readlink -f "$SYNOPKG_PKGDEST/bin/cloud-control")" ] || kill "$cpid" ;; esac
+    fi
+    rm -f "$var/control.pid" "$var/control.sock"
+    if alive; then
+        kill "$pid"
+        i=0; while alive; do i=$((i+1)); [ "$i" -lt 20 ] || return 1; sleep 1; done
+    fi
+    rm -f "$pidfile" "$sock"
+}
+launch() {
+    OPENLIST_ADDR="$1" OPENLIST_HTTP_PORT="$2" OPENLIST_HTTPS_PORT=-1 OPENLIST_UNIX_FILE="$sock" OPENLIST_UNIX_FILE_PERM=0600 \
+        "$bin" server --data "$var/data" </dev/null >>"$var/service.log" 2>&1 &
+    echo "$!" > "$pidfile"
+    i=0; while ! ready; do i=$((i+1)); [ "$i" -lt 25 ] && kill -0 "$!" 2>/dev/null || return 1; sleep 1; done
+}
+initialized() { api http://localhost/api/public/init_status | grep -Eq '"initialized"[[:space:]]*:[[:space:]]*true'; }
+case "${1:-}" in
+start)
+    if ready && [ -S "$var/control.sock" ]; then exit 0; fi
+    if alive; then exit 1; fi
+    rm -f "$sock"
+    trap 'stop || :' EXIT
+    # Upstream's first admin is claimed only through a private Unix socket, never the LAN.
+    launch 127.0.0.1 -1
+    if ! initialized; then
+        [ -s "$var/initial.json" ] || { echo 'OpenList admin setup is incomplete.' >&2; exit 1; }
+        api -H 'Content-Type: application/json' --data-binary "@$var/initial.json" http://localhost/api/public/init/setup >/dev/null
+        initialized || exit 1
+    fi
+    rm -f "$var/initial.json"
+    # Only DSM carries control requests. No LAN/public OpenList listener.
+    chmod 711 "$var"
+    SYNOHUB_DSM_PORT=$(sed -n 's/^admin_port="\([0-9]*\)".*/\1/p' /etc/synoinfo.conf | head -1)
+    export SYNOHUB_DSM_PORT
+    "$SYNOPKG_PKGDEST/bin/cloud-control" </dev/null >>"$var/control.log" 2>&1 &
+    ctlpid=$!; echo "$ctlpid" > "$var/control.pid"
+    i=0; while [ ! -S "$var/control.sock" ]; do i=$((i+1)); [ "$i" -lt 25 ] && kill -0 "$ctlpid" 2>/dev/null || exit 1; sleep 1; done
+    trap - EXIT
+    ;;
+stop) stop ;;
+status) ready && [ -S "$var/control.sock" ] ;;
+*) exit 1 ;;
+esac

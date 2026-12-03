@@ -62,6 +62,7 @@ object DsmFormatters {
         val days = totalHours / 24
         val hours = totalHours % 24
         val mins = parts[1]
-        return if (days > 0) "${days}天 ${hours}小时 ${mins}分" else "${hours}小时 ${mins}分"
+        return if (days > 0) bi("${days}天 ${hours}小时 ${mins}分", "${days}d ${hours}h ${mins}m")
+        else bi("${hours}小时 ${mins}分", "${hours}h ${mins}m")
     }
 }

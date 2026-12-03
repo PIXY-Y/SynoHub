@@ -10,6 +10,19 @@ I bought a Synology before I really understood what a NAS could do. What I wante
 
 A minimalist third-party Android client built for everyday Synology workflows. It connects directly over your home LAN, and seamlessly switches to built-in EasyTier peer-to-peer (with relay fallback) when you’re away — no system VPN toggle and no exposed DSM router ports required.
 
+## New in 0.1.33
+
+**Start the task on your phone; let your NAS finish it.** Close SynoHub after you queue a cloud transfer or BT download. The bytes travel between the NAS and the remote service, not through your phone.
+
+| What you want to do | Where to do it |
+| --- | --- |
+| Connect from outside your home | Set up EasyTier on home Wi-Fi and share a family join code privately. The app tries P2P first and can fall back to a relay. |
+| Move files between a cloud drive and your NAS | Pick a folder on either side. WebDAV and Quark Drive have been tested. Track cloud, NAS and BT transfers in one place. |
+| Download a torrent | Open a magnet link or a `.torrent`. Choose your default in **BT Downloads**, change it anytime, or override it for one task. No Download Station required. |
+| Back up photos or recover deleted files | Schedule photo backups for Wi-Fi or charging, check for duplicates by content, and restore files in batches from the optional recycle bin. |
+
+Also new: password-protected ZIP/7z archives, hardware controls on compatible NAS models, and light and dark Liquid Glass layouts for phones and foldables. [Full release notes →](docs/releases/0.1.33.en.md)
+
 ## Screenshots
 
 | NAS dashboard | Files | Photo timeline |
@@ -29,7 +42,8 @@ So SynoHub builds **EasyTier P2P hole-punching** straight into the app: stay on 
 
 ## Highlights
 
-- **Photos & Quick Sharing**: Switch smoothly between Personal and Shared spaces. Jump to any month via the timeline calendar, browse folders in Thumbnail Grid or List mode, swipe up for EXIF metadata and star ratings, browse People / Subjects / Places, and create quick share links directly from photos or albums. Away from home, recipients need access to the same EasyTier network; family using only SynoHub can open the link in Chat.
+- **Photos & Quick Sharing**: Switch smoothly between Personal and Shared spaces. Jump to any month via the timeline calendar, browse folders in Thumbnail Grid or List mode, pull down for details or swipe up to rate, browse People / Subjects / Places, and create quick share links directly from photos or albums. Away from home, recipients need access to the same EasyTier network; family using only SynoHub can open the link in Chat.
+  - **Photo backup:** Open **Photos → Backup** to choose device folders, enable automatic backup, or restrict uploads to Wi-Fi. Backup is part of Photos, not a separate Workspace or Dock item.
 - **Built-in Video Player**: Play videos directly from Files and Photos with fullscreen, playback speed, gesture controls, resume playback, and external subtitles (`.srt`, `.ass`, `.ssa`, `.vtt`, auto-matched or picked from NAS / local storage, plus audio track switching), alongside direct handoff to external players.
 - **Files & Transfer Queue**: Browse shared folders, search directories, upload, download, rename, and batch move/copy, with a live transfer queue in the top bar.
 - **Native Family Chat**: Channel and direct messaging with photo/file uploads, full-screen image previews without saving a file to Downloads, and in-app Chat avatar cropping/upload or reset.
@@ -44,35 +58,26 @@ So SynoHub builds **EasyTier P2P hole-punching** straight into the app: stay on 
 
 ### Step 1: Download the Installers
 
-| File | Where to Install | Required? |
-| --- | --- | --- |
-| [`SynoHub-0.1.8.apk`](https://github.com/PIXY-Y/SynoHub/releases/download/v0.1.8/SynoHub-0.1.8.apk) | Android phone | **Required** |
-| [`SynoHubConnect-x86_64-0.1.0-2.spk`](https://github.com/PIXY-Y/SynoHub/releases/download/v0.1.8/SynoHubConnect-x86_64-0.1.0-2.spk) | Synology NAS | **Optional** (only needed for zero-VPN remote access; skip for local LAN use) |
+| Edition | Best for |
+| --- | --- |
+| [**Full APK**](https://github.com/PIXY-Y/SynoHub/releases/download/v0.1.33/SynoHub-Full-0.1.33.apk) | First installation. Includes the four NAS packages for one-tap setup from SynoHub. |
+| [**Light APK**](https://github.com/PIXY-Y/SynoHub/releases/download/v0.1.33/SynoHub-Light-0.1.33.apk) | A configured NAS or another family phone. All mobile features and EasyTier stay; NAS installers are separate. |
 
-Download the installers and `SHA256SUMS` from the [SynoHub 0.1.8 release](https://github.com/PIXY-Y/SynoHub/releases/tag/v0.1.8). Built-in EasyTier on Android ships for `arm64-v8a` and `x86_64`.
+[Manual NAS installers, native sources and checksums](https://github.com/PIXY-Y/SynoHub/releases/tag/v0.1.33). If Light prompts for a missing package, a DSM administrator can install its `.spk` in **Package Center → Manual Install**, then refresh SynoHub.
 
 ### Step 2: Pick Your Setup Mode
 
 #### Option A: Local LAN Only (or Your Own VPN) — Simplest, No NAS Package Needed
 
-1. Transfer `SynoHub-0.1.8.apk` to your Android phone and tap to install (allow installing from unknown sources if prompted).
+1. Transfer `SynoHub` to your Android phone and tap to install (allow installing from unknown sources if prompted).
 2. Open **SynoHub** and enter your NAS’s local address directly on the login screen (e.g. `https://<NAS-LAN-IP>:5001`, or `http://<NAS-LAN-IP>:5000` on a trusted LAN).
 3. Sign in with your DSM username and password — you can now use SynoHub right away as a **lightweight local NAS manager**.
 
 #### Option B: Remote Access Away From Home (Full Setup + One-Time Pairing)
 
-1. **Install the companion package on your NAS**:
-   - Connect to your home Wi-Fi and open your NAS’s **LAN HTTPS address** in a browser on its configured DSM HTTPS port, and sign in as an **administrator**.
-   - Open **Package Center** → click **Manual Install** (top right) → select `SynoHubConnect-x86_64-0.1.0-2.spk` → click Next / Agree / Done until it shows **Running**.
-2. **Download the pairing file**:
-   - Open **SynoHub Connect** from the DSM main menu (top left).
-   - Click **Download Mobile Pairing File** to save `synohub-pairing.json`, then copy that file to your Android phone.
-3. **Install the APK & import the pairing file**:
-   - Install and open `SynoHub-0.1.8.apk` on your Android phone.
-   - On the login screen, tap **Advanced → Import File** and select `synohub-pairing.json`.
-   - Enter your own **DSM username and password** and sign in.
-4. **Verify remote connectivity**:
-   - Turn off Wi-Fi on your phone (switch to 4G/5G mobile data) and open any photo or file in SynoHub. If it opens, remote access works. Check the route indicator for **P2P** or **Relay** to tell which path it took; speed alone does not tell you.
+1. On home Wi-Fi, sign in to your NAS using the Full edition and a DSM administrator account. Open **Workspace → Network routing → Set up EasyTier remote access** and follow the prompts. Light users can install SynoHubConnect manually first.
+2. To add a family phone outside your LAN, share the family code privately. Import it in SynoHub and sign in with that person's own DSM account. The code carries the network key, not the DSM password.
+3. Switch off home Wi-Fi and open a NAS file. Look for **P2P** or **Relay** under network status to see which route is in use.
 
 #### Optional: enable IPv6 for another chance at a direct connection
 
@@ -129,11 +134,13 @@ To be upfront, here are the actual risks worth keeping in mind:
 
 | Target | Requirements | From the repository root |
 | --- | --- | --- |
-| Android development APK | JDK 17, Android SDK Platform 36, `ANDROID_HOME` set | `./gradlew :app:assembleDebug` |
+| Android Full / Light development APK | JDK 17, Android SDK Platform 36, Python 3.9+ for package layout checks, `ANDROID_HOME` set | `./gradlew :app:assembleFullDebug` or `./gradlew :app:assembleLightDebug` |
 | Android unit tests and lint | Same as above | `./gradlew testDebugUnitTest lintDebug` |
 | x86_64 Synology SPK | Python 3.9+; the first build downloads and verifies a pinned EasyTier version | `python deploy/synology/build_spk.py` |
 
 On Windows, use `.\gradlew.bat` instead of `./gradlew`. Sign your own releases; never commit a signing key, pairing file, or working DSM credentials. The [NAS deployment guide (Chinese)](deploy/synology/README.zh-CN.md) covers upgrades, key rotation, and checking whether the tunnel is direct.
+
+Full and Light share a package ID and signing identity; install one at a time. Light keeps the Android EasyTier core, bundles no NAS installers and can be built without the four SPKs. Full checks every bundled package; Light rejects embedded SPKs. See the [edition comparison and cumulative release notes](docs/releases/0.1.33.en.md) and the [native audit guide](deploy/native-audit/README.md).
 
 ## License & Credits
 

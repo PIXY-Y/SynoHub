@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+umask 077
+var=${SYNOPKG_PKGVAR:?}
+test "${SYNOPKG_PKG_STATUS:-INSTALL}" != INSTALL && exit 0
+pw=${wizard_openlist_password:-}
+if [ "${#pw}" -lt 12 ] || printf '%s' "$pw" | LC_ALL=C grep -q '[[:cntrl:]]'; then
+  echo 'Choose a separate OpenList admin password of 12 or more printable characters.' >&2
+  exit 1
+fi
+[ ! -e "$var/data/data.db" ] || exit 0
+escaped=$(printf '%s' "$pw" | sed 's/\\/\\\\/g;s/"/\\"/g')
+printf '{"username":"admin","password":"%s"}' "$escaped" > "$var/initial.json"

@@ -1,5 +1,6 @@
 package com.synohub.feature.dsmweb
 
+import com.synohub.core.dsm.bi
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -89,14 +90,14 @@ class ChatViewModel(
                     posts = if (selected == null) emptyList() else old.posts,
                     isLoadingPosts = selected != null && old.isLoadingPosts,
                     infoMessage = if (afterLeave != null && channels.none { it.channelId == afterLeave.channelId })
-                        "已退出频道「${displayChannelName(afterLeave)}」" else old.infoMessage
+                        bi("已退出频道「${displayChannelName(afterLeave)}」", "Left “${displayChannelName(afterLeave)}”") else old.infoMessage
                 )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 _uiState.value = _uiState.value.copy(
                     isLoadingChannels = false,
-                    errorMessage = formatChatError(e, "加载频道列表失败")
+                    errorMessage = formatChatError(e, bi("加载频道列表失败", "Could not load channels"))
                 )
             }
         }
@@ -112,7 +113,7 @@ class ChatViewModel(
         repository.avatarUrl(user, baseUrl, size)
 
     fun updateMyAvatar(context: Context, uri: Uri) {
-        applyAvatarMutation(errorFallback = "更换头像失败", successMessage = "头像已更新") {
+        applyAvatarMutation(errorFallback = bi("更换头像失败", "Could not change avatar"), successMessage = bi("头像已更新", "Avatar updated")) {
             val bytes = withContext(Dispatchers.IO) { encodeSquareAvatarJpeg(context, uri) }
             repository.uploadAvatar(
                 fileName = "avatar.jpg",
@@ -123,7 +124,7 @@ class ChatViewModel(
     }
 
     fun removeMyAvatar() {
-        applyAvatarMutation(errorFallback = "恢复默认头像失败", successMessage = "已恢复默认头像") {
+        applyAvatarMutation(errorFallback = bi("恢复默认头像失败", "Could not restore default avatar"), successMessage = bi("已恢复默认头像", "Default avatar restored")) {
             repository.removeAvatar()
         }
     }
@@ -177,7 +178,7 @@ class ChatViewModel(
             }
         } else {
             context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
-        } ?: error("无法读取所选图片，请换一张 JPG/PNG 图片重试")
+        } ?: error(bi("无法读取所选图片，请换一张 JPG/PNG 图片重试", "Could not read this image. Try a JPG or PNG."))
 
         var cropped: Bitmap? = null
         var scaled: Bitmap? = null
@@ -192,9 +193,9 @@ class ChatViewModel(
             else Bitmap.createScaledBitmap(cropped, targetSide, targetSide, true)
 
             val out = ByteArrayOutputStream()
-            check(scaled.compress(Bitmap.CompressFormat.JPEG, 90, out)) { "无法读取所选图片，请换一张 JPG/PNG 图片重试" }
+            check(scaled.compress(Bitmap.CompressFormat.JPEG, 90, out)) { bi("无法读取所选图片，请换一张 JPG/PNG 图片重试", "Could not read this image. Try a JPG or PNG.") }
             out.toByteArray().also {
-                check(it.isNotEmpty()) { "无法读取所选图片，请换一张 JPG/PNG 图片重试" }
+                check(it.isNotEmpty()) { bi("无法读取所选图片，请换一张 JPG/PNG 图片重试", "Could not read this image. Try a JPG or PNG.") }
             }
         } finally {
             if (scaled != null && scaled !== cropped && scaled !== decoded) scaled.recycle()
@@ -258,7 +259,7 @@ class ChatViewModel(
                 if (!silent) {
                     _uiState.value = _uiState.value.copy(
                         isLoadingPosts = false,
-                        errorMessage = formatChatError(e, "加载消息失败")
+                        errorMessage = formatChatError(e, bi("加载消息失败", "Could not load messages"))
                     )
                 }
             }
@@ -279,7 +280,7 @@ class ChatViewModel(
             } catch (e: Exception) {
                 _uiState.value = _uiState.value.copy(
                     isSending = false,
-                    errorMessage = formatChatError(e, "发送消息失败")
+                    errorMessage = formatChatError(e, bi("发送消息失败", "Could not send message"))
                 )
             }
         }
@@ -294,7 +295,7 @@ class ChatViewModel(
                     resolveUriMeta(context, uri)
                 }
                 if (size < 0L) {
-                    error("无法读取文件大小")
+                    error(bi("无法读取文件大小", "Could not read file size"))
                 }
                 repository.sendFileMessage(
                     channelId = channelId,
@@ -302,14 +303,14 @@ class ChatViewModel(
                     mimeType = mime,
                     contentLength = size
                 ) {
-                    context.contentResolver.openInputStream(uri) ?: error("无法打开所选文件")
+                    context.contentResolver.openInputStream(uri) ?: error(bi("无法打开所选文件", "Could not open the selected file"))
                 }
                 _uiState.value = _uiState.value.copy(isSending = false)
                 if (_uiState.value.selectedChannel?.channelId == channelId) loadPosts(channelId, silent = true)
             } catch (e: Exception) {
                 _uiState.value = _uiState.value.copy(
                     isSending = false,
-                    errorMessage = formatChatError(e, if (asPhoto) "发送照片失败" else "发送文件失败")
+                    errorMessage = formatChatError(e, if (asPhoto) bi("发送照片失败", "Could not send photo") else bi("发送文件失败", "Could not send file"))
                 )
             }
         }
@@ -322,11 +323,11 @@ class ChatViewModel(
                 repository.deletePost(post.postId)
                 _uiState.value = _uiState.value.copy(
                     posts = _uiState.value.posts.filterNot { it.postId == post.postId },
-                    infoMessage = "已撤回消息"
+                    infoMessage = bi("已撤回消息", "Message unsent")
                 )
                 loadPosts(channelId, silent = true)
             } catch (e: Exception) {
-                _uiState.value = _uiState.value.copy(errorMessage = formatChatError(e, "撤回失败"))
+                _uiState.value = _uiState.value.copy(errorMessage = formatChatError(e, bi("撤回失败", "Could not unsend message")))
             }
         }
     }
@@ -337,10 +338,10 @@ class ChatViewModel(
         viewModelScope.launch {
             try {
                 repository.createChannel(trimmed, isPrivate)
-                _uiState.value = _uiState.value.copy(infoMessage = "已创建频道「$trimmed」")
+                _uiState.value = _uiState.value.copy(infoMessage = bi("已创建频道「$trimmed」", "Created channel “$trimmed”"))
                 refreshChannels()
             } catch (e: Exception) {
-                _uiState.value = _uiState.value.copy(errorMessage = formatChatError(e, "创建频道失败"))
+                _uiState.value = _uiState.value.copy(errorMessage = formatChatError(e, bi("创建频道失败", "Could not create channel")))
             }
         }
     }
@@ -348,7 +349,7 @@ class ChatViewModel(
     fun startDirectChat(targetUser: ChatUser) {
         viewModelScope.launch {
             try {
-                val me = _uiState.value.currentUser ?: repository.getCurrentUser() ?: error("Chat 未返回当前用户")
+                val me = _uiState.value.currentUser ?: repository.getCurrentUser() ?: error(bi("Chat 未返回当前用户", "Chat did not return the current user"))
                 val target = repository.initiateDirectChannel(me.userId, targetUser.userId)
                 // A joined-list request started before initiate must not discard the returned conversation.
                 channelRefreshJob?.cancel()
@@ -365,7 +366,7 @@ class ChatViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _uiState.value = _uiState.value.copy(errorMessage = formatChatError(e, "发起私聊失败"))
+                _uiState.value = _uiState.value.copy(errorMessage = formatChatError(e, bi("发起私聊失败", "Could not start a direct message")))
             }
         }
     }
@@ -381,11 +382,11 @@ class ChatViewModel(
                 _uiState.value = _uiState.value.copy(
                     selectedChannel = if (_uiState.value.selectedChannel?.channelId == channel.channelId) null else _uiState.value.selectedChannel,
                     posts = emptyList(),
-                    infoMessage = "已关闭频道「$title」"
+                    infoMessage = bi("已关闭频道「$title」", "Closed “$title”")
                 )
                 refreshChannels()
             } catch (e: Exception) {
-                _uiState.value = _uiState.value.copy(errorMessage = formatChatError(e, "关闭频道失败"))
+                _uiState.value = _uiState.value.copy(errorMessage = formatChatError(e, bi("关闭频道失败", "Could not close channel")))
             }
         }
     }
@@ -397,7 +398,7 @@ class ChatViewModel(
                 repository.leaveChannel(channel.channelId)
                 refreshChannels(afterLeave = channel)
             } catch (e: Exception) {
-                _uiState.value = _uiState.value.copy(errorMessage = formatChatError(e, "退出频道失败"))
+                _uiState.value = _uiState.value.copy(errorMessage = formatChatError(e, bi("退出频道失败", "Could not leave channel")))
             }
         }
     }
@@ -420,13 +421,13 @@ class ChatViewModel(
                     selectedChannel = if (wasSelected) null else state.selectedChannel,
                     posts = if (wasSelected) emptyList() else state.posts,
                     isLoadingPosts = !wasSelected && state.isLoadingPosts,
-                    infoMessage = "已隐藏对话「$title」"
+                    infoMessage = bi("已隐藏对话「$title」", "Hid “$title”")
                 )
                 refreshChannels()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _uiState.value = _uiState.value.copy(errorMessage = formatChatError(e, "隐藏对话失败"))
+                _uiState.value = _uiState.value.copy(errorMessage = formatChatError(e, bi("隐藏对话失败", "Could not hide conversation")))
             }
         }
     }
@@ -441,9 +442,9 @@ class ChatViewModel(
             fileName = name,
             url = repository.buildFileDownloadUrl(post.postId, baseUrl),
             expectedSize = post.fileSize,
-            subfolder = "SynoHub/Chat"
+            subfolder = "SynoHub/Chat", source = com.synohub.core.dsm.OperationSource.CHAT
         )
-        _uiState.value = _uiState.value.copy(infoMessage = "已加入「传输」队列：$name")
+        _uiState.value = _uiState.value.copy(infoMessage = bi("已加入「传输」队列：$name", "Added to Transfers: $name"))
     }
 
     fun fileThumbUrl(postId: Long, baseUrl: String, expanded: Boolean = false): String =
@@ -453,33 +454,33 @@ class ChatViewModel(
         val state = _uiState.value
         val myId = state.currentUser?.userId
         return when {
-            channel.type == "synobot" || channel.name.equals("synobot", ignoreCase = true) -> "群晖小助手"
+            channel.type == "synobot" || channel.name.equals("synobot", ignoreCase = true) -> bi("群晖小助手", "Synology Assistant")
             channel.isDirectMessage -> {
                 val otherId = channel.memberIds.firstOrNull { it != myId }
                 otherId?.let { state.usersById[it]?.displayName }
-                    ?: channel.name.ifBlank { "私聊" }
+                    ?: channel.name.ifBlank { bi("私聊", "Direct message") }
             }
             channel.type == "anonymous" -> channel.name.ifBlank {
                 channel.memberIds.filter { it != myId }.mapNotNull { state.usersById[it]?.displayName }
-                    .joinToString("、").ifBlank { "群聊" }
+                    .joinToString(bi("、", ", ")).ifBlank { bi("群聊", "Group chat") }
             }
             channel.name.isNotBlank() -> channel.name
-            channel.channelId == 1L -> "通用频道"
-            channel.channelId == 2L -> "闲聊频道"
-            else -> "频道 #${channel.channelId}"
+            channel.channelId == 1L -> bi("通用频道", "General")
+            channel.channelId == 2L -> bi("闲聊频道", "Random")
+            else -> bi("频道 #${channel.channelId}", "Channel #${channel.channelId}")
         }
     }
 
     fun formatSystemMessage(post: ChatPost): String {
         val userName = _uiState.value.usersById[post.systemTargetUserId]?.displayName
             ?: _uiState.value.usersById[post.creatorId]?.displayName
-            ?: "成员"
+            ?: bi("成员", "Member")
         return when (post.systemEvent) {
-            "channel.join" -> "$userName 加入了频道"
-            "channel.leave" -> "$userName 离开了频道"
-            "welcome.message" -> "欢迎使用 Synology Chat"
-            "welcome.nativeapp" -> "手机与桌面端消息实时同步"
-            else -> post.message.ifBlank { post.systemEvent.ifBlank { "系统通知" } }
+            "channel.join" -> bi("$userName 加入了频道", "$userName joined the channel")
+            "channel.leave" -> bi("$userName 离开了频道", "$userName left the channel")
+            "welcome.message" -> bi("欢迎使用 Synology Chat", "Welcome to Synology Chat")
+            "welcome.nativeapp" -> bi("手机与桌面端消息实时同步", "Messages sync across mobile and desktop")
+            else -> post.message.ifBlank { post.systemEvent.ifBlank { bi("系统通知", "System notification") } }
         }
     }
 

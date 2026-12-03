@@ -71,11 +71,12 @@ class DashboardStateTest {
     }
 
     // HTTP runs on Dispatchers.IO; only virtual time controls notice expiry and the polling interval.
-    private fun await(condition: (DashboardUiState) -> Boolean) {
+    private fun await(advancePoll: Boolean = false, condition: (DashboardUiState) -> Boolean) {
         val deadline = System.nanoTime() + 3_000_000_000L
         do {
             main.scheduler.runCurrent()
             if (condition(vm.uiState.value)) return
+            if (advancePoll) main.scheduler.advanceTimeBy(5_000)
             Thread.sleep(5)
         } while (System.nanoTime() < deadline)
         fail("Unexpected dashboard state: ${vm.uiState.value}")
@@ -101,9 +102,9 @@ class DashboardStateTest {
         assertNull(vm.uiState.value.data)
 
         failure = true
-        // Kick the next read immediately rather than relying on the NAS actually powering off.
-        vm.refresh()
-        await { it.isOffline && it.shutdownRequested && it.data == null }
+        // utilReads is incremented on IO, before the current poll resumes on Main. Keep
+        // the same monitor and advance to its next poll instead of racing it with refresh().
+        await(advancePoll = true) { it.isOffline && it.shutdownRequested && it.data == null }
         failure = false
         cpu = 8
         advance(5_000)

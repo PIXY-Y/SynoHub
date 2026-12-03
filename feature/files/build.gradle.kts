@@ -11,6 +11,7 @@ android {
 
     defaultConfig {
         minSdk = 26
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     compileOptions {
@@ -26,6 +27,8 @@ android {
 }
 
 dependencies {
+    implementation("com.github.mwiede:jsch:2.28.0")
+    implementation("com.google.zxing:core:3.5.3")
     implementation(project(":core:dsm"))
     implementation(project(":core:network"))
     implementation(project(":core:player"))
@@ -39,5 +42,14 @@ dependencies {
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.activity.compose)
     implementation(libs.coil.compose)
+    androidTestImplementation(platform(libs.androidx.compose.bom))
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
+    // The transitive Espresso 3.5.0 reflects InputManager.getInstance(), removed on newer Android.
+    androidTestImplementation("androidx.test.espresso:espresso-core:3.7.0")
+    androidTestImplementation("androidx.test:core:1.7.0")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
+    androidTestImplementation("androidx.test:runner:1.7.0")
     testImplementation(libs.junit)
+    testImplementation(libs.okhttp.mockwebserver)
 }

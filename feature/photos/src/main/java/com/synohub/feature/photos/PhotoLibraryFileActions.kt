@@ -1,5 +1,6 @@
 package com.synohub.feature.photos
 
+import com.synohub.core.dsm.bi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -27,7 +28,10 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 
-internal enum class LibraryAction(val label: String) { CREATE("新建文件夹"), RENAME("重命名"), MOVE("移动"), COPY("复制") }
+internal enum class LibraryAction(private val zh: String, private val en: String) { CREATE("新建文件夹", "New folder"), RENAME("重命名", "Rename"), MOVE("移动", "Move"), COPY("复制", "Copy");
+
+    val label: String get() = bi(zh, en)
+}
 internal data class LibraryEntry(val space: PhotoSpace, val id: Long, val name: String, val folder: Boolean)
 internal data class LibraryDestination(val space: PhotoSpace, val trail: List<LibraryFolder>) {
     val current get() = trail.last()
@@ -36,12 +40,12 @@ internal fun validLibraryName(value: String): Boolean = value.isNotBlank() && va
     value.none { it == '/' || it == '\\' || it.code < 32 }
 
 internal suspend fun PhotosRepository.nameLibraryEntry(action: LibraryAction, target: LibraryEntry, newName: String) {
-    require(validLibraryName(newName)) { "请输入有效的单个名称" }
+    require(validLibraryName(newName)) { bi("请输入有效的单个名称", "Enter one valid name") }
     if (target.folder) {
         val (method, param) = when (action) {
             LibraryAction.CREATE -> "create" to "target_id"
             LibraryAction.RENAME -> "rename" to "id"
-            else -> error("不是命名操作")
+            else -> error(bi("不是命名操作", "Not a naming operation"))
         }
         client.post("${target.space.apiPrefix}.Browse.Folder", 1, method, mapOf(
             param to target.id.toString(), "name" to JsonPrimitive(newName).toString()
@@ -51,13 +55,13 @@ internal suspend fun PhotosRepository.nameLibraryEntry(action: LibraryAction, ta
         val data = client.get("${target.space.apiPrefix}.Browse.Item", 7, "get", mapOf(
             "id" to "[${target.id}]", "additional" to """["folder"]"""
         ))
-        val item = data.arr("list")?.singleOrNull()?.jsonObject ?: error("照片已不存在")
+        val item = data.arr("list")?.singleOrNull()?.jsonObject ?: error(bi("照片已不存在", "This photo no longer exists"))
         require(item.longVal("id") == target.id && item.str("filename") == target.name && validLibraryName(target.name)) {
-            "照片名称已变化，请刷新后再操作"
+            bi("照片名称已变化，请刷新后再操作", "The photo name has changed. Refresh before continuing.")
         }
         val folder = item.obj("additional")?.str("folder").orEmpty()
         require(folder.startsWith("/") && folder.trim('/').split('/').filter { it.isNotEmpty() }.all(::validLibraryName)) {
-            "群晖未返回照片所在目录"
+            bi("群晖未返回照片所在目录", "The NAS did not return the photo folder")
         }
         val root = if (target.space == PhotoSpace.PERSONAL) "/home/Photos" else "/photo"
         client.post("SYNO.FileStation.Rename", 2, "rename", mapOf(
@@ -67,9 +71,9 @@ internal suspend fun PhotosRepository.nameLibraryEntry(action: LibraryAction, ta
 }
 
 internal suspend fun PhotosRepository.transferLibraryEntry(action: LibraryAction, source: LibraryEntry, destination: LibraryDestination): Long {
-    require(source.space == destination.space) { "请选择同一空间内的目录" }
-    require(!source.folder || destination.trail.none { it.id == source.id }) { "目标不能是该文件夹或其子目录" }
-    val method = when (action) { LibraryAction.COPY -> "copy"; LibraryAction.MOVE -> "move"; else -> error("不是移动或复制操作") }
+    require(source.space == destination.space) { bi("请选择同一空间内的目录", "Choose a folder in the same space") }
+    require(!source.folder || destination.trail.none { it.id == source.id }) { bi("目标不能是该文件夹或其子目录", "The destination cannot be this folder or one of its subfolders") }
+    val method = when (action) { LibraryAction.COPY -> "copy"; LibraryAction.MOVE -> "move"; else -> error(bi("不是移动或复制操作", "Not a move or copy operation")) }
     val params = buildMap {
         put("target_folder_id", destination.current.id.toString())
         put("folder_id", if (source.folder) "[${source.id}]" else "[]")
@@ -84,22 +88,22 @@ internal suspend fun PhotosRepository.transferLibraryEntry(action: LibraryAction
         }
     }
     val result = client.post("${source.space.apiPrefix}.BackgroundTask.File", 1, method, params)
-    return result.obj("task_info")?.longVal("id")?.takeIf { it > 0 } ?: error("群晖未返回任务编号")
+    return result.obj("task_info")?.longVal("id")?.takeIf { it > 0 } ?: error(bi("群晖未返回任务编号", "The NAS did not return a task ID"))
 }
 
 internal suspend fun PhotosRepository.libraryTaskResult(id: Long): String {
     while (true) {
         val data = client.get("SYNO.Foto.BackgroundTask.Info", 1, "get_status", mapOf("id" to "[$id]"))
         val task = data.arr("list")?.firstOrNull { it.jsonObject.longVal("id") == id }?.jsonObject
-            ?: error("群晖已移除此任务，结果未知")
+            ?: error(bi("群晖已移除此任务，结果未知", "The task was removed from the NAS; its result is unknown"))
         when (val status = task.str("status")) {
             "done" -> return when {
-                task.intVal("error") > 0 -> "群晖处理失败"
-                task.intVal("skip") > 0 -> "目标已有同名项，已跳过"
-                else -> "操作完成"
+                task.intVal("error") > 0 -> bi("群晖处理失败", "The NAS could not complete the operation")
+                task.intVal("skip") > 0 -> bi("目标已有同名项，已跳过", "An item with the same name already exists; skipped")
+                else -> bi("操作完成", "Operation completed")
             }
             "waiting", "processing", "aborting" -> delay(1000)
-            else -> error("群晖任务状态：$status")
+            else -> error(bi("群晖任务状态：$status", "NAS task status: $status"))
         }
     }
 }
@@ -108,7 +112,7 @@ internal suspend fun PhotosRepository.libraryTaskResult(id: Long): String {
 internal fun LibraryActionMenu(entry: LibraryEntry, enabled: Boolean, choose: (LibraryAction, LibraryEntry) -> Unit) {
     var menu by remember { mutableStateOf(false) }
     Box {
-        IconButton(onClick = { menu = true }, enabled = enabled) { Icon(Icons.Outlined.MoreVert, "${entry.name}的操作") }
+        IconButton(onClick = { menu = true }, enabled = enabled) { Icon(Icons.Outlined.MoreVert, bi("${entry.name}的操作", "Options for ${entry.name}")) }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             listOf(LibraryAction.RENAME, LibraryAction.MOVE, LibraryAction.COPY).forEach { action ->
                 DropdownMenuItem(text = { Text(action.label) }, onClick = { menu = false; choose(action, entry) })
@@ -129,7 +133,7 @@ internal fun LibraryActionDialog(repo: PhotosRepository, action: LibraryAction, 
     if (transfer) LaunchedEffect(Unit) {
         try { trail = listOf(LibraryFolder(repo.libraryRoot(entry.space), "/")) }
         catch (e: CancellationException) { throw e }
-        catch (e: Exception) { error = e.message ?: "读取目标目录失败" }
+        catch (e: Exception) { error = e.message ?: bi("读取目标目录失败", "Could not load the destination folder") }
     }
     val target = trail.lastOrNull()
     AlertDialog(
@@ -141,16 +145,16 @@ internal fun LibraryActionDialog(repo: PhotosRepository, action: LibraryAction, 
                 if (!transfer) {
                     OutlinedTextField(
                         value = name, onValueChange = { name = it }, enabled = !busy,
-                        singleLine = true, label = { Text("名称") }, modifier = Modifier.fillMaxWidth()
+                        singleLine = true, label = { Text(bi("名称", "Name")) }, modifier = Modifier.fillMaxWidth()
                     )
                 } else {
                     Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
                         Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text("目标目录：${target?.name ?: "读取中…"}", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium)
-                            Text("已有同名文件或文件夹时自动跳过。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(bi("目标目录：${target?.name ?: "读取中…"}", "Destination: ${target?.name ?: "Loading…"}"), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium)
+                            Text(bi("已有同名文件或文件夹时自动跳过。", "Existing files and folders with the same name are skipped."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
-                    if (trail.size > 1) TextButton(onClick = { trail = trail.dropLast(1) }, enabled = !busy) { Text("‹ 返回上一级") }
+                    if (trail.size > 1) TextButton(onClick = { trail = trail.dropLast(1) }, enabled = !busy) { Text(bi("‹ 返回上一级", "‹ Parent folder")) }
                     if (target != null) key(target.id) {
                         val children = remember { LibraryListing<LibraryFolder>() }
                         LaunchedEffect(children.request) { children.load { repo.libraryFolders(entry.space, target.id, it) } }
@@ -162,7 +166,7 @@ internal fun LibraryActionDialog(repo: PhotosRepository, action: LibraryAction, 
                                     modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(enabled = !busy && !(entry.folder && child.id == entry.id)) { trail = trail + child }
                                 )
                             }
-                            item { ListStatus(children.error, children.loading, children.more, "更多文件夹") { children.request++ } }
+                            item { ListStatus(children.error, children.loading, children.more, bi("更多文件夹", "More folders")) { children.request++ } }
                         }
                     }
                 }
@@ -181,11 +185,11 @@ internal fun LibraryActionDialog(repo: PhotosRepository, action: LibraryAction, 
                             else { repo.nameLibraryEntry(action, entry, name); null }
                             submitted(task)
                         } catch (e: CancellationException) { throw e }
-                        catch (e: Exception) { error = e.message ?: "操作失败"; busy = false }
+                        catch (e: Exception) { error = e.message ?: bi("操作失败", "Operation failed"); busy = false }
                     }
                 }
-            ) { Text(if (transfer) "${action.label}到此目录" else "确认") }
+            ) { Text(if (transfer) bi("${action.label}到此目录", "${action.label} to this folder") else bi("确认", "Confirm")) }
         },
-        dismissButton = { TextButton(enabled = !busy, onClick = dismiss) { Text("取消") } }
+        dismissButton = { TextButton(enabled = !busy, onClick = dismiss) { Text(bi("取消", "Cancel")) } }
     )
 }

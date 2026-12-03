@@ -37,7 +37,7 @@ class PhotoFavoriteDetailsTest {
             for (space in PhotoSpace.entries) {
                 val api = "${space.apiPrefix}.Browse.Item"
                 queue("""{"list":[{"id":18,"filename":"fixture.jpg","filesize":99}]}""")
-                val item = repo.favoritePage(space, offset = 60, limit = 60).single()
+                val item = repo.nativeFavoritePage(space, offset = 60, limit = 60).single()
                 val list = server.takeRequest().requestUrl!!
                 assertEquals(api, list.queryParameter("api"))
                 assertEquals("list", list.queryParameter("method"))
@@ -49,7 +49,7 @@ class PhotoFavoriteDetailsTest {
                 queue("""{"list":[{"id":18,"additional":{"rating":4,"description":"sample","tag":[{"id":9,"name":"样本"}],"exif":{"camera":"fixture","iso":"100"},
                     "resolution":{"width":4000,"height":3000}$extra}}]}""")
                 val details = repo.photoDetails(item)
-                assertEquals(team, details.favorite)
+                assertFalse(details.favorite) // The original DSM team favorite is not a common marker.
                 assertEquals(4, details.rating)
                 assertEquals("sample", details.description)
                 assertEquals(listOf(PhotoTag(9, "样本")), details.tags)
@@ -61,15 +61,17 @@ class PhotoFavoriteDetailsTest {
                 assertEquals("get", get.queryParameter("method"))
                 assertEquals("[18]", get.queryParameter("id"))
                 assertTrue(get.queryParameter("additional")!!.contains("\"exif\""))
-                queue("{}")
-                repo.setFavorite(item, !team)
-                val post = server.takeRequest()
-                val form = ("http://localhost/?" + post.body.readUtf8()).toHttpUrl()
-                assertEquals("POST", post.method)
-                assertEquals(api, form.queryParameter("api"))
-                assertEquals("set_favorite", form.queryParameter("method"))
-                assertEquals("[18]", form.queryParameter("id"))
-                assertEquals((!team).toString(), form.queryParameter("favorite"))
+                if (!team) {
+                    queue("{}")
+                    repo.setFavorite(item, true)
+                    val post = server.takeRequest()
+                    val form = ("http://localhost/?" + post.body.readUtf8()).toHttpUrl()
+                    assertEquals("POST", post.method)
+                    assertEquals(api, form.queryParameter("api"))
+                    assertEquals("set_favorite", form.queryParameter("method"))
+                    assertEquals("[18]", form.queryParameter("id"))
+                    assertEquals("true", form.queryParameter("favorite"))
+                }
                 fun nextEdit() = ("http://localhost/?" + server.takeRequest().body.readUtf8()).toHttpUrl()
                 queue("""{"error_list":[]}""")
                 repo.setPhotoRating(item, 0)

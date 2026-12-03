@@ -33,12 +33,12 @@ class EasyTierAutoDetector(
             parseConfigFileAtPath(
                 "/synohub-provision/client.toml",
                 currentNasPort,
-                "群晖 /synohub-provision/client.toml"
+                bi("群晖 /synohub-provision/client.toml", "NAS /synohub-provision/client.toml")
             )?.let {
                 traceParts += "配网目录(/synohub-provision/client.toml):命中"
                 return AutoDetectReport(it, traceParts.joinToString("; "), debugParts.joinToString(" | "))
             }
-            detectFromFileStationFolder("/synohub-provision", currentNasPort, "群晖 /synohub-provision 目录")?.let {
+            detectFromFileStationFolder("/synohub-provision", currentNasPort, bi("群晖 /synohub-provision 目录", "NAS folder /synohub-provision"))?.let {
                 traceParts += "配网目录(/synohub-provision):命中"
                 return AutoDetectReport(it, traceParts.joinToString("; "), debugParts.joinToString(" | "))
             }
@@ -55,7 +55,7 @@ class EasyTierAutoDetector(
             return AutoDetectReport(it, traceParts.joinToString("; "), debugParts.joinToString(" | "))
         }
         for (folder in listOf("/docker/easytier", "/docker")) {
-            detectFromFileStationFolder(folder, currentNasPort, "群晖 $folder 目录")?.let {
+            detectFromFileStationFolder(folder, currentNasPort, bi("群晖 $folder 目录", "NAS folder $folder"))?.let {
                 traceParts += "目录($folder):命中"
                 return AutoDetectReport(it, traceParts.joinToString("; "), debugParts.joinToString(" | "))
             }
@@ -123,7 +123,7 @@ class EasyTierAutoDetector(
             traceParts += "容器($name)未提取到参数"
         }
         if (hasPrivateAtBind) {
-            traceParts += "提示:容器配置在私有路径(/@...)，DSM API无权读取；请在群晖新建共享目录 /synohub-provision 并放入 client.toml"
+            traceParts += "提示:使用套件配对或现有仅允许获准账号读取的 /synohub-provision"
         }
         return null
     }
@@ -221,7 +221,7 @@ class EasyTierAutoDetector(
                     nasPort = currentNasPort,
                     ipv4 = ""
                 ),
-                source = "Docker 容器 ($containerName 环境变量)"
+                source = bi("Docker 容器 ($containerName 环境变量)", "Docker container ($containerName environment)")
             )
         }
 
@@ -240,7 +240,7 @@ class EasyTierAutoDetector(
                         nasPort = currentNasPort,
                         ipv4 = ""
                     ),
-                    source = "Docker 容器 ($containerName 启动命令)"
+                    source = bi("Docker 容器 ($containerName 启动命令)", "Docker container ($containerName command)")
                 )
             }
         }
@@ -251,7 +251,7 @@ class EasyTierAutoDetector(
             val mappedHostFile = mapContainerPathToHost(configFileInContainer, containerToHostMappings)
             val fsFile = mappedHostFile?.let(::toFileStationPath)
             if (fsFile != null) {
-                parseConfigFileAtPath(fsFile, currentNasPort, "Docker 配置文件 ($fsFile)")?.let {
+                parseConfigFileAtPath(fsFile, currentNasPort, bi("Docker 配置文件 ($fsFile)", "Docker configuration ($fsFile)"))?.let {
                     return it
                 }
             }
@@ -261,11 +261,11 @@ class EasyTierAutoDetector(
         for (hostPath in hostBindPaths) {
             val fsPath = toFileStationPath(hostPath) ?: continue
             if (fsPath.endsWith(".toml", ignoreCase = true)) {
-                parseConfigFileAtPath(fsPath, currentNasPort, "Docker 挂载文件 ($fsPath)")?.let {
+                parseConfigFileAtPath(fsPath, currentNasPort, bi("Docker 挂载文件 ($fsPath)", "Docker-mounted file ($fsPath)"))?.let {
                     return it
                 }
             } else {
-                detectFromFileStationFolder(fsPath, currentNasPort, "Docker 挂载目录 ($fsPath)")?.let {
+                detectFromFileStationFolder(fsPath, currentNasPort, bi("Docker 挂载目录 ($fsPath)", "Docker-mounted folder ($fsPath)"))?.let {
                     return it
                 }
             }
@@ -308,11 +308,11 @@ class EasyTierAutoDetector(
             }
 
             if (content.isNotBlank()) {
-                parseTextCandidate(content, currentNasPort, "Compose 项目 ($name)")?.let { return it }
+                parseTextCandidate(content, currentNasPort, bi("Compose 项目 ($name)", "Compose project ($name)"))?.let { return it }
             }
             val fsFolder = toFileStationPath(path)
             if (fsFolder != null) {
-                detectFromFileStationFolder(fsFolder, currentNasPort, "Compose 目录 ($fsFolder)")?.let {
+                detectFromFileStationFolder(fsFolder, currentNasPort, bi("Compose 目录 ($fsFolder)", "Compose folder ($fsFolder)"))?.let {
                     return it
                 }
             }
@@ -361,12 +361,12 @@ class EasyTierAutoDetector(
                 continue
             }
 
-            parseTextCandidate(script, currentNasPort, "计划任务 ($name)")?.let { return it }
+            parseTextCandidate(script, currentNasPort, bi("计划任务 ($name)", "Scheduled task ($name)"))?.let { return it }
 
             val configPathMatch = Regex("""(?:-c|--config-file)\s+["']?(/[^\s"']+\.toml)["']?""").find(script)
             val fsPath = configPathMatch?.groupValues?.get(1)?.let(::toFileStationPath)
             if (fsPath != null) {
-                parseConfigFileAtPath(fsPath, currentNasPort, "计划任务引用配置 ($fsPath)")?.let {
+                parseConfigFileAtPath(fsPath, currentNasPort, bi("计划任务引用配置 ($fsPath)", "Configuration referenced by scheduled task ($fsPath)"))?.let {
                     return it
                 }
             }

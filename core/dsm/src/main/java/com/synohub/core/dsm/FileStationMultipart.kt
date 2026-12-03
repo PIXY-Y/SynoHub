@@ -5,9 +5,9 @@ import okhttp3.RequestBody
 import okio.Buffer
 import okio.BufferedSink
 
-// DSM File Station expects a length for the entire HTTP request, but on DSM 7.4.1
-// putting Content-Length on the individual form parts makes a valid upload fail with 401.
-internal fun MultipartBody.forFileStationUpload(): RequestBody {
+// DSM expects one length for the whole request, not one per field. On DSM 7.4.1,
+// per-part Content-Length reproduces File Station error 401 and Package Center error 108.
+internal fun MultipartBody.forDsmUpload(): RequestBody {
     fun formWithData(includeData: Boolean): MultipartBody {
         val builder = MultipartBody.Builder(boundary).setType(type)
         for (part in parts) {
@@ -26,7 +26,7 @@ internal fun MultipartBody.forFileStationUpload(): RequestBody {
     // The original file stream is opened once, when the real request is written.
     val envelopeSize = Buffer().also { formWithData(false).writeTo(it) }.size
     val length = envelopeSize + parts.sumOf {
-        it.body.contentLength().also { size -> require(size >= 0) { "File Station 上传需要已知的文件大小" } }
+        it.body.contentLength().also { size -> require(size >= 0) { bi("File Station 上传需要已知的文件大小", "File Station requires a known upload size") } }
     }
     val form = formWithData(true)
     return object : RequestBody() {

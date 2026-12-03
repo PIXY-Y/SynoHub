@@ -1,0 +1,1 @@
+[{"step_title":"OpenList","items":[{"type":"password","subitems":[{"key":"wizard_openlist_password","desc":"Set a separate OpenList admin password (at least 12 characters). 设置独立的 OpenList 管理密码（至少 12 个字符）。","validator":{"allowBlank":false,"minLength":12}}]}]}]

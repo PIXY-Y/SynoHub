@@ -27,7 +27,7 @@ import java.util.concurrent.TimeUnit
 class ConnectionRouter(
     private val tunnelEngine: TunnelEngine,
     private val probeTimeoutMs: Long = 800L,
-    private val easyTierPollTimeoutMs: Long = 15_000L,
+    private val easyTierPollTimeoutMs: Long = 30_000L,
     private val easyTierPollIntervalMs: Long = 500L,
     private val onPinCertificate: ((String) -> Unit)? = null
 ) {
@@ -160,7 +160,7 @@ class ConnectionRouter(
     private suspend fun resolveRoute(silentIfConnected: Boolean): ConnectionState {
         val current = config
         if (current.lanHost.isBlank() && !current.easyTier.isConfigured()) {
-            val error = ConnectionState.Error("请先配置局域网地址或 EasyTier 参数")
+            val error = ConnectionState.Error(networkText("请先配置局域网地址或 EasyTier 参数", "Configure a LAN address or EasyTier first"))
             _state.value = error
             return error
         }
@@ -195,7 +195,7 @@ class ConnectionRouter(
         if (s is ConnectionState.Connected) return s.baseUrl
         val cached = lastConnectedBaseUrl
         if (s is ConnectionState.Probing && cached != null) return cached
-        error("NAS 尚未连接: $s")
+        error(networkText("NAS 尚未连接: $s", "NAS is not connected: $s"))
     }
 
     fun activeEndpointForPort(lanPort: Int, localForwardPort: Int): String {
@@ -213,23 +213,23 @@ class ConnectionRouter(
     private suspend fun resolveLanOnly(cfg: NetworkConfig, silent: Boolean): ConnectionState {
         tunnelEngine.stop()
         if (cfg.lanHost.isBlank()) {
-            return ConnectionState.Error("未配置局域网地址")
+            return ConnectionState.Error(networkText("未配置局域网地址", "No LAN address configured"))
         }
         if (!silent) {
-            _state.value = ConnectionState.Probing("正在探测局域网 ${cfg.lanHost}:${cfg.lanPort}...")
+            _state.value = ConnectionState.Probing(networkText("正在探测局域网 ${cfg.lanHost}:${cfg.lanPort}...", "Checking LAN at ${cfg.lanHost}:${cfg.lanPort}…"))
         }
         val lanUrl = cfg.lanBaseUrl()
         val latency = probeDsmEndpoint(lanUrl)
         return if (latency != null) {
             ConnectionState.Connected(RouteMode.LAN, lanUrl, latency)
         } else {
-            ConnectionState.Error("局域网不可达 ($lanUrl)")
+            ConnectionState.Error(networkText("局域网不可达 ($lanUrl)", "LAN is unreachable ($lanUrl)"))
         }
     }
 
     private suspend fun resolveEasyTierOnly(cfg: NetworkConfig, silent: Boolean): ConnectionState {
         if (!cfg.easyTier.isConfigured()) {
-            return ConnectionState.Error("未启用或未完整配置 EasyTier")
+            return ConnectionState.Error(networkText("未启用或未完整配置 EasyTier", "EasyTier is disabled or not fully configured"))
         }
         return connectViaEasyTier(cfg, silent)
     }
@@ -237,7 +237,7 @@ class ConnectionRouter(
     private suspend fun resolveAuto(cfg: NetworkConfig, silent: Boolean): ConnectionState {
         if (cfg.lanHost.isNotBlank()) {
             if (!silent) {
-                _state.value = ConnectionState.Probing("正在优先探测局域网...")
+                _state.value = ConnectionState.Probing(networkText("正在优先探测局域网...", "Checking the LAN first…"))
             }
             val lanUrl = cfg.lanBaseUrl()
             val latency = probeDsmEndpoint(lanUrl)
@@ -248,41 +248,45 @@ class ConnectionRouter(
         }
 
         if (!cfg.easyTier.isConfigured()) {
-            return ConnectionState.Error("局域网不可达，且未开启 EasyTier 远程直连")
+            return ConnectionState.Error(networkText("局域网不可达，且未开启 EasyTier 远程直连", "LAN is unreachable and EasyTier remote access is off"))
         }
         return connectViaEasyTier(cfg, silent)
     }
 
     private suspend fun connectViaEasyTier(cfg: NetworkConfig, silent: Boolean): ConnectionState {
         if (!silent) {
-            _state.value = ConnectionState.Probing("正在通过 EasyTier P2P 握手...")
+            _state.value = ConnectionState.Probing(networkText("正在通过 EasyTier 连接 DSM…", "Connecting to DSM via EasyTier…"))
         }
         try {
             tunnelEngine.start(cfg.easyTier)
         } catch (e: IOException) {
-            return ConnectionState.Error("启动 EasyTier 失败：${e.message}")
+            return ConnectionState.Error(networkText("启动 EasyTier 失败：${e.message}", "Could not start EasyTier: ${e.message}"))
         }
 
         val forwardUrl = cfg.easyTierBaseUrl()
-        val deadline = System.currentTimeMillis() + easyTierPollTimeoutMs
-        while (System.currentTimeMillis() < deadline) {
-            val latency = probeDsmEndpoint(forwardUrl)
+        val started = System.nanoTime()
+        while (true) {
+            val remaining = easyTierPollTimeoutMs - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+            if (remaining <= 0) break
+            // The socket is loopback, but its TLS handshake and DSM response cross the tunnel.
+            val latency = probeDsmEndpoint(forwardUrl, minOf(remaining, 7_000L))
             if (latency != null) {
                 return ConnectionState.Connected(RouteMode.EASYTIER, forwardUrl, latency)
             }
             delay(easyTierPollIntervalMs)
         }
-        return ConnectionState.Error("EasyTier 隧道建立超时，请检查节点或网络密钥")
+        return ConnectionState.Error(networkText("EasyTier 隧道建立超时，请检查节点或网络密钥", "The EasyTier tunnel timed out. Check the peer and network key."))
     }
 
-    private suspend fun probeDsmEndpoint(baseUrl: String): Long? = withContext(Dispatchers.IO) {
+    private suspend fun probeDsmEndpoint(baseUrl: String, timeoutMs: Long = probeTimeoutMs): Long? = withContext(Dispatchers.IO) {
         val url = "$baseUrl/webapi/query.cgi?api=SYNO.API.Info&version=1&method=query&query=SYNO.API.Auth"
         val request = Request.Builder().url(url).get().build()
         val startNs = System.nanoTime()
         runCatching {
             probeClient.newBuilder()
-                .connectTimeout(probeTimeoutMs, TimeUnit.MILLISECONDS)
-                .readTimeout(probeTimeoutMs, TimeUnit.MILLISECONDS)
+                .connectTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+                .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+                .callTimeout(timeoutMs, TimeUnit.MILLISECONDS)
                 .build()
                 .newCall(request)
                 .execute()

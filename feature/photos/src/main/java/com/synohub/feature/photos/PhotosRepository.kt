@@ -1,5 +1,7 @@
 package com.synohub.feature.photos
 
+import com.synohub.core.dsm.AppLocale
+import com.synohub.core.dsm.bi
 import com.synohub.core.dsm.DsmClient
 import com.synohub.core.dsm.arr
 import com.synohub.core.dsm.intVal
@@ -9,6 +11,7 @@ import com.synohub.core.dsm.str
 import com.synohub.core.network.NetworkConfig
 import com.synohub.core.network.photoShareLink
 import com.synohub.core.player.VideoPosterModel
+import com.synohub.core.player.PhotoThumbnailModel
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -17,9 +20,11 @@ import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 
-enum class PhotoSpace(val apiPrefix: String, val label: String, val uploadFolder: String) {
-    PERSONAL("SYNO.Foto", "个人空间", "/home/Photos/SynoHub"),
-    SHARED("SYNO.FotoTeam", "共享空间", "/photo/SynoHub")
+enum class PhotoSpace(val apiPrefix: String, private val zh: String, private val en: String, val uploadFolder: String) {
+    PERSONAL("SYNO.Foto", "个人空间", "Personal Space", "/home/Photos"),
+    SHARED("SYNO.FotoTeam", "共享空间", "Shared Space", "/photo");
+
+    val label: String get() = bi(zh, en)
 }
 
 internal fun parsePhotoItems(data: JsonObject, space: PhotoSpace, albumId: Long? = null): List<PhotoItem> =
@@ -33,10 +38,11 @@ internal fun parsePhotoItems(data: JsonObject, space: PhotoSpace, albumId: Long?
             durationSec = extra?.obj("video_meta")?.intVal("duration", 0)?.div(1000) ?: 0,
             space = if (albumId == null) space else when (obj.longVal("owner_user_id", -1)) {
                 0L -> PhotoSpace.SHARED
-                -1L -> error("Photos 未返回相册项目所属空间")
+                -1L -> error(bi("Photos 未返回相册项目所属空间", "Photos did not return the item’s source space"))
                 else -> PhotoSpace.PERSONAL
             },
             unitId = extra?.obj("thumbnail")?.longVal("unit_id")?.takeIf { it > 0 },
+            folder = extra?.str("folder")?.takeIf { it.startsWith('/') },
             albumId = albumId
         )
     }.orEmpty()
@@ -57,19 +63,21 @@ data class PhotoItem(
     val albumId: Long? = null,
     val receivedAlbum: Boolean = false,
     val allowDownload: Boolean = true,
-    internal val receivedAccess: ReceivedPhotoAccess? = null
+    internal val receivedAccess: ReceivedPhotoAccess? = null,
+    val folder: String? = null
 ) {
     val isVideo: Boolean get() = type == "video"
 
     fun dateGroupLabel(): String {
-        if (timeEpochSec <= 0L) return "未知日期"
+        if (timeEpochSec <= 0L) return bi("未知日期", "Unknown date")
         val date = Instant.ofEpochSecond(timeEpochSec)
             .atZone(ZoneOffset.UTC)
             .toLocalDate()
-        return DATE_FORMATTER.format(date)
+        return (if (AppLocale.isEnglish) EN_DATE else DATE_FORMATTER).format(date)
     }
 
     companion object {
+        private val EN_DATE = DateTimeFormatter.ofPattern("MMM d, yyyy", java.util.Locale.ENGLISH)
         private val DATE_FORMATTER = DateTimeFormatter.ofPattern("yyyy年MM月dd日")
     }
 }
@@ -109,7 +117,7 @@ class PhotosRepository(
         val params = buildMap {
             put("offset", offset.toString())
             put("limit", limit.toString())
-            put("additional", if (albumId == null) """["thumbnail","video_meta"]""" else """["thumbnail","video_meta","provider_user_id"]""")
+            put("additional", if (albumId == null) """["thumbnail","video_meta","folder"]""" else """["thumbnail","video_meta","provider_user_id","folder"]""")
             if (albumId != null) put("album_id", albumId.toString())
             if (albumId == null) {
                 put("sort_by", "takentime")
@@ -140,7 +148,7 @@ class PhotosRepository(
                     "additional" to """["thumbnail"]"""
                 )
             )
-            val rows = data.arr("list") ?: error("Photos 未返回相册列表")
+            val rows = data.arr("list") ?: error(bi("Photos 未返回相册列表", "Photos did not return the album list"))
             albums += rows.map { el ->
                 val obj = el.jsonObject
                 val thumb = obj.obj("additional")?.obj("thumbnail")
@@ -192,15 +200,15 @@ class PhotosRepository(
                 "item" to encodeAlbumItems(items)
             )
         )
-        check(result.arr("error_list").isNullOrEmpty()) { "部分项目未加入相册，请刷新核对" }
+        check(result.arr("error_list").isNullOrEmpty()) { bi("部分项目未加入相册，请刷新核对", "Some items were not added. Refresh the album to check.") }
     }
 
     suspend fun deleteItems(space: PhotoSpace, items: List<PhotoItem>) {
         if (items.isEmpty()) return
-        require(items.all { it.space == space && it.albumId == null }) { "请从原始空间管理照片；相册仅支持移出项目" }
+        require(items.all { it.space == space && it.albumId == null }) { bi("请从原始空间管理照片；相册仅支持移出项目", "Manage original photos in their source space. Inside an album, you can only remove them from the album.") }
         val idsJson = items.joinToString(",", prefix = "[", postfix = "]") { it.id.toString() }
         val bgApi = "${space.apiPrefix}.BackgroundTask.File"
-        if (client.isApiAvailable(bgApi)) {
+        val result = if (client.isApiAvailable(bgApi)) {
             client.post(
                 api = bgApi,
                 preferredVersion = 1,
@@ -215,6 +223,7 @@ class PhotosRepository(
                 params = mapOf("id" to idsJson)
             )
         }
+        check(result.arr("error_list").isNullOrEmpty()) { bi("群晖未接受所有删除项，请刷新核对", "The NAS did not accept all items for deletion. Refresh to check.") }
     }
 
     fun thumbnailUrl(space: PhotoSpace, unitId: Long, cacheKey: String, size: String, baseUrl: String,
@@ -242,9 +251,11 @@ class PhotosRepository(
     internal fun thumbnailModel(item: PhotoItem, large: Boolean, baseUrl: String): Any? {
         val thumb = if (client.isApiAvailable("${item.space.apiPrefix}.Thumbnail"))
             itemThumbnailUrl(item, large, baseUrl) else null
-        // An invited album keeps its DSM-scoped preview; never fetch originals to draw its grid.
-        if (!item.isVideo || item.receivedAlbum || !item.allowDownload) return thumb
-        return VideoPosterModel(downloadUrl(item, baseUrl), item.filesize, item.cacheKey, thumb)
+        // A shared preview must never promote thumbnail access into original-video access.
+        if(!item.allowDownload || (item.receivedAlbum && (item.albumId==null || item.receivedAccess==null)) || !client.isApiAvailable("${if(item.albumId!=null) PhotoSpace.PERSONAL.apiPrefix else item.space.apiPrefix}.Download"))return thumb
+        return if (item.isVideo) VideoPosterModel(downloadUrl(item,baseUrl),item.filesize,item.cacheKey,thumb)
+        else if (item.receivedAlbum) thumb
+        else PhotoThumbnailModel(thumb, downloadUrl(item,baseUrl), "${item.cacheKey}:${item.filesize}:${item.timeEpochSec}", if (large) 1440 else 384)
     }
 
     fun downloadUrl(item: PhotoItem, baseUrl: String): String = client.buildDirectUrl(

@@ -18,10 +18,9 @@ class PlacesAndStacksTest {
             {"id":6,"additional":{"gps":{"latitude":29.124,"longitude":119.481},"address":{"country":"测试","second_level":"示例"}}}
         ]}"""), PhotoSpace.SHARED)
         assertEquals(listOf(4L,5L,6L), points.map { it.item.id })
-        assertEquals(.5f,points[0].point.x,0f)
-        assertEquals(.5f,points[0].point.y,0f)
-        assertEquals(listOf(5L,6L),geoBuckets(points).first().map { it.item.id })
-        assertEquals("测试 · 示例",points[1].label)
+        assertEquals(0.0,points[0].latitude,0.0)
+        assertEquals(0.0,points[0].longitude,0.0)
+        assertEquals("示例 · 测试",points[1].label)
         assertEquals(PhotoSpace.SHARED, points[2].item.space)
     }
 

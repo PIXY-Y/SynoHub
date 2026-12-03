@@ -1,0 +1,12 @@
+{
+  "lib/arm64-v8a/libandroidx.graphics.path.so": "41e9a793c43a0f4fddb19e33f346bace464f30f888ba7b9eaf96294ea115bfb6",
+  "lib/arm64-v8a/libeasytier_core.so": "f29b7f1d8f07aabafa401fd7e1f2db83625dd436120b53d4f5bbc5f30998f30d",
+  "lib/arm64-v8a/libmaplibre.so": "d3b1d30a6caedb1eaff971dfe276fc97759bc51d8decf9514bdb92e2845f50ab",
+  "lib/armeabi-v7a/libandroidx.graphics.path.so": "41399eba6fc2a60f6f14642375c1824f3cf25eb8fec7397d753730a3ceda3e2b",
+  "lib/armeabi-v7a/libmaplibre.so": "7b1a603314492277f1670bb4dccfda24a48891d1262becc3825976147c77c56e",
+  "lib/x86/libandroidx.graphics.path.so": "eb0570b41fd3bff25d8204a967c03bd7550719e768b791f680cc40cbe35f29af",
+  "lib/x86/libmaplibre.so": "4881ec249798befcf13b7d19a5acf0a8e8e7fae709acf62d21383c3717f93507",
+  "lib/x86_64/libandroidx.graphics.path.so": "4e56c996f13670e70082658de7880c4020eabf4f25e43387f88ed78a713fc9f0",
+  "lib/x86_64/libeasytier_core.so": "d2e58cd16d4af04a17825dcec343cb314ef31845a03587ea6ea09a2954eadd7a",
+  "lib/x86_64/libmaplibre.so": "fcf17fe58bb247edbe646764c42448b8a289a678aeccdb3894a0cd02eb9592b0"
+}

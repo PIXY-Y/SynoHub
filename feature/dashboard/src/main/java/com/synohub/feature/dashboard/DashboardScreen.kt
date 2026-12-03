@@ -1,8 +1,12 @@
 package com.synohub.feature.dashboard
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -13,6 +17,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -24,7 +29,6 @@ import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material.icons.outlined.Web
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -46,13 +50,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.synohub.core.dsm.AppLocale
+import com.synohub.core.dsm.AppVisualState
 import com.synohub.core.dsm.DsmFormatters
+import com.synohub.core.dsm.VisualStyle
 import com.synohub.core.dsm.bi
 import com.synohub.core.network.RouteMode
 
@@ -69,6 +81,7 @@ fun DashboardScreen(
     onNavigateToDownloads: () -> Unit,
     onNavigateToDsmWeb: () -> Unit,
     onOpenNetworkControl: () -> Unit = {},
+    onOpenHardware: () -> Unit = onNavigateToDsmWeb,
     onWake: () -> Unit,
     onSchedule: () -> Unit,
     onReconnect: () -> Unit,
@@ -80,12 +93,16 @@ fun DashboardScreen(
 
     val data = state.data
     val online = data != null && !state.isOffline && !state.shutdownRequested
+    val isExpanded = LocalConfiguration.current.screenWidthDp >= 600
+    val visualStyle by AppVisualState.style.collectAsStateWithLifecycle()
+    val bottomClearance = if (visualStyle == VisualStyle.GLASS) 96.dp else 16.dp
 
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
+    Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().widthIn(max = 960.dp),
+            contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = bottomClearance),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
         state.powerNotice?.let { notice ->
             item {
                 Card(
@@ -113,12 +130,34 @@ fun DashboardScreen(
             }
         }
 
-        if (data != null && online) item {
-            SummaryCard(summary = data.summary, onRefresh = viewModel::refresh)
-        }
-
-        if (data != null && online) item {
-            UtilizationRow(util = data.utilization)
+        if (data != null && online) {
+            if (isExpanded) {
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            SummaryCard(summary = data.summary, onRefresh = viewModel::refresh)
+                            NetworkSpeedCard(util = data.utilization)
+                        }
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            GaugeCard(bi("CPU", "CPU"), data.utilization.cpuPercent, MaterialTheme.colorScheme.primary, Modifier.weight(1f))
+                            GaugeCard(bi("内存", "Memory"), data.utilization.ramPercent, MaterialTheme.colorScheme.primary, Modifier.weight(1f))
+                        }
+                    }
+                }
+            } else {
+                item { SummaryCard(summary = data.summary, onRefresh = viewModel::refresh) }
+                item { UtilizationRow(util = data.utilization) }
+            }
         } else item {
             Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(when {
@@ -143,8 +182,7 @@ fun DashboardScreen(
                 wakeEnabled = state.isOffline,
                 onWake = onWake,
                 onSchedule = onSchedule,
-                onDsmWeb = onNavigateToDsmWeb,
-                onNetworkControl = onOpenNetworkControl,
+                onHardware = onOpenHardware,
                 onRequestReboot = { pendingPowerConfirm = NasPowerConfirm.REBOOT },
                 onRequestShutdown = { pendingPowerConfirm = NasPowerConfirm.SHUTDOWN }
             )
@@ -158,8 +196,24 @@ fun DashboardScreen(
                     fontWeight = FontWeight.SemiBold
                 )
             }
-            items(data.volumes.size) { index ->
-                VolumeCard(volume = data.volumes[index])
+            if (isExpanded && data.volumes.size > 1) {
+                val pairs = data.volumes.chunked(2)
+                items(pairs.size) { rowIndex ->
+                    val rowVolumes = pairs[rowIndex]
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        rowVolumes.forEach { volume ->
+                            VolumeCard(volume = volume, modifier = Modifier.weight(1f))
+                        }
+                        if (rowVolumes.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+            } else {
+                items(data.volumes.size) { index ->
+                    VolumeCard(volume = data.volumes[index])
+                }
             }
         }
 
@@ -174,6 +228,7 @@ fun DashboardScreen(
             items(data.disks.size) { index ->
                 DiskCard(disk = data.disks[index])
             }
+        }
         }
     }
 
@@ -227,12 +282,48 @@ fun DashboardScreen(
 }
 
 @Composable
-private fun SummaryCard(summary: SystemSummary, onRefresh: () -> Unit) {
+private fun glassCardContainerColor(): Color = MaterialTheme.colorScheme.surfaceContainerLow
+
+@Composable
+private fun glassCardBorder(): BorderStroke? {
+    val style by AppVisualState.style.collectAsStateWithLifecycle()
+    if (style != VisualStyle.GLASS) return null
+    val isDark = MaterialTheme.colorScheme.background.red < 0.2f
+    val borderColor = if (isDark) Color.White.copy(alpha = 0.10f) else Color(0xFFE8EAEE)
+    return BorderStroke(1.dp, borderColor)
+}
+
+@Composable
+private fun glassCardElevation(isGlass: Boolean) = CardDefaults.cardElevation(defaultElevation = 0.dp)
+
+@Composable
+private fun Modifier.glassCardShadow(isGlass: Boolean, shape: Shape): Modifier {
+    val isDark = MaterialTheme.colorScheme.background.red < 0.2f
+    return if (isGlass && !isDark) {
+        shadow(
+            elevation = 5.dp,
+            shape = shape,
+            ambientColor = Color.Black.copy(alpha = 0.06f),
+            spotColor = Color.Black.copy(alpha = 0.06f),
+            clip = false
+        )
+    } else {
+        this
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SummaryCard(summary: SystemSummary, onRefresh: () -> Unit, modifier: Modifier = Modifier) {
+    val isGlass = AppVisualState.style.collectAsStateWithLifecycle().value == VisualStyle.GLASS
+    val cardShape = RoundedCornerShape(if (isGlass) 22.dp else 18.dp)
     Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
+        modifier = modifier.fillMaxWidth().glassCardShadow(isGlass, cardShape),
+        shape = cardShape,
+        border = glassCardBorder(),
+        elevation = glassCardElevation(isGlass),
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+            containerColor = glassCardContainerColor()
         )
     ) {
         Column(Modifier.padding(16.dp)) {
@@ -269,11 +360,12 @@ private fun SummaryCard(summary: SystemSummary, onRefresh: () -> Unit) {
                 }
             }
             Spacer(Modifier.height(12.dp))
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                MetricPill(bi("运行 ", "Uptime ") + summary.uptime, Modifier.weight(1f))
+                MetricPill(bi("运行 ", "Uptime ") + summary.uptime)
                 if (summary.sysTempC > 0) {
                     MetricPill(bi("温度 ", "Temp ") + "${summary.sysTempC}°C")
                 }
@@ -289,85 +381,143 @@ private fun SummaryCard(summary: SystemSummary, onRefresh: () -> Unit) {
 private fun MetricPill(text: String, modifier: Modifier = Modifier) {
     Surface(
         modifier = modifier,
-        color = MaterialTheme.colorScheme.surface,
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
         shape = RoundedCornerShape(10.dp)
     ) {
         Text(
             text = text,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            style = MaterialTheme.typography.labelMedium
+            style = MaterialTheme.typography.labelMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
 
 @Composable
-private fun UtilizationRow(util: UtilizationSnapshot) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+private fun UtilizationRow(util: UtilizationSnapshot, modifier: Modifier = Modifier) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            GaugeCard(bi("CPU 负载", "CPU Load"), util.cpuPercent, Modifier.weight(1f))
-            GaugeCard(bi("内存占用", "Memory Usage"), util.ramPercent, Modifier.weight(1f))
+            GaugeCard(bi("CPU", "CPU"), util.cpuPercent, MaterialTheme.colorScheme.primary, Modifier.weight(1f))
+            GaugeCard(bi("内存", "Memory"), util.ramPercent, MaterialTheme.colorScheme.primary, Modifier.weight(1f))
         }
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(14.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+        NetworkSpeedCard(util = util)
+    }
+}
+
+@Composable
+private fun NetworkSpeedCard(util: UtilizationSnapshot, modifier: Modifier = Modifier) {
+    val isGlass = AppVisualState.style.collectAsStateWithLifecycle().value == VisualStyle.GLASS
+    val cardShape = RoundedCornerShape(if (isGlass) 20.dp else 14.dp)
+    Card(
+        modifier = modifier.fillMaxWidth().glassCardShadow(isGlass, cardShape),
+        shape = cardShape,
+        border = glassCardBorder(),
+        elevation = glassCardElevation(isGlass),
+        colors = CardDefaults.cardColors(containerColor = glassCardContainerColor())
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    bi("实时下载  ↓ ", "Download  ↓ ") + DsmFormatters.formatSpeed(util.rxBytesPerSec),
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium
-                )
-                Text(
-                    bi("实时上传  ↑ ", "Upload  ↑ ") + DsmFormatters.formatSpeed(util.txBytesPerSec),
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium
-                )
-            }
+            Text(
+                bi("实时下载  ↓ ", "Download  ↓ ") + DsmFormatters.formatSpeed(util.rxBytesPerSec),
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium
+            )
+            Text(
+                bi("实时上传  ↑ ", "Upload  ↑ ") + DsmFormatters.formatSpeed(util.txBytesPerSec),
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium
+            )
         }
     }
 }
 
 @Composable
-private fun GaugeCard(title: String, percent: Int, modifier: Modifier = Modifier) {
-    val accentColor = if (percent >= 90) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+private fun GaugeCard(title: String, percent: Int, ringColor: Color, modifier: Modifier = Modifier) {
+    val isGlass = AppVisualState.style.collectAsStateWithLifecycle().value == VisualStyle.GLASS
+    val accentColor = when {
+        percent >= 90 -> MaterialTheme.colorScheme.error
+        else -> MaterialTheme.colorScheme.primary
+    }
+    val cardShape = RoundedCornerShape(if (isGlass) 22.dp else 16.dp)
     Card(
-        modifier = modifier,
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+        modifier = modifier.glassCardShadow(isGlass, cardShape),
+        shape = cardShape,
+        border = glassCardBorder(),
+        elevation = glassCardElevation(isGlass),
+        colors = CardDefaults.cardColors(containerColor = glassCardContainerColor())
     ) {
-        Column(Modifier.padding(14.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Bottom
+        if (isGlass) {
+            val trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text(title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(
-                    "$percent%",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = accentColor
+                    title,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.align(Alignment.Start)
+                )
+                Box(modifier = Modifier.size(86.dp), contentAlignment = Alignment.Center) {
+                    Canvas(Modifier.fillMaxSize()) {
+                        val stroke = 8.dp.toPx()
+                        drawArc(
+                            color = trackColor,
+                            startAngle = 0f,
+                            sweepAngle = 360f,
+                            useCenter = false,
+                            style = Stroke(width = stroke, cap = StrokeCap.Round)
+                        )
+                        drawArc(
+                            color = accentColor,
+                            startAngle = -90f,
+                            sweepAngle = (percent.coerceIn(0, 100) / 100f) * 360f,
+                            useCenter = false,
+                            style = Stroke(width = stroke, cap = StrokeCap.Round)
+                        )
+                    }
+                    Text(
+                        "$percent%",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        } else {
+            Column(Modifier.padding(14.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Bottom
+                ) {
+                    Text(title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        "$percent%",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = accentColor
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                LinearProgressIndicator(
+                    progress = { (percent / 100f).coerceIn(0f, 1f) },
+                    color = accentColor,
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(3.dp))
                 )
             }
-            Spacer(Modifier.height(8.dp))
-            LinearProgressIndicator(
-                progress = { (percent / 100f).coerceIn(0f, 1f) },
-                color = accentColor,
-                trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(6.dp)
-                    .clip(RoundedCornerShape(3.dp))
-            )
         }
     }
 }
@@ -380,38 +530,67 @@ private fun QuickJumpGrid(
     wakeEnabled: Boolean,
     onWake: () -> Unit,
     onSchedule: () -> Unit,
-    onDsmWeb: () -> Unit,
-    onNetworkControl: () -> Unit,
+    onHardware: () -> Unit,
     onRequestReboot: () -> Unit,
     onRequestShutdown: () -> Unit
 ) {
+    val isGlass = AppVisualState.style.collectAsStateWithLifecycle().value == VisualStyle.GLASS
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(bi("NAS 控制", "NAS Control"), style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold)
-        FilledTonalButton(
-            onClick = onSchedule,
-            enabled = online && !isPowerBusy,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-            shape = RoundedCornerShape(14.dp)
-        ) {
-            Icon(Icons.Outlined.Schedule, contentDescription = null)
-            Spacer(Modifier.width(8.dp))
-            Text(bi("定时开关机", "Power schedule"), style = MaterialTheme.typography.titleMedium)
+        if (isGlass) {
+            val containerColor = glassCardContainerColor()
+            val contentTint = if (online && !isPowerBusy) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+            val fanShape = RoundedCornerShape(18.dp)
+            Card(
+                onClick = onHardware,
+                enabled = online && !isPowerBusy,
+                modifier = Modifier.fillMaxWidth().glassCardShadow(true, fanShape),
+                shape = fanShape,
+                border = glassCardBorder(),
+                elevation = glassCardElevation(true),
+                colors = CardDefaults.cardColors(
+                    containerColor = containerColor,
+                    disabledContainerColor = containerColor.copy(alpha = 0.85f)
+                )
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 50.dp)
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Outlined.Tune, contentDescription = null, tint = contentTint)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        bi("风扇模式 · 指示灯亮度", "Fan mode · LED brightness"),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Medium,
+                        color = if (online && !isPowerBusy) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        } else {
+            FilledTonalButton(
+                onClick = onHardware, enabled = online && !isPowerBusy,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp), shape = RoundedCornerShape(14.dp)
+            ) {
+                Icon(Icons.Outlined.Tune, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text(bi("风扇模式 · 指示灯亮度", "Fan mode · LED brightness"))
+            }
         }
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             QuickActionTile(
-                label = bi("工作台", "DSM Web"),
-                icon = Icons.Outlined.Web,
-                onClick = onDsmWeb,
-                modifier = Modifier.weight(1f)
-            )
-            QuickActionTile(
-                label = bi("网络调度", "Network"),
-                icon = Icons.Outlined.Tune,
-                onClick = onNetworkControl,
+                label = bi("定时开关机", "Schedule"),
+                icon = Icons.Outlined.Schedule,
+                enabled = online && !isPowerBusy,
+                onClick = onSchedule,
                 modifier = Modifier.weight(1f)
             )
             QuickActionTile(
@@ -442,12 +621,20 @@ private fun QuickActionTile(
     enabled: Boolean = true,
     tint: Color = MaterialTheme.colorScheme.primary
 ) {
+    val isGlass = AppVisualState.style.collectAsStateWithLifecycle().value == VisualStyle.GLASS
+    val containerColor = glassCardContainerColor()
+    val cardShape = RoundedCornerShape(if (isGlass) 18.dp else 14.dp)
     Card(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier,
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+        modifier = modifier.glassCardShadow(isGlass, cardShape),
+        shape = cardShape,
+        border = glassCardBorder(),
+        elevation = glassCardElevation(isGlass),
+        colors = CardDefaults.cardColors(
+            containerColor = containerColor,
+            disabledContainerColor = if (isGlass) containerColor.copy(alpha = 0.85f) else containerColor
+        )
     ) {
         Column(
             modifier = Modifier
@@ -463,11 +650,15 @@ private fun QuickActionTile(
 }
 
 @Composable
-private fun VolumeCard(volume: StorageVolume) {
+private fun VolumeCard(volume: StorageVolume, modifier: Modifier = Modifier) {
+    val isGlass = AppVisualState.style.collectAsStateWithLifecycle().value == VisualStyle.GLASS
+    val cardShape = RoundedCornerShape(if (isGlass) 20.dp else 14.dp)
     Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+        modifier = modifier.fillMaxWidth().glassCardShadow(isGlass, cardShape),
+        shape = cardShape,
+        border = glassCardBorder(),
+        elevation = glassCardElevation(isGlass),
+        colors = CardDefaults.cardColors(containerColor = glassCardContainerColor())
     ) {
         Column(Modifier.padding(14.dp)) {
             Row(
@@ -485,11 +676,14 @@ private fun VolumeCard(volume: StorageVolume) {
             Spacer(Modifier.height(8.dp))
             LinearProgressIndicator(
                 progress = { volume.usageRatio },
-                trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                gapSize = 0.dp,
+                drawStopIndicator = {},
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(6.dp)
-                    .clip(RoundedCornerShape(3.dp))
+                    .height(if (isGlass) 8.dp else 6.dp)
+                    .clip(RoundedCornerShape(999.dp))
             )
             Spacer(Modifier.height(6.dp))
             Text(
@@ -503,10 +697,14 @@ private fun VolumeCard(volume: StorageVolume) {
 
 @Composable
 private fun DiskCard(disk: DiskHealth) {
+    val isGlass = AppVisualState.style.collectAsStateWithLifecycle().value == VisualStyle.GLASS
+    val cardShape = RoundedCornerShape(if (isGlass) 20.dp else 14.dp)
     Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+        modifier = Modifier.fillMaxWidth().glassCardShadow(isGlass, cardShape),
+        shape = cardShape,
+        border = glassCardBorder(),
+        elevation = glassCardElevation(isGlass),
+        colors = CardDefaults.cardColors(containerColor = glassCardContainerColor())
     ) {
         Row(
             modifier = Modifier
