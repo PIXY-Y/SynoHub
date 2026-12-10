@@ -10,25 +10,32 @@ I bought a Synology before I really understood what a NAS could do. What I wante
 
 A minimalist third-party Android client built for everyday Synology workflows. It connects directly over your home LAN, and seamlessly switches to built-in EasyTier peer-to-peer (with relay fallback) when you’re away — no system VPN toggle and no exposed DSM router ports required.
 
-## 0.1.36: Transfer & Photo Upgrades, 2FA Authenticator & HomeLink
+## Changelog
+
+Latest release: **v0.1.36** · [Release notes](docs/releases/0.1.36.en.md) · [Verification](docs/releases/0.1.36.verification.md) · [All releases](https://github.com/PIXY-Y/SynoHub/releases)
+
+<details>
+<summary>Expand recent release notes (0.1.36 – 0.1.33)</summary>
+
+### 0.1.36: Transfer & Photo Upgrades, 2FA Authenticator & HomeLink
 
 - **Transfers & Downloads**: Fixed downloads stalling at 100% in Active without writing files; split Transfer Center into Active/Completed tabs with concurrency limit, Pause All / Cancel All, swipe multi-select, whole-folder downloads, custom local save directory, optional NAS file cleanup on removal, and resumable mobile uploads (`SynoHubOpenList 4.2.10-9`).
-- **Photos & Themes**: Unified long-press swipe multi-select, pinch-to-zoom grid density, 2×2 nested folder covers, per-space upload directories, immersive photo viewer, and thumbnail Recycle Bin grid; added **Nixie Glow** light/dark themes and a built-in **Authenticator (2FA)** at the bottom of Workspace.
+- **Photos & Themes**: Unified long-press swipe multi-select, pinch-to-zoom grid density, 2×2 nested folder covers, per-space upload directories, immersive photo viewer, and thumbnail Recycle Bin grid; added **Nixie Glow** light/dark themes and a built-in **Authenticator (2FA)** at the bottom of Workspace (keeps DSM WebView alive with an inline OTP bar during 2FA setup).
 - **HomeLink Windows Connector**: Published `HomeLink-Windows-x64.zip` (sources in [desktop/HomeLink](desktop/HomeLink/)) to connect via share links or LAN addresses and open DSM Web automatically.
 
 [0.1.36 release notes](docs/releases/0.1.36.en.md) · [Verification](docs/releases/0.1.36.verification.md)
 
-## [0.1.35](docs/releases/0.1.35.en.md)
+### [0.1.35](docs/releases/0.1.35.en.md)
 
 Fixed some bugs.
 
-## 0.1.34: EasyTier first-time pairing
+### 0.1.34: EasyTier first-time pairing
 
 Some phones could sign in to DSM on home Wi-Fi but still find nothing when asked to read the EasyTier configuration. SynoHub now checks the installed SynoHubConnect package first. You can also pair again without clearing the app. We verified a fresh setup on a **DS225+ and Galaxy Z Fold8**, after clearing the phone’s app data and uninstalling the pairing package from the NAS.
 
 [0.1.34 release notes](docs/releases/0.1.34.en.md) · [Test results](docs/releases/0.1.34.verification.md)
 
-## New in 0.1.33
+### New in 0.1.33
 
 **Start the task on your phone; let your NAS finish it.** Close SynoHub after you queue a cloud transfer or BT download. The bytes travel between the NAS and the remote service, not through your phone.
 
@@ -40,6 +47,8 @@ Some phones could sign in to DSM on home Wi-Fi but still find nothing when asked
 | Back up photos or recover deleted files | Schedule photo backups for Wi-Fi or charging, check for duplicates by content, and restore files in batches from the optional recycle bin. |
 
 Also new: password-protected ZIP/7z archives, hardware controls on compatible NAS models, and light and dark Liquid Glass layouts for phones and foldables. [Full release notes →](docs/releases/0.1.33.en.md)
+
+</details>
 
 ## Screenshots
 

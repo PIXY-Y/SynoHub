@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -122,6 +123,13 @@ fun DsmWebScreen(
                 sid = sid,
                 trustSelfSigned = trustSelfSigned,
                 pinnedCertSha256 = pinnedCertSha256,
+                extraTopActions = if (onOpenAuthenticator != null) {
+                    {
+                        IconButton(onClick = onOpenAuthenticator) {
+                            Icon(Icons.Outlined.Key, contentDescription = bi("动态验证码 (2FA)", "Authenticator (2FA)"))
+                        }
+                    }
+                } else null,
                 onClose = { activeIndex = null },
                 modifier = modifier
             )
@@ -395,9 +403,29 @@ fun DsmHardwareScreen(baseUrl: String, sid: String?, trustSelfSigned: Boolean, p
 }
 
 @Composable
-fun DsmSecurityWebScreen(baseUrl: String, sid: String?, trustSelfSigned: Boolean, pinnedCertSha256: String, onClose: () -> Unit) {
+fun DsmSecurityWebScreen(
+    baseUrl: String,
+    sid: String?,
+    trustSelfSigned: Boolean,
+    pinnedCertSha256: String,
+    onClose: () -> Unit,
+    extraTopActions: (@Composable RowScope.() -> Unit)? = null,
+    topBanner: (@Composable () -> Unit)? = null
+) {
     val url = baseUrl.trimEnd('/') + "/?forceDesktop=1"
-    Surface { AuthenticatedWebView(com.synohub.core.dsm.bi("DSM 管理桌面", "DSM desktop"), url, baseUrl, sid, trustSelfSigned, pinnedCertSha256, onClose) }
+    Surface {
+        AuthenticatedWebView(
+            title = com.synohub.core.dsm.bi("DSM 管理桌面", "DSM desktop"),
+            url = url,
+            baseUrl = baseUrl,
+            sid = sid,
+            trustSelfSigned = trustSelfSigned,
+            pinnedCertSha256 = pinnedCertSha256,
+            onClose = onClose,
+            extraTopActions = extraTopActions,
+            topBanner = topBanner
+        )
+    }
 }
 
 @Composable
@@ -409,7 +437,9 @@ private fun AuthenticatedWebView(
     trustSelfSigned: Boolean,
     pinnedCertSha256: String,
     onClose: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    extraTopActions: (@Composable RowScope.() -> Unit)? = null,
+    topBanner: (@Composable () -> Unit)? = null
 ) {
     var progress by remember { mutableIntStateOf(0) }
     var loadError by remember { mutableStateOf<String?>(null) }
@@ -436,6 +466,7 @@ private fun AuthenticatedWebView(
                 Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = bi("后退", "Back"))
             }
             Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            extraTopActions?.invoke(this)
             IconButton(onClick = {
                 loadError = null
                 webViewRef?.reload()
@@ -459,6 +490,7 @@ private fun AuthenticatedWebView(
                 )
             }
         }
+        topBanner?.invoke()
         Box(Modifier.weight(1f).fillMaxWidth()) {
             AndroidView(
                 modifier = Modifier.fillMaxSize(),

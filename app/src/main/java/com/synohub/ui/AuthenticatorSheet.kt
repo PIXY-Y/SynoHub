@@ -3,6 +3,7 @@ package com.synohub.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ContentCopy
@@ -66,7 +68,8 @@ fun TotpAuthenticatorSheet(
     onSave: (TotpConfig) -> Unit,
     onClear: () -> Unit,
     onOpenDsm: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    inlineOverDsm: Boolean = false
 ) {
     val visualStyle by AppVisualState.style.collectAsStateWithLifecycle()
     val isDark = MaterialTheme.colorScheme.background.red < 0.2f
@@ -122,6 +125,7 @@ fun TotpAuthenticatorSheet(
                 hasExisting = config != null,
                 accountName = accountName,
                 canOpenDsm = canOpenDsm,
+                inlineOverDsm = inlineOverDsm,
                 borderColor = borderColor,
                 onOpenDsm = onOpenDsm,
                 onCancelEdit = { editing = false },
@@ -316,11 +320,104 @@ private fun BoundTotpSection(
 }
 
 @Composable
+fun DsmInlineTotpBar(
+    config: TotpConfig?,
+    copiedHint: String?,
+    onOpenOverlay: () -> Unit,
+    onCopyCode: (String) -> Unit
+) {
+    val nowMillis = rememberTotpTicker(active = config != null)
+    val totp = remember(config, nowMillis / 1000L) {
+        config?.let { generateTotp(it, nowMillis) }
+    }
+    Surface(
+        tonalElevation = 2.dp,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                Icons.Outlined.Key,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp)
+            )
+            if (totp == null) {
+                Text(
+                    text = copiedHint ?: bi("复制 DSM 密钥后点右侧粘贴（不关闭 DSM）", "Copy DSM secret, then tap Paste (keeps DSM open)"),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                FilledTonalButton(
+                    onClick = onOpenOverlay,
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                ) {
+                    Text(bi("粘贴密钥", "Paste Secret"), style = MaterialTheme.typography.labelMedium)
+                }
+            } else {
+                Text(
+                    text = totp.formatted(),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = "${totp.remainingSeconds}s",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (!copiedHint.isNullOrBlank()) {
+                    Text(
+                        text = copiedHint,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                } else {
+                    Spacer(Modifier.weight(1f))
+                }
+                FilledTonalButton(
+                    onClick = { onCopyCode(totp.code) },
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        if (copiedHint != null) bi("已复制", "Copied") else bi("复制", "Copy"),
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+                TextButton(
+                    onClick = onOpenOverlay,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Text(bi("设置", "Edit"), style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun SetupTotpSection(
     initialSecret: String,
     hasExisting: Boolean,
     accountName: String,
     canOpenDsm: Boolean,
+    inlineOverDsm: Boolean,
     borderColor: Color,
     onOpenDsm: () -> Unit,
     onCancelEdit: () -> Unit,
@@ -347,43 +444,57 @@ private fun SetupTotpSection(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Text(
-                bi("绑定步骤", "Setup steps"),
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold
-            )
-            Text(
-                bi("1. 点下方按钮弹出 DSM 管理桌面（已自动免登录）", "1. Open DSM desktop below (already signed in)"),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Text(
-                bi("2. 点右上角头像 → 个人设置 → 安全性 → 双重验证 → 验证码 (OTP)", "2. Profile → Personal → Security → 2FA → OTP"),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Text(
-                bi("3. 点「无法扫描二维码」复制密钥，粘贴到下方并保存", "3. Tap 'Can't scan QR' to copy the secret, paste below and save"),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.height(4.dp))
-            FilledTonalButton(
-                onClick = onOpenDsm,
-                enabled = canOpenDsm,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Icon(Icons.Outlined.DesktopWindows, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(bi("打开 DSM 管理桌面", "Open DSM Desktop"))
-            }
-            if (!canOpenDsm) {
+            if (inlineOverDsm) {
                 Text(
-                    bi("当前未连接到 NAS，稍后连上后再弹出 DSM。", "NAS offline right now; connect to open DSM directly."),
-                    style = MaterialTheme.typography.labelSmall,
+                    bi(
+                        "直接粘贴刚从 DSM 复制的密钥，保存后会自动复制 6 位验证码并返回当前 DSM 页面填写确认",
+                        "Paste the secret copied from DSM. Saving auto-copies the 6-digit code and returns to the active DSM wizard."
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            } else {
+                Text(
+                    bi("绑定步骤", "Setup steps"),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    bi("1. 点下方按钮弹出 DSM 管理桌面（已自动免登录）", "1. Open DSM desktop below (already signed in)"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    bi("2. 点右上角头像 → 个人设置 → 安全性 → 双重验证 → 验证码 (OTP)", "2. Profile → Personal → Security → 2FA → OTP"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    bi(
+                        "3. 复制密钥后点 DSM 顶部「粘贴密钥」保存并复制 6 位动态码（页面不会关闭），再直接回 DSM 点确认开启",
+                        "3. Copy the secret, tap 'Paste Secret' at the top of DSM to save & copy the 6-digit code without closing DSM, then confirm in DSM"
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(4.dp))
+                FilledTonalButton(
+                    onClick = onOpenDsm,
+                    enabled = canOpenDsm,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Outlined.DesktopWindows, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(bi("打开 DSM 管理桌面", "Open DSM Desktop"))
+                }
+                if (!canOpenDsm) {
+                    Text(
+                        bi("当前未连接到 NAS，稍后连上后再弹出 DSM。", "NAS offline right now; connect to open DSM directly."),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
     }
@@ -458,12 +569,23 @@ private fun SetupTotpSection(
             }
         }
         Button(
-            onClick = { parsedConfig?.let(onSave) },
+            onClick = {
+                parsedConfig?.let { cfg ->
+                    if (inlineOverDsm) {
+                        val code = generateTotp(cfg).code
+                        clipboard.setText(AnnotatedString(code))
+                    }
+                    onSave(cfg)
+                }
+            },
             enabled = parsedConfig != null,
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier.weight(1f)
         ) {
-            Text(bi("保存并启用", "Save & Enable"))
+            Text(
+                if (inlineOverDsm) bi("保存并复制验证码", "Save & Copy Code")
+                else bi("保存并启用", "Save & Enable")
+            )
         }
     }
 }

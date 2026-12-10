@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -1209,24 +1210,94 @@ fun MainScreen(
     }
 
     if (showDsmFor2fa && activeBaseUrl != null) {
+        var showInlineAuthOverlay by remember { mutableStateOf(false) }
+        var inlineCopiedHint by remember { mutableStateOf<String?>(null) }
+        val inlineClipboard = LocalClipboardManager.current
+        LaunchedEffect(inlineCopiedHint) {
+            if (inlineCopiedHint != null) {
+                kotlinx.coroutines.delay(2500L)
+                inlineCopiedHint = null
+            }
+        }
         androidx.compose.ui.window.Dialog(
             onDismissRequest = {
-                showDsmFor2fa = false
-                showAuthenticatorSheet = true
+                if (showInlineAuthOverlay) {
+                    showInlineAuthOverlay = false
+                } else {
+                    showDsmFor2fa = false
+                    showAuthenticatorSheet = true
+                }
             },
             properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
         ) {
-            key(activeBaseUrl, sid) {
-                com.synohub.feature.dsmweb.DsmSecurityWebScreen(
-                    baseUrl = activeBaseUrl,
-                    sid = sid,
-                    trustSelfSigned = profile.trustSelfSigned,
-                    pinnedCertSha256 = profile.pinnedCertSha256,
-                    onClose = {
-                        showDsmFor2fa = false
-                        showAuthenticatorSheet = true
+            Box(Modifier.fillMaxSize()) {
+                key(activeBaseUrl, sid) {
+                    com.synohub.feature.dsmweb.DsmSecurityWebScreen(
+                        baseUrl = activeBaseUrl,
+                        sid = sid,
+                        trustSelfSigned = profile.trustSelfSigned,
+                        pinnedCertSha256 = profile.pinnedCertSha256,
+                        onClose = {
+                            showDsmFor2fa = false
+                            showAuthenticatorSheet = true
+                        },
+                        topBanner = {
+                            DsmInlineTotpBar(
+                                config = totpConfig,
+                                copiedHint = inlineCopiedHint,
+                                onOpenOverlay = { showInlineAuthOverlay = true },
+                                onCopyCode = { code ->
+                                    inlineClipboard.setText(AnnotatedString(code))
+                                    inlineCopiedHint = bi("已复制 $code，请粘贴到 DSM 确认", "Copied $code — paste into DSM")
+                                }
+                            )
+                        }
+                    )
+                }
+                if (showInlineAuthOverlay) {
+                    BackHandler { showInlineAuthOverlay = false }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.55f))
+                            .clickable { showInlineAuthOverlay = false }
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                        tonalElevation = 6.dp,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .imePadding()
+                            .navigationBarsPadding()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState())
+                                .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 24.dp)
+                        ) {
+                            TotpAuthenticatorSheet(
+                                config = totpConfig,
+                                accountName = profile.username,
+                                canOpenDsm = false,
+                                inlineOverDsm = true,
+                                onSave = { saved ->
+                                    container.totpStore.save(accountNamespace, saved)
+                                    totpConfig = saved
+                                    showInlineAuthOverlay = false
+                                    inlineCopiedHint = bi("已保存并复制验证码，直接粘贴到 DSM 确认", "Saved & code copied — paste into DSM")
+                                },
+                                onClear = {
+                                    container.totpStore.clear(accountNamespace)
+                                    totpConfig = null
+                                },
+                                onOpenDsm = { showInlineAuthOverlay = false },
+                                onDismiss = { showInlineAuthOverlay = false }
+                            )
+                        }
                     }
-                )
+                }
             }
         }
     }
