@@ -3,9 +3,16 @@ package com.synohub.feature.photos
 import com.synohub.core.dsm.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
+import okhttp3.mockwebserver.Dispatcher
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import okhttp3.mockwebserver.SocketPolicy
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -47,11 +54,13 @@ class PhotoBackupPipelineTest {
         }
         val files=mutableMapOf<String,ByteArray>();val attempts=mutableListOf<String>();var offline=false
         val remote=object:BackupRemote{
-            override suspend fun create(target:BackupTarget,media:BackupMedia,size:Long,open:()->java.io.InputStream):Boolean{
+            override suspend fun create(target:BackupTarget,media:BackupMedia,content:ContentHash,open:()->java.io.InputStream):Boolean{
                 attempts+=target.path
                 if(offline)throw IOException("disconnected")
                 if(target.path in files)return false
-                files[target.path]=open().use{it.readBytes()};assertEquals(size,files.getValue(target.path).size.toLong());return true
+                files[target.path]=open().use{it.readBytes()}
+                assertEquals(content, files.getValue(target.path).inputStream().use(::hashMedia))
+                return true
             }
             override suspend fun existingHash(target:BackupTarget,check:()->Unit)=files.getValue(target.path).inputStream().use{hashMedia(it)}
         }
@@ -67,6 +76,97 @@ class PhotoBackupPipelineTest {
         assertTrue(scratch.root.listFiles().isNullOrEmpty())
         assertEquals("/photo/Trips/2026",backupFolder(true,"Trips/2026"))
         assertThrows(IllegalArgumentException::class.java){backupFolder(false,"../elsewhere")}
+        Unit
+    }
+    @Test fun interruptedBackupReusesTheSameNasIdOnlyForTheSameBytesAndDestination() {
+        val target = BackupTarget("/photo/Camera", "demo.jpg")
+        val original = "data".byteInputStream().use(::hashMedia)
+        val replacement = "Data".byteInputStream().use(::hashMedia)
+        val id = backupUploadId(target, original)
+        assertEquals(id, java.util.UUID.fromString(id).toString())
+        assertEquals(id, backupUploadId(target.copy(), original.copy()))
+        assertNotEquals(id, backupUploadId(target, replacement))
+        assertNotEquals(id, backupUploadId(target.copy(folder = "/home/Photos"), original))
+        assertNotEquals(id, backupUploadId(target.copy(name = "other.jpg"), original))
+    }
+
+    @Test fun backupRunAfterDisconnectSendsOnlyBytesBeyondAcknowledgedNasOffset() = runBlocking {
+        MockWebServer().use { server ->
+            val chunk = 4 * 1024 * 1024
+            val bytes = ByteArray(chunk + 137) { ((it * 17) xor (it / 251)).toByte() }
+            val stored = java.io.ByteArrayOutputStream()
+            val offsets = java.util.concurrent.CopyOnWriteArrayList<Long>()
+            val ids = java.util.concurrent.CopyOnWriteArrayList<String>()
+            val dropped = java.util.concurrent.atomic.AtomicBoolean()
+            val completed = java.util.concurrent.atomic.AtomicBoolean()
+            fun response(data: String) = MockResponse().setHeader("Content-Type", "application/json")
+                .setBody("""{"code":200,"data":$data}""")
+            fun state(value: String = "receiving") =
+                response("""{"offset":${stored.size()},"total":${bytes.size},"state":"$value"}""")
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    if (request.requestUrl?.encodedPath != "/webman/3rdparty/SynoHubOpenList/cloud.cgi") {
+                        return MockResponse().setBody("""{"success":true,"data":{"sid":"fixture"}}""")
+                    }
+                    val binary = request.getHeader("Content-Type")?.startsWith("application/octet-stream") == true
+                    val fields = Json.parseToJsonElement(if (binary) request.body.readUtf8LineStrict() else request.body.readUtf8()).jsonObject
+                    return when (fields.getValue("action").jsonPrimitive.content) {
+                        "upload_capabilities" -> response("""{"version":1,"chunk_bytes":$chunk}""")
+                        "upload_begin" -> {
+                            ids.add(fields.getValue("task").jsonPrimitive.content)
+                            state()
+                        }
+                        "upload_chunk" -> {
+                            val at = fields.getValue("offset").jsonPrimitive.long
+                            offsets += at
+                            if (at != stored.size().toLong()) return MockResponse().setResponseCode(409)
+                            if (at > 0 && dropped.compareAndSet(false, true))
+                                return MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)
+                            stored.write(request.body.readByteArray())
+                            state()
+                        }
+                        "upload_commit" -> {
+                            completed.set(true)
+                            state("completed")
+                        }
+                        else -> MockResponse().setResponseCode(400)
+                    }
+                }
+            }
+            server.start()
+            val profile = ServerProfile(username = "photo-fixture", lanHost = "demo.invalid")
+            val profiles = object : ProfileRepository {
+                override val profileFlow = MutableStateFlow<ServerProfile?>(profile)
+                override fun load() = profileFlow.value
+                override fun save(profile: ServerProfile) { profileFlow.value = profile }
+                override fun clear() { profileFlow.value = null }
+            }
+            val endpoints = DsmApiRegistry().apply { loadFromJson("""{"success":true,"data":{"SYNO.API.Auth":{"path":"entry.cgi","minVersion":1,"maxVersion":3}}}""") }
+            val origin = { server.url("/").newBuilder().host("127.0.0.1").build().toString().trimEnd('/') }
+            val http = OkHttpClient.Builder().retryOnConnectionFailure(false).build()
+            val client = DsmClient(endpoints, DsmSessionManager(profiles, endpoints, origin, { http }), origin, { http })
+            val history = object : BackupHistory {
+                var path: String? = null
+                override fun has(scope: String, sha: String) = path != null
+                override fun record(scope: String, sha: String, path: String) { this.path = path }
+            }
+            val media = BackupMedia("demo.jpg", "", "image/jpeg") { bytes.inputStream() }
+            suspend fun scan() = backupOne(media, "/photo/Backup", "fixture", scratch.root, history,
+                DsmBackupRemote(client, DsmResumableUploads(client, profile.storageNamespace()))) {}
+
+            val disconnect = runCatching { scan() }.exceptionOrNull()
+            assertTrue("expected the injected I/O interruption, got $disconnect", disconnect is IOException)
+            assertEquals(chunk, stored.size())
+            assertNull(history.path)
+            assertTrue(scan())
+            assertEquals(2, ids.size)
+            assertEquals(ids.first(), ids.last())
+            assertEquals(listOf(0L, chunk.toLong(), chunk.toLong()), offsets)
+            assertTrue(completed.get())
+            assertArrayEquals(bytes, stored.toByteArray())
+            assertEquals("/photo/Backup/demo.jpg", history.path)
+            assertTrue(scratch.root.listFiles().isNullOrEmpty())
+        }
         Unit
     }
     @Test fun sizeIsOnlyAPrefilterAndCleanupRechecksTheActualRetainedBytes()=runBlocking{
@@ -107,12 +207,13 @@ class PhotoBackupPipelineTest {
             val remote=DsmBackupRemote(client)
             server.enqueue(MockResponse().setBody("""{"success":false,"error":{"code":1805}}"""))
             val media=BackupMedia("test.jpg","","image/jpeg"){"abc".byteInputStream()}
-            assertFalse(remote.create(BackupTarget("/photo","test.jpg"),media,3,media.open))
+            val content=media.open().use(::hashMedia)
+            assertFalse(remote.create(BackupTarget("/photo","test.jpg"),media,content,media.open))
             val req=server.takeRequest();val multipart=req.body.readUtf8()
             assertTrue(multipart.contains("create_parents"));assertFalse(multipart.contains("name=\"overwrite\""))
             val picked=BackupOptions(nasDirectory="/Family/手机归档").destinationRoot()
             server.enqueue(MockResponse().setBody("""{"success":true,"data":{}}"""))
-            assertTrue(remote.create(BackupTarget(picked,"test.jpg"),media,3,media.open))
+            assertTrue(remote.create(BackupTarget(picked,"test.jpg"),media,content,media.open))
             val upload=server.takeRequest()
             assertEquals("SYNO.FileStation.Upload",upload.requestUrl!!.queryParameter("api"))
             val wire=upload.body.readUtf8()

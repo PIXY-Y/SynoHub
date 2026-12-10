@@ -3,6 +3,7 @@ package com.synohub.core.dsm
 import com.synohub.core.network.EasyTierConfig
 import com.synohub.core.network.PortForwardRule
 import com.synohub.core.network.RoutePreference
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
@@ -12,6 +13,25 @@ import org.junit.Test
 import java.util.Base64
 
 class ProfileImportParserTest {
+    @Test fun `direct uplink is a local opt-in not part of shared configuration`() {
+        val plain = """{"easyTier":{"networkName":"home","networkSecret":"fixture","nasVirtualIp":"10.48.0.1"}}"""
+        val profile = ProfileImportParser.parseAndMerge(plain, ServerProfile()).profile
+        assertFalse(profile.easyTier.directUplink)
+        val optedIn = profile.copy(easyTier = profile.easyTier.copy(directUplink = true))
+        assertTrue(Json.decodeFromString<ServerProfile>(Json.encodeToString(optedIn)).easyTier.directUplink)
+        assertFalse(ProfileImportParser.exportJson(optedIn).contains("directUplink"))
+
+        val invite = ProfileImportParser.exportFamilyInvite(optedIn)
+        val payload = Base64.getUrlDecoder().decode(invite.removePrefix(ProfileImportParser.INVITE_PREFIX))
+        assertFalse(payload.toString(Charsets.UTF_8).contains("directUplink"))
+        val incoming = plain.replace("\"easyTier\":{", "\"easyTier\":{\"directUplink\":true,")
+        assertFalse(ProfileImportParser.parseAndMerge(incoming, ServerProfile()).profile.easyTier.directUplink)
+        val forged = ProfileImportParser.INVITE_PREFIX + Base64.getUrlEncoder().withoutPadding()
+            .encodeToString(incoming.toByteArray(Charsets.UTF_8))
+        assertFalse(ProfileImportParser.parseAndMerge(forged, ServerProfile()).profile.easyTier.directUplink)
+        assertTrue(ProfileImportParser.parseAndMerge(plain, optedIn).profile.easyTier.directUplink)
+    }
+
     @Test fun `login and partial imports keep the paired DSM port independent from LAN`() {
         val fresh = ServerProfile()
         assertEquals(8443, fresh.tunnelNasPortForLogin(8443))

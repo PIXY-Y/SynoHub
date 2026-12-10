@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import com.synohub.core.dsm.*
 import com.synohub.core.network.RoutePreference
 import com.synohub.ui.theme.LiveGlassOpacityPreview
+import com.synohub.ui.theme.LiveNeonNixiePreview
 import com.synohub.ui.theme.LocalGlassOpacity
 import com.synohub.ui.theme.LocalVisualStyle
 import com.synohub.ui.theme.ThemeMode
@@ -83,6 +84,7 @@ internal fun ServerProfile.onboardingRoute(pref: RoutePreference): ServerProfile
     else copy(routePreference = pref, easyTier = tunnel)
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun OnboardingSetupSteps(
     step: Int,
@@ -206,12 +208,15 @@ internal fun OnboardingSetupSteps(
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = if (profile.easyTier.enabled && profile.easyTier.hasUsablePairing()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                                             )
-                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            FlowRow(
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
                                                 OutlinedButton(onClick = onRetryEasyTierDetect) {
-                                                    Text(bi("重新一键读取", "Re-detect"))
+                                                    Text(bi("重新一键读取", "Re-detect"), maxLines = 1, softWrap = false)
                                                 }
                                                 TextButton(onClick = { pasteFeedback = null; showPaste = true }) {
-                                                    Text(bi("手动粘贴配置", "Paste config"))
+                                                    Text(bi("手动粘贴配置", "Paste config"), maxLines = 1, softWrap = false)
                                                 }
                                             }
                                         }
@@ -238,60 +243,63 @@ internal fun OnboardingSetupSteps(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
 
-                            Text(bi("明暗模式", "Color Mode"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                            ThemeMode.entries.forEach { mode ->
-                                OnboardingChoiceCard(
-                                    selected = themeMode == mode,
-                                    icon = when (mode) {
-                                        ThemeMode.SYSTEM -> Icons.Outlined.BrightnessAuto
-                                        ThemeMode.LIGHT -> Icons.Outlined.LightMode
-                                        ThemeMode.DARK -> Icons.Outlined.DarkMode
-                                    },
-                                    title = mode.displayLabel(),
-                                    subtitle = when (mode) {
-                                        ThemeMode.SYSTEM -> bi("自动随手机系统深浅色切换", "Match device dark/light mode")
-                                        ThemeMode.LIGHT -> bi("明亮通透的浅色界面", "Clean bright interface")
-                                        ThemeMode.DARK -> bi("柔和护眼的暗色界面", "Low-light dark interface")
-                                    },
-                                    onClick = { onChangeThemeMode(mode) }
-                                )
-                            }
-
-                            Spacer(Modifier.height(4.dp))
                             Text(bi("界面主题风格", "Visual Style"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                             OnboardingChoiceCard(
                                 selected = visualStyle == VisualStyle.CLASSIC,
                                 icon = Icons.Outlined.Contrast,
-                                title = bi("经典极简", "Classic Minimal"),
-                                subtitle = bi("纯净黑白灰质感，冷静克制", "Neutral monochrome minimalist style"),
+                                title = bi("氖气辉光（默认）", "Neon Nixie (Default)"),
+                                subtitle = bi("黑曜石深色玻璃与单色氖橙灯丝辉光", "Obsidian smoked glass with single-hue neon filament"),
                                 onClick = { onChangeVisualStyle(VisualStyle.CLASSIC) }
                             )
+                            AnimatedVisibility(visible = visualStyle == VisualStyle.CLASSIC) {
+                                LiveNeonNixiePreview()
+                            }
                             OnboardingChoiceCard(
                                 selected = visualStyle == VisualStyle.GLASS,
                                 icon = Icons.Outlined.BlurOn,
-                                title = bi("悬浮玻璃", "Floating Glass"),
-                                subtitle = bi("纯白极浅灰底配悬浮高斯模糊卡片与胶囊底栏", "Pure background with frosted floating glass surfaces"),
+                                title = bi("液态玻璃", "Liquid Glass"),
+                                subtitle = bi("通透浅/深双色悬浮玻璃卡片与胶囊底栏", "Translucent light/dark liquid glass with frosted Dock"),
                                 onClick = { onChangeVisualStyle(VisualStyle.GLASS) }
                             )
                             AnimatedVisibility(visible = visualStyle == VisualStyle.GLASS) {
                                 val isGlass = LocalVisualStyle.current == VisualStyle.GLASS
-                                Surface(
-                                    shape = RoundedCornerShape(16.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                    border = if (isGlass) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                            Text(bi("毛玻璃透明度", "Glass Opacity"), style = MaterialTheme.typography.labelLarge)
-                                            Text("${(glassOpacity * 100).roundToInt()}%", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                                        }
-                                        LiveGlassOpacityPreview(glassOpacity = glassOpacity)
-                                        Slider(
-                                            value = glassOpacity,
-                                            onValueChange = onChangeGlassOpacity,
-                                            valueRange = AppVisualState.MIN_GLASS_OPACITY..AppVisualState.MAX_GLASS_OPACITY
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text(bi("明暗模式（液态玻璃）", "Brightness (Liquid Glass)"), style = MaterialTheme.typography.labelLarge)
+                                    ThemeMode.entries.forEach { mode ->
+                                        OnboardingChoiceCard(
+                                            selected = themeMode == mode,
+                                            icon = when (mode) {
+                                                ThemeMode.SYSTEM -> Icons.Outlined.BrightnessAuto
+                                                ThemeMode.LIGHT -> Icons.Outlined.LightMode
+                                                ThemeMode.DARK -> Icons.Outlined.DarkMode
+                                            },
+                                            title = mode.displayLabel(),
+                                            subtitle = when (mode) {
+                                                ThemeMode.SYSTEM -> bi("自动随手机系统深浅色切换", "Match device dark/light mode")
+                                                ThemeMode.LIGHT -> bi("明亮通透的浅色界面", "Clean bright interface")
+                                                ThemeMode.DARK -> bi("柔和护眼的暗色界面", "Low-light dark interface")
+                                            },
+                                            onClick = { onChangeThemeMode(mode) }
                                         )
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                        border = if (isGlass) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                                Text(bi("毛玻璃透明度", "Glass Opacity"), style = MaterialTheme.typography.labelLarge)
+                                                Text("${(glassOpacity * 100).roundToInt()}%", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                                            }
+                                            LiveGlassOpacityPreview(glassOpacity = glassOpacity)
+                                            Slider(
+                                                value = glassOpacity,
+                                                onValueChange = onChangeGlassOpacity,
+                                                valueRange = AppVisualState.MIN_GLASS_OPACITY..AppVisualState.MAX_GLASS_OPACITY
+                                            )
+                                        }
                                     }
                                 }
                             }

@@ -1,15 +1,29 @@
 package com.synohub.core.network
 
+import android.net.NetworkCapabilities
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.test.runTest
+import okhttp3.Dns
+import okhttp3.Request
+import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Proxy
+import java.net.ProxySelector
+import java.net.SocketAddress
+import java.net.URI
+import java.net.UnknownHostException
+import java.util.concurrent.TimeUnit
 
 private class FakeTunnelEngine : TunnelEngine {
     override val isRunning = MutableStateFlow(false)
@@ -18,11 +32,19 @@ private class FakeTunnelEngine : TunnelEngine {
     var startCount = 0
     var stopCount = 0
     var spawnedCount = 0
+    val uplinkHandles = mutableListOf<Long?>()
+    var denyDirectUplink = false
 
     override suspend fun start(config: EasyTierConfig) {
         startCount++
         if (!isRunning.value) spawnedCount++
         isRunning.value = true
+    }
+
+    override suspend fun start(config: EasyTierConfig, directNetworkHandle: Long?) {
+        uplinkHandles += directNetworkHandle
+        if (directNetworkHandle != null && denyDirectUplink) throw DirectUplinkDeniedException(13)
+        start(config)
     }
 
     override suspend fun stop() {
@@ -34,6 +56,137 @@ private class FakeTunnelEngine : TunnelEngine {
 class ConnectionRouterTest {
 
     private fun online() = MockResponse().setBody("""{"success":true,"data":{"SYNO.API.Auth":{}}}""")
+
+    @Test
+    fun `direct option only binds EasyTier and follows a changed uplink under the same VPN`() = runTest {
+        MockWebServer().use { tunnel ->
+            tunnel.start()
+            val engine = FakeTunnelEngine()
+            val router = ConnectionRouter(engine)
+            val mobile = PhysicalUplink(21, EasyTierUplinkTransport.CELLULAR)
+            val wifi = PhysicalUplink(34, EasyTierUplinkTransport.WIFI)
+            val config = NetworkConfig(routePreference = RoutePreference.EASYTIER_ONLY,
+                easyTier = EasyTierConfig(enabled = true, networkName = "fixture", nasVirtualIp = "10.0.0.2",
+                    localForwardPort = tunnel.port))
+            router.configure(config)
+            router.onDefaultPath(99, 0, viaVpn = true, uplink = mobile)
+            tunnel.enqueue(online())
+            assertNull((router.refreshRoute() as ConnectionState.Connected).easyTierUplink)
+            assertNull(router.onDefaultPath(99, 0, viaVpn = true, uplink = wifi)) // No restart while off.
+            router.configure(config.copy(easyTier = config.easyTier.copy(directUplink = true)))
+            tunnel.enqueue(online())
+            assertEquals(EasyTierUplinkTransport.WIFI, (router.refreshRoute() as ConnectionState.Connected).easyTierUplink)
+            tunnel.enqueue(online())
+            router.onDefaultPath(99, 0, viaVpn = true, uplink = mobile)!!.join()
+            assertEquals(EasyTierUplinkTransport.CELLULAR, (router.state.value as ConnectionState.Connected).easyTierUplink)
+            assertEquals(listOf(null, 34L, 21L), engine.uplinkHandles)
+            router.disconnect()
+        }
+    }
+
+    @Test
+    fun `when VPN denies the opt-in no further traffic is attempted and hint is provider neutral`() = runTest {
+        MockWebServer().use { tunnel ->
+            tunnel.start()
+            val engine = FakeTunnelEngine().apply { denyDirectUplink = true }
+            val router = ConnectionRouter(engine)
+            router.configure(NetworkConfig(routePreference = RoutePreference.EASYTIER_ONLY,
+                easyTier = EasyTierConfig(enabled = true, networkName = "fixture", nasVirtualIp = "10.0.0.2",
+                    localForwardPort = tunnel.port, directUplink = true)))
+            router.onDefaultPath(99, 0, viaVpn = true, uplink = PhysicalUplink(21, EasyTierUplinkTransport.CELLULAR))
+            val error = router.refreshRoute() as ConnectionState.Error
+            assertTrue(error.message.contains("VPN"))
+            assertTrue(error.message.contains("com.synohub"))
+            assertFalse(error.message.contains("FlClash"))
+            assertEquals(listOf(21L), engine.uplinkHandles)
+            assertEquals(0, tunnel.requestCount)
+            router.disconnect()
+        }
+    }
+
+    @Test
+    fun `physical uplink choice uses an observed physical default or reported VPN transport`() {
+        val wifi = PhysicalUplink(111, EasyTierUplinkTransport.WIFI)
+        val mobile = PhysicalUplink(222, EasyTierUplinkTransport.CELLULAR)
+        val all = listOf(mobile, wifi)
+        assertEquals(wifi, selectPhysicalUplink(111, 0, all))
+        assertEquals(mobile, selectPhysicalUplink(333, 1 shl NetworkCapabilities.TRANSPORT_CELLULAR, all))
+        assertEquals(wifi, selectPhysicalUplink(333, 0, all))
+        assertNull(selectPhysicalUplink(333, 0, emptyList()))
+    }
+
+    @Test
+    fun `EasyTier loopback stays local while other hosts still use the system HTTP proxy`() = runTest {
+        val loopback = InetAddress.getByName("127.0.0.1")
+        MockWebServer().use { proxy ->
+            MockWebServer().use { tunnel ->
+                proxy.dispatcher = object : Dispatcher() {
+                    override fun dispatch(request: RecordedRequest): MockResponse =
+                        if (request.getHeader("Host") == "nas.fixture.invalid") MockResponse().setBody("proxy response")
+                        else MockResponse().setResponseCode(502)
+                }
+                proxy.start(loopback, 0)
+                tunnel.start(loopback, 0)
+                val previous = ProxySelector.getDefault()
+                val httpProxy = Proxy(Proxy.Type.HTTP, InetSocketAddress(loopback, proxy.port))
+                ProxySelector.setDefault(object : ProxySelector() {
+                    override fun select(uri: URI): List<Proxy> = listOf(httpProxy)
+                    override fun connectFailed(uri: URI, sa: SocketAddress, ioe: IOException) = Unit
+                })
+                try {
+                    val router = ConnectionRouter(FakeTunnelEngine(), easyTierPollTimeoutMs = 1_000L)
+                    router.configure(NetworkConfig(
+                        routePreference = RoutePreference.EASYTIER_ONLY,
+                        easyTier = EasyTierConfig(enabled = true, networkName = "fixture", nasVirtualIp = "10.0.0.2",
+                            localForwardPort = tunnel.port)
+                    ))
+                    tunnel.enqueue(online())
+                    router.onDefaultPath(1L, 2, viaVpn = true)
+                    assertEquals(RouteMode.EASYTIER, (router.refreshRoute() as ConnectionState.Connected).mode)
+                    assertEquals(1, tunnel.requestCount)
+                    assertEquals(0, proxy.requestCount)
+
+                    val client = HttpClientFactory.create(trustSelfSigned = false).newBuilder()
+                        .dns(object : Dns {
+                            override fun lookup(hostname: String): List<InetAddress> =
+                                throw UnknownHostException("The fixture has no direct external origin")
+                        }).build()
+                    client.newCall(Request.Builder().url("http://nas.fixture.invalid/probe").build()).execute().use {
+                        assertEquals("proxy response", it.body?.string())
+                    }
+                    assertEquals(1, proxy.requestCount)
+                    router.disconnect()
+                } finally {
+                    ProxySelector.setDefault(previous)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `EasyTier timeout while VPN is active ends probing with VPN-specific guidance`() = runTest {
+        MockWebServer().use { tunnel ->
+            tunnel.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse =
+                    MockResponse().setResponseCode(503).setHeadersDelay(300, TimeUnit.MILLISECONDS)
+            }
+            tunnel.start(InetAddress.getByName("127.0.0.1"), 0)
+            val router = ConnectionRouter(FakeTunnelEngine(), easyTierPollTimeoutMs = 150L)
+            router.configure(NetworkConfig(
+                routePreference = RoutePreference.EASYTIER_ONLY,
+                easyTier = EasyTierConfig(enabled = true, networkName = "fixture", nasVirtualIp = "10.0.0.2",
+                    localForwardPort = tunnel.port)
+            ))
+            router.onDefaultPath(1L, 2, viaVpn = true)
+            val error = router.refreshRoute() as ConnectionState.Error
+            assertEquals(error, router.state.value)
+            assertTrue(error.message.contains("VPN", ignoreCase = true))
+            assertFalse(error.message.contains("secret", ignoreCase = true))
+            assertFalse(error.message.contains("network key", ignoreCase = true))
+            assertFalse(error.message.contains("密钥"))
+            router.disconnect()
+        }
+    }
 
     @Test
     fun `slow relay response is not subject to the LAN probe timeout`() = runTest {

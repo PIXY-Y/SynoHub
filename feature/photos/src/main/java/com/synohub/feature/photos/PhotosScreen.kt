@@ -1,7 +1,15 @@
 package com.synohub.feature.photos
 
+import android.graphics.drawable.ColorDrawable
+import android.os.Build
+import android.view.WindowManager
+import com.synohub.core.player.GlassHudPill
+import com.synohub.core.player.GlassSelectionHeader
+import com.synohub.core.player.GlassShimmerBox
 import com.synohub.core.player.GlassToastPill
 import com.synohub.core.player.videoCoverPlaceholder
+import com.synohub.feature.files.CloudNasPicker
+import com.synohub.feature.files.FileStationRepository
 
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -9,8 +17,12 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -19,6 +31,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -30,6 +44,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.horizontalScroll
@@ -72,12 +87,11 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.Checklist
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.DateRange
-import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.FilterList
@@ -89,6 +103,7 @@ import androidx.compose.material.icons.outlined.PhotoAlbum
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.RemoveCircleOutline
 import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Share
@@ -117,6 +132,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -125,7 +142,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -141,14 +159,20 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -156,6 +180,9 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.ImageLoader
 import coil.compose.AsyncImage
@@ -163,12 +190,23 @@ import com.synohub.core.dsm.AppLocale
 import com.synohub.core.dsm.AppVisualState
 import com.synohub.core.dsm.DsmFormatters
 import com.synohub.core.dsm.FirstVisitGuide
+import com.synohub.core.dsm.NeonTokens
 import com.synohub.core.dsm.VisualStyle
 import com.synohub.core.dsm.bi
+import dev.chrisbanes.haze.HazeDefaults
 import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.haze
+import dev.chrisbanes.haze.hazeChild
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
+
+private data class PhotoPreview(
+    val initialItems: List<PhotoItem>,
+    val initialIndex: Int,
+    val source: PhotoPageSource? = null
+)
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -176,28 +214,62 @@ fun PhotosScreen(
     baseUrl: String,
     viewModel: PhotosViewModel,
     imageLoader: ImageLoader,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onSelectionModeChange: (Boolean) -> Unit = {}
 ) {
     val rawState by viewModel.uiState.collectAsStateWithLifecycle()
     val state = remember(rawState) { rawState.withFileChanges() }
     val isEnglish by AppLocale.isEnglishFlow.collectAsStateWithLifecycle()
     val visualStyle by AppVisualState.style.collectAsStateWithLifecycle()
-    val fabBottomPadding = if (visualStyle == VisualStyle.GLASS) 86.dp else 0.dp
+    val fabBottomPadding = if (visualStyle.usesFloatingDock) 88.dp else 0.dp
     val snackbarHostState = remember { SnackbarHostState() }
-    val resolver = LocalContext.current.applicationContext.contentResolver
+    val context = LocalContext.current
+    val resolver = context.applicationContext.contentResolver
+    var showPhotosGestureHint by remember {
+        mutableStateOf(FirstVisitGuide.isPending(context, FirstVisitGuide.KEY_PHOTOS_GESTURES_V1))
+    }
     var uploadSpace by rememberSaveable { mutableStateOf<PhotoSpace?>(null) }
     var uploadFolder by rememberSaveable { mutableStateOf<String?>(null) }
+    var chooseUploadSpace by rememberSaveable { mutableStateOf<PhotoSpace?>(null) }
+    var uploadShortcut by rememberSaveable { mutableStateOf<String?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { uris ->
         val destination = uploadSpace
         val folder = uploadFolder
         uploadSpace = null
         uploadFolder = null
-        if (destination != null && uris.isNotEmpty()) viewModel.uploadMedia(resolver, destination, uris, folder ?: destination.uploadFolder)
+        if (destination != null && uris.isNotEmpty()) viewModel.uploadMedia(resolver, destination, uris, folder)
+    }
+    fun chooseUpload(space: PhotoSpace, browsing: String? = null) {
+        chooseUploadSpace = space
+        uploadShortcut = browsing
+    }
+    chooseUploadSpace?.let { destination ->
+        val fileStation = remember(viewModel) { FileStationRepository(viewModel.repository.client) }
+        PhotoUploadDestination(fileStation, destination, uploadShortcut,
+            onClose = { chooseUploadSpace = null; uploadShortcut = null },
+            onPick = { path ->
+                chooseUploadSpace = null
+                uploadShortcut = null
+                uploadSpace = destination
+                uploadFolder = path
+                picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+            })
     }
 
-    var preview by remember(state.space, state.tab, state.mediaFilter) { mutableStateOf<Pair<List<PhotoItem>,Int>?>(null) }
+    var preview by remember(state.space, state.tab, state.mediaFilter, state.selectedAlbum?.id) {
+        mutableStateOf<PhotoPreview?>(null)
+    }
     val viewerReturns = remember { kotlinx.coroutines.flow.MutableSharedFlow<PhotoItem>(extraBufferCapacity = 1) }
-    val openViewer: (List<PhotoItem>,Int) -> Unit = { photos, i -> preview = photos.toList() to i }
+    val openViewer: (List<PhotoItem>, Int) -> Unit = { photos, i -> preview = PhotoPreview(photos.toList(), i) }
+    val openPagedViewer: (PhotoPageSource, PhotoItem) -> Unit = { source, photo ->
+        val photos = source.read().items.distinctBy(PhotoItem::viewerIdentity)
+        val i = photos.indexOfFirst { it.viewerIdentity() == photo.viewerIdentity() }
+        if (i >= 0) preview = PhotoPreview(photos, i, source)
+    }
+    val timelineSource = rememberPhotoPageSource(
+        PhotoPageView(state.items, state.hasMore, state.isLoading || state.isLoadingMore, state.pagingError),
+        viewModel::loadMore
+    )
     var jump by remember(state.space, state.tab, state.mediaFilter) { mutableStateOf(false) }
     var filterOpen by remember(state.space, state.tab) { mutableStateOf(false) }
     var prefsOpen by remember(state.space, state.tab) { mutableStateOf(false) }
@@ -207,12 +279,22 @@ fun PhotosScreen(
     var showCreateAlbumDialog by remember { mutableStateOf(false) }
     var createAlbumAndAddSelected by remember { mutableStateOf(false) }
     var showAlbumPicker by remember { mutableStateOf(false) }
-    var showDeleteConfirm by remember(state.space, state.selectedAlbum?.id, state.selectedIds) { mutableStateOf(false) }
+    var showDeleteConfirm by remember(state.space, state.selectedAlbum?.id, state.selectedKeys) { mutableStateOf(false) }
+    var batchAction by remember(state.space, state.tab, state.selectedAlbum?.id) { mutableStateOf<PhotoBatchActionRequest?>(null) }
     var shareAlbumId by remember(state.selectedAlbum?.id) { mutableStateOf<Long?>(null) }
     var shareSelectedItems by remember { mutableStateOf<List<PhotoItem>>(emptyList()) }
     var folderImmersive by remember(state.space, state.tab) { mutableStateOf(false) }
     var discoveryImmersive by remember(state.space, state.tab) { mutableStateOf(false) }
-    val hideOuterChrome = !state.isSelectionMode && state.selectedAlbum == null &&
+    // Switching toolbars during a hold would move the tiles underneath the user's finger.
+    var dragStartSelectionMode by remember(state.space, state.tab) { mutableStateOf<Boolean?>(null) }
+    var folderSelectionActive by remember(state.space, state.tab) { mutableStateOf(false) }
+    var favoriteSelectionActive by remember(state.space, state.tab) { mutableStateOf(false) }
+    var categorySelectionActive by remember(state.space, state.tab) { mutableStateOf(false) }
+    val showSelectionChrome = dragStartSelectionMode ?: state.isSelectionMode
+    val anySelectionMode = showSelectionChrome || folderSelectionActive || favoriteSelectionActive || categorySelectionActive || preview != null
+    LaunchedEffect(anySelectionMode) { onSelectionModeChange(anySelectionMode) }
+    DisposableEffect(Unit) { onDispose { onSelectionModeChange(false) } }
+    val hideOuterChrome = !showSelectionChrome && state.selectedAlbum == null &&
         ((state.tab == PhotosTab.FOLDERS && folderImmersive) || (state.tab == PhotosTab.DISCOVERY && discoveryImmersive))
 
     BackHandler(enabled = state.isSelectionMode || state.selectedAlbum != null || state.tab == PhotosTab.FAVORITES) {
@@ -231,30 +313,17 @@ fun PhotosScreen(
         }
     }
 
-    val hasUploadFab = state.isAvailable && state.tab == PhotosTab.TIMELINE && state.selectedAlbum == null && !state.isSelectionMode
     Scaffold(
         modifier = modifier,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = {
             SnackbarHost(
                 hostState = snackbarHostState,
-                modifier = Modifier.padding(bottom = if (visualStyle == VisualStyle.GLASS && !hasUploadFab) 92.dp else 0.dp)
+                modifier = Modifier.padding(bottom = if (visualStyle.usesFloatingDock) 92.dp else 0.dp)
             ) { data -> GlassToastPill(data) }
         },
         floatingActionButton = {
-            if (hasUploadFab) {
-                ExtendedFloatingActionButton(
-                    modifier = Modifier.padding(bottom = fabBottomPadding),
-                    shape = RoundedCornerShape(16.dp),
-                    onClick = {
-                        uploadSpace = state.space
-                        uploadFolder = state.space.uploadFolder
-                        picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
-                    },
-                    icon = { Icon(Icons.Outlined.Upload, contentDescription = null) },
-                    text = { Text(bi("上传照片", "Upload")) }
-                )
-            } else if (state.isAvailable && state.tab == PhotosTab.ALBUMS && state.selectedAlbum == null && !state.isSelectionMode) {
+            if (state.isAvailable && state.tab == PhotosTab.ALBUMS && state.selectedAlbum == null && !state.isSelectionMode) {
                 ExtendedFloatingActionButton(
                     modifier = Modifier.padding(bottom = fabBottomPadding),
                     shape = RoundedCornerShape(16.dp),
@@ -273,40 +342,32 @@ fun PhotosScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            if (state.isSelectionMode) {
-                Surface(tonalElevation = 2.dp) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        IconButton(onClick = viewModel::clearSelection) {
-                            Icon(Icons.Outlined.Close, contentDescription = bi("取消多选", "Exit selection"))
-                        }
-                        Text(
-                            bi("已选 ${state.selectedIds.size} 项", "${state.selectedIds.size} selected"),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.weight(1f)
-                        )
-                        TextButton(onClick = viewModel::selectAll) {
-                            Icon(Icons.Outlined.SelectAll, contentDescription = null)
-                            Spacer(Modifier.width(4.dp))
-                            Text(bi("全选", "Select all"))
-                        }
+            if (showSelectionChrome) {
+                GlassSelectionHeader(
+                    selectedCount = state.selectedKeys.size,
+                    closeDescription = bi("取消多选", "Exit selection"),
+                    onClose = viewModel::clearSelection
+                ) {
+                    val allSelected = state.items.isNotEmpty() && state.items.all { it.viewerIdentity() in state.selectedKeys }
+                    TextButton(onClick = {
+                        if (allSelected) viewModel.clearSelection() else viewModel.selectAll()
+                    }) {
+                        Icon(Icons.Outlined.SelectAll, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (allSelected) bi("取消全选", "Clear all") else bi("全选", "Select all"), maxLines = 1, softWrap = false)
                     }
                 }
             } else if (!hideOuterChrome) {
+                val showBackupLabel = LocalConfiguration.current.screenWidthDp >= 390
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 6.dp)
+                        .padding(top = 4.dp)
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                            .padding(horizontal = 10.dp, vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
@@ -314,7 +375,7 @@ fun PhotosScreen(
                         if (openAlbum != null) {
                             IconButton(
                                 onClick = viewModel::closeAlbum,
-                                modifier = Modifier.size(36.dp)
+                                modifier = Modifier.size(34.dp)
                             ) {
                                 Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = bi("返回相册", "Back to albums"))
                             }
@@ -329,7 +390,7 @@ fun PhotosScreen(
                             if (openAlbum.space == PhotoSpace.PERSONAL) {
                                 IconButton(
                                     onClick = { shareAlbumId = openAlbum.id },
-                                    modifier = Modifier.size(36.dp)
+                                    modifier = Modifier.size(34.dp)
                                 ) {
                                     Icon(Icons.Outlined.Share, contentDescription = bi("共享此相册", "Share this album"), modifier = Modifier.size(20.dp))
                                 }
@@ -341,51 +402,68 @@ fun PhotosScreen(
                             )
                             Spacer(Modifier.weight(1f))
                         }
-
-                        if ((state.tab == PhotosTab.TIMELINE || state.selectedAlbum != null) && state.items.isNotEmpty()) {
-                            IconButton(
-                                onClick = viewModel::enterSelectionMode,
-                                modifier = Modifier.size(36.dp)
-                            ) {
-                                Icon(Icons.Outlined.Checklist, contentDescription = bi("多选", "Select items"), modifier = Modifier.size(20.dp))
-                            }
-                        }
                         if (state.selectedAlbum == null && state.tab == PhotosTab.DISCOVERY) {
                             IconButton(
                                 onClick = { prefsOpen = true },
-                                modifier = Modifier.size(36.dp)
+                                modifier = Modifier.size(34.dp)
                             ) {
                                 Icon(Icons.Outlined.Settings, contentDescription = bi("当前空间识别设置", "Recognition settings for this space"), modifier = Modifier.size(20.dp))
                             }
                         }
-                        if (state.selectedAlbum == null) {
-                            Surface(
-                                onClick = { backupOpen = true },
+                        if (state.isAvailable && state.selectedAlbum == null) {
+                            IconButton(
+                                onClick = { chooseUpload(state.space) },
                                 modifier = Modifier
-                                    .testTag("album-backup-open")
-                                    .padding(horizontal = 2.dp),
-                                shape = RoundedCornerShape(999.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh
+                                    .size(34.dp)
+                                    .testTag("photos-upload-btn")
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                Icon(
+                                    Icons.Outlined.Upload,
+                                    contentDescription = bi("上传照片", "Upload photos"),
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                        if (state.selectedAlbum == null) {
+                            if (showBackupLabel) {
+                                Surface(
+                                    onClick = { backupOpen = true },
+                                    modifier = Modifier
+                                        .testTag("album-backup-open")
+                                        .padding(horizontal = 2.dp),
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh
                                 ) {
-                                    Icon(
-                                        Icons.Outlined.CloudUpload,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp),
-                                        tint = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        bi("备份", "Backup"),
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Outlined.CloudUpload,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                            tint = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            bi("备份", "Backup"),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+                            } else {
+                                IconButton(
+                                    onClick = { backupOpen = true },
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .testTag("album-backup-open")
+                                ) {
+                                    Icon(Icons.Outlined.CloudUpload, contentDescription = bi("照片备份", "Backup"), modifier = Modifier.size(20.dp))
                                 }
                             }
                             IconButton(
@@ -393,7 +471,7 @@ fun PhotosScreen(
                                     if (state.tab == PhotosTab.FAVORITES) viewModel.selectTab(beforeFavorites)
                                     else { beforeFavorites = state.tab; viewModel.selectTab(PhotosTab.FAVORITES) }
                                 },
-                                modifier = Modifier.size(36.dp)
+                                modifier = Modifier.size(34.dp)
                             ) {
                                 Icon(
                                     if (state.tab == PhotosTab.FAVORITES) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
@@ -406,7 +484,7 @@ fun PhotosScreen(
                         }
                         IconButton(
                             onClick = { refreshKey++; viewModel.reload() },
-                            modifier = Modifier.size(36.dp)
+                            modifier = Modifier.size(34.dp)
                         ) {
                             Icon(Icons.Outlined.Refresh, contentDescription = bi("刷新", "Refresh"), modifier = Modifier.size(20.dp))
                         }
@@ -417,7 +495,7 @@ fun PhotosScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .horizontalScroll(rememberScrollState())
-                                .padding(horizontal = 12.dp, vertical = 4.dp),
+                                .padding(horizontal = 12.dp, vertical = 2.dp),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             PhotosTab.entries.filter { it != PhotosTab.FAVORITES }.forEach { tab ->
@@ -428,7 +506,13 @@ fun PhotosScreen(
                                     else Color.Transparent,
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(999.dp))
-                                        .clickable { viewModel.selectTab(tab) }
+                                        .clickable {
+                                            if (tab == PhotosTab.TIMELINE && selected && state.anchor != null) {
+                                                viewModel.jumpTo(null)
+                                            } else {
+                                                viewModel.selectTab(tab)
+                                            }
+                                        }
                                 ) {
                                     Text(
                                         tab.displayLabel(),
@@ -436,94 +520,17 @@ fun PhotosScreen(
                                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                                         color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
                                         else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 6.dp)
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
                                     )
                                 }
                             }
                         }
 
-                        if (state.tab == PhotosTab.TIMELINE) {
+                        if (state.tab == PhotosTab.FAVORITES) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(start = 12.dp, end = 6.dp, bottom = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                CompactMediaSwitcher(
-                                    selected = state.mediaFilter,
-                                    onSelect = viewModel::selectMedia
-                                )
-                                Spacer(Modifier.weight(1f))
-                                val filterActiveCount = state.filters.values.values.sumOf { it.size }
-                                IconButton(
-                                    onClick = { filterOpen = true },
-                                    modifier = Modifier.size(36.dp)
-                                ) {
-                                    Box {
-                                        Icon(
-                                            Icons.Outlined.FilterList,
-                                            contentDescription = bi("筛选照片", "Filter photos"),
-                                            tint = if (filterActiveCount > 0) MaterialTheme.colorScheme.primary
-                                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                        if (filterActiveCount > 0) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .align(Alignment.TopEnd)
-                                                    .size(7.dp)
-                                                    .clip(CircleShape)
-                                                    .background(MaterialTheme.colorScheme.primary)
-                                            )
-                                        }
-                                    }
-                                }
-                                IconButton(
-                                    onClick = { jump = true },
-                                    modifier = Modifier.size(36.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Outlined.DateRange,
-                                        contentDescription = bi("跳到拍摄日期", "Jump to date taken"),
-                                        tint = if (state.anchor != null) MaterialTheme.colorScheme.primary
-                                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                            }
-                            state.anchor?.let { anchor ->
-                                Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
-                                    modifier = Modifier
-                                        .padding(start = 12.dp, bottom = 6.dp)
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .clickable { viewModel.jumpTo(null) }
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Text(
-                                            bi("从 ${anchor.date} 起浏览", "Browsing from ${anchor.date}"),
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                                        )
-                                        Icon(
-                                            Icons.Outlined.Close,
-                                            contentDescription = bi("回到最新", "Back to latest"),
-                                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        } else if (state.tab == PhotosTab.FAVORITES) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                                    .padding(horizontal = 16.dp, vertical = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
@@ -548,10 +555,19 @@ fun PhotosScreen(
                 }
             }
 
-            Box(Modifier.weight(1f).fillMaxWidth().then(
-                if (state.tab == PhotosTab.TIMELINE && state.selectedAlbum == null && !state.isSelectionMode)
-                    Modifier.swipeMedia(state.mediaFilter, viewModel::selectMedia) else Modifier)) {
-                CompositionLocalProvider(LocalPhotoViewerReturn provides viewerReturns, LocalRemovedPhotoPaths provides state.removedFilePaths) { when {
+            val selectionHaze = remember { HazeState() }
+            val selectionBarMaxWidth = if (LocalConfiguration.current.screenWidthDp >= 600) 520.dp else 420.dp
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .haze(state = selectionHaze)
+                ) {
+                CompositionLocalProvider(
+                    LocalPhotoViewerReturn provides viewerReturns,
+                    LocalRemovedPhotoPaths provides state.removedFilePaths,
+                    LocalPagedPhotoViewer provides openPagedViewer
+                ) { when {
                     !state.isAvailable -> {
                         Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                             Text(
@@ -568,12 +584,9 @@ fun PhotosScreen(
                             baseUrl = baseUrl,
                             imageLoader = imageLoader,
                             onOpenItem = openViewer,
-                            onSubpageChange = { folderImmersive = it }
-                        ) { folder ->
-                            uploadSpace = state.space
-                            uploadFolder = folder
-                            picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
-                        }
+                            onSubpageChange = { folderImmersive = it },
+                            onSelectionChange = { folderSelectionActive = it }
+                        ) { folder -> chooseUpload(state.space, folder) }
                     }
                     state.tab == PhotosTab.DISCOVERY -> key(state.space, refreshKey) {
                         PhotoDiscovery(
@@ -582,18 +595,38 @@ fun PhotosScreen(
                             baseUrl = baseUrl,
                             imageLoader = imageLoader,
                             onOpenItem = openViewer,
-                            onSubpageChange = { discoveryImmersive = it }
+                            onSubpageChange = { discoveryImmersive = it },
+                            onSelectionChange = { categorySelectionActive = it }
                         )
                     }
                     state.tab == PhotosTab.FAVORITES -> key(state.space, refreshKey) {
-                        PhotoFavoriteBrowser(viewModel, state.space, baseUrl, imageLoader, openViewer)
+                        PhotoFavoriteBrowser(
+                            viewModel = viewModel,
+                            space = state.space,
+                            baseUrl = baseUrl,
+                            imageLoader = imageLoader,
+                            onOpenItem = openViewer,
+                            onSelectionChange = { favoriteSelectionActive = it }
+                        )
                     }
                     state.tab == PhotosTab.SHARING -> key(state.space, refreshKey) {
-                        PhotoSharingTools(viewModel, state.space, baseUrl, imageLoader, openViewer)
+                        PhotoSharingTools(viewModel, state.space, baseUrl, imageLoader, openViewer,
+                            onSelectionChange = { categorySelectionActive = it })
                     }
                     state.isLoading -> {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator()
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(3),
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            items(18) {
+                                GlassShimmerBox(
+                                    modifier = Modifier.aspectRatio(1f),
+                                    shape = RoundedCornerShape(4.dp)
+                                )
+                            }
                         }
                     }
                     state.error != null && state.items.isEmpty() && state.albums.isEmpty() -> {
@@ -616,74 +649,183 @@ fun PhotosScreen(
                         )
                     }
                     else -> {
+                        val timelineHeader: (@Composable () -> Unit)? =
+                            if (state.tab == PhotosTab.TIMELINE && state.selectedAlbum == null && !showSelectionChrome) {
+                                {
+                                    Column(Modifier.fillMaxWidth()) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 2.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            CompactMediaSwitcher(
+                                                selected = state.mediaFilter,
+                                                onSelect = viewModel::selectMedia
+                                            )
+                                            Spacer(Modifier.weight(1f))
+                                            val filterActiveCount = state.filters.values.values.sumOf { it.size }
+                                            IconButton(
+                                                onClick = { filterOpen = true },
+                                                modifier = Modifier.size(34.dp)
+                                            ) {
+                                                Box {
+                                                    Icon(
+                                                        Icons.Outlined.FilterList,
+                                                        contentDescription = bi("筛选照片", "Filter photos"),
+                                                        tint = if (filterActiveCount > 0) MaterialTheme.colorScheme.primary
+                                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.size(20.dp)
+                                                    )
+                                                    if (filterActiveCount > 0) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .align(Alignment.TopEnd)
+                                                                .size(7.dp)
+                                                                .clip(CircleShape)
+                                                                .background(MaterialTheme.colorScheme.primary)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            IconButton(
+                                                onClick = { jump = true },
+                                                modifier = Modifier.size(34.dp)
+                                            ) {
+                                                Icon(
+                                                    Icons.Outlined.DateRange,
+                                                    contentDescription = bi("跳到拍摄日期", "Jump to date taken"),
+                                                    tint = if (state.anchor != null) MaterialTheme.colorScheme.primary
+                                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+                                        }
+                                        AnimatedVisibility(visible = showPhotosGestureHint && state.items.isNotEmpty()) {
+                                            Surface(
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                                border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text(
+                                                        bi("长按照片并滑动即可多选 · 双指捏合缩放网格密度", "Long-press & drag to select · Pinch grid to resize"),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f)
+                                                    )
+                                                    IconButton(
+                                                        onClick = {
+                                                            FirstVisitGuide.dismiss(context, FirstVisitGuide.KEY_PHOTOS_GESTURES_V1)
+                                                            showPhotosGestureHint = false
+                                                        },
+                                                        modifier = Modifier.size(26.dp)
+                                                    ) {
+                                                        Icon(Icons.Outlined.Close, bi("知道了", "Dismiss"), modifier = Modifier.size(14.dp))
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            } else null
                         key(state.space, state.mediaFilter, state.anchor, state.selectedAlbum?.id) { TimelineGrid(
                             baseUrl = baseUrl,
                             items = state.items,
-                            selectedIds = state.selectedIds,
+                            selectedKeys = state.selectedKeys,
                             isSelectionMode = state.isSelectionMode,
                             hasMore = state.hasMore,
                             isLoadingMore = state.isLoadingMore,
+                            pagingError = state.pagingError,
                             viewModel = viewModel,
                             imageLoader = imageLoader,
+                            serverTimelineDays = state.timelineDays,
+                            isAlbum = state.selectedAlbum != null,
+                            onJumpToDay = viewModel::jumpTo,
+                            headerContent = timelineHeader,
                             onLoadMore = viewModel::loadMore,
-                            onOpenViewer = { idx -> openViewer(state.items, idx) },
-                            onToggleSelect = { photo -> viewModel.toggleSelect(photo.id) }
+                            onOpenViewer = { idx -> openPagedViewer(timelineSource, state.items[idx]) },
+                            onDragActive = { active -> dragStartSelectionMode = if (active) state.isSelectionMode else null },
+                            onToggleSelect = viewModel::toggleSelect
                         ) }
                     }
                 } }
-            }
+                }
 
-            if (state.isSelectionMode) {
-                Surface(tonalElevation = 3.dp) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 6.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceEvenly
-                    ) {
-                        SelectionActionButton(
+                val selectedAlbum = state.selectedAlbum
+                val timelineBarActions = buildList {
+                    add(
+                        PhotoBarAction(
                             icon = Icons.Outlined.PhotoAlbum,
-                            label = bi("加入相册", "Add to album"),
+                            label = bi("加入相册", "Album"),
                             onClick = {
                                 viewModel.ensureAlbumsLoaded()
                                 showAlbumPicker = true
-                            },
-                            modifier = Modifier.weight(1f)
+                            }
                         )
-                        SelectionActionButton(
+                    )
+                    add(
+                        PhotoBarAction(
                             icon = Icons.Outlined.Share,
                             label = bi("分享", "Share"),
-                            onClick = {
-                                shareSelectedItems = state.items.filter { it.id in state.selectedIds }
-                            },
-                            modifier = Modifier.weight(1f)
+                            onClick = { shareSelectedItems = state.selectedPhotos }
                         )
-                        SelectionActionButton(
+                    )
+                    add(
+                        PhotoBarAction(
                             icon = Icons.Outlined.Download,
                             label = bi("下载", "Download"),
-                            onClick = { viewModel.downloadSelected(baseUrl) },
-                            modifier = Modifier.weight(1f)
+                            onClick = { viewModel.downloadSelected(baseUrl) }
                         )
-                        val selectedAlbum = state.selectedAlbum
-                        if (selectedAlbum != null && state.selectedIds.size == 1) {
-                            SelectionActionButton(
+                    )
+                    if (selectedAlbum != null && state.selectedKeys.size == 1) {
+                        add(
+                            PhotoBarAction(
                                 icon = Icons.Outlined.CheckCircle,
-                                label = bi("设封面", "Set cover"),
-                                onClick = { viewModel.manageAlbum(AlbumAction.Cover(selectedAlbum.id, state.selectedIds.single())) },
-                                modifier = Modifier.weight(1f)
+                                label = bi("设封面", "Cover"),
+                                onClick = { viewModel.manageAlbum(AlbumAction.Cover(selectedAlbum.id, state.selectedIds.single())) }
                             )
-                        }
-                        if (selectedAlbum == null || selectedAlbum.type == "normal") {
-                            SelectionActionButton(
-                                icon = Icons.Outlined.Delete,
-                                label = if (selectedAlbum == null) bi("删除", "Delete") else bi("移出", "Remove"),
-                                tint = MaterialTheme.colorScheme.error,
-                                onClick = { showDeleteConfirm = true },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
+                        )
                     }
+                    if (selectedAlbum?.type == "normal") {
+                        add(
+                            PhotoBarAction(
+                                icon = Icons.Outlined.RemoveCircleOutline,
+                                label = bi("移出相册", "Remove"),
+                                isDestructive = true,
+                                onClick = { showDeleteConfirm = true }
+                            )
+                        )
+                    } else if (selectedAlbum == null && state.selectedPhotos.isNotEmpty() && state.selectedPhotos.all { it.canManageOriginal() }) {
+                        add(
+                            PhotoBarAction(
+                                icon = Icons.Outlined.DeleteForever,
+                                label = bi("删除原文件", "Delete"),
+                                isDestructive = true,
+                                onClick = { batchAction = PhotoBatchActionRequest(PhotoBatchAction.DELETE, state.selectedPhotos) }
+                            )
+                        )
+                    }
+                    addAll(photoOriginalActions(state.selectedPhotos, includeDelete = selectedAlbum != null) {
+                        if (selectedAlbum == null && it.action == PhotoBatchAction.DELETE) Unit
+                        else batchAction = it
+                    }.filterNot { selectedAlbum == null && it.isDestructive })
                 }
+                AdaptivePhotoSelectionBar(
+                    visible = showSelectionChrome,
+                    hazeState = selectionHaze,
+                    actions = timelineBarActions,
+                    maxWidth = selectionBarMaxWidth,
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                )
             }
         }
     }
@@ -716,7 +858,7 @@ fun PhotosScreen(
     if (showAlbumPicker) {
         AlertDialog(
             onDismissRequest = { showAlbumPicker = false },
-            title = { Text(bi("加入相册（已选 ${state.selectedIds.size} 项）", "Add to album (${state.selectedIds.size} selected)")) },
+            title = { Text(bi("加入相册（已选 ${state.selectedKeys.size} 项）", "Add to album (${state.selectedKeys.size} selected)")) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
@@ -767,26 +909,30 @@ fun PhotosScreen(
     if (showDeleteConfirm) {
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
-            title = { Text(if (state.selectedAlbum == null) bi("删除原始文件", "Delete originals") else bi("从相册移出", "Remove from album")) },
-            text = { Text(if (state.selectedAlbum == null) bi("确定删除选中的 ${state.selectedIds.size} 个原始文件？", "Delete the ${state.selectedIds.size} selected original files?")
-                else bi("从此相册移出选中的 ${state.selectedIds.size} 项？原始照片和视频保留。", "Remove ${state.selectedIds.size} items from this album? Their original photos and videos will be kept.")) },
+            title = { Text(bi("从相册移出", "Remove from album")) },
+            text = { Text(bi("从此相册移出选中的 ${state.selectedKeys.size} 项？原始照片和视频保留。", "Remove ${state.selectedKeys.size} items from this album? Their original photos and videos will be kept.")) },
             confirmButton = {
                 TextButton(onClick = {
                     showDeleteConfirm = false
                     val album = state.selectedAlbum
-                    if (album == null) viewModel.deleteSelected()
-                    else if (album.type == "normal") viewModel.manageAlbum(AlbumAction.RemoveMembers(album.id, state.selectedIds.toList()))
-                }) { Text(if (state.selectedAlbum == null) bi("删除", "Delete") else bi("移出", "Remove"), color = MaterialTheme.colorScheme.error) }
+                    if (album?.type == "normal") viewModel.manageAlbum(AlbumAction.RemoveMembers(album.id, state.selectedIds.toList()))
+                }) { Text(bi("移出", "Remove"), color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = {
                 TextButton(onClick = { showDeleteConfirm = false }) { Text(bi("取消", "Cancel")) }
             }
         )
     }
+    PhotoBatchActionDialogs(viewModel, batchAction, { batchAction = null }) { _, _ ->
+        viewModel.clearSelection()
+    }
 
     if (prefsOpen) PhotoPreferences(viewModel, state.space) { prefsOpen = false }
     if (backupOpen) Dialog(onDismissRequest = { backupOpen = false },
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        val bgColor = MaterialTheme.colorScheme.background
+        val darkBars = bgColor.red * 0.299f + bgColor.green * 0.587f + bgColor.blue * 0.114f < 0.5f
+        ConfigureFullscreenDialogWindow(backgroundColor = bgColor.toArgb(), darkSystemBars = darkBars)
         val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding().coerceAtLeast(24.dp)
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Column(Modifier.fillMaxSize().statusBarsPadding().padding(bottom = navBottom)) {
@@ -833,12 +979,17 @@ fun PhotosScreen(
             onCreated = { viewModel.reload() }
         )
     }
-    preview?.let { (photos, startIdx) ->
+    preview?.let { request ->
+        var photos by remember(request) { mutableStateOf(request.initialItems) }
+        val page = request.source?.read?.invoke()
+        LaunchedEffect(page?.items) {
+            if (page != null) photos = extendViewerPhotos(photos, page.items)
+        }
         if (photos.isNotEmpty()) {
             PhotoViewerDialog(
                 baseUrl = baseUrl,
                 items = photos,
-                initialIndex = startIdx.coerceIn(0, photos.lastIndex),
+                initialIndex = request.initialIndex.coerceIn(0, photos.lastIndex),
                 viewModel = viewModel,
                 imageLoader = imageLoader,
                 onDownload = { item -> viewModel.downloadItem(item, baseUrl) },
@@ -846,36 +997,11 @@ fun PhotosScreen(
                     viewerReturns.tryEmit(finalPhoto)
                     preview = null
                 },
-                enableGestureTour = true
+                enableGestureTour = true,
+                page = page,
+                onLoadPage = { retry -> request.source?.request?.invoke(retry) }
             )
         }
-    }
-}
-
-@Composable
-private fun SelectionActionButton(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String,
-    tint: Color = MaterialTheme.colorScheme.onSurface,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick)
-            .padding(vertical = 6.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(2.dp)
-    ) {
-        Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(20.dp))
-        Text(
-            label,
-            style = MaterialTheme.typography.labelSmall,
-            color = tint,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
     }
 }
 
@@ -953,34 +1079,60 @@ private fun CompactMediaSwitcher(
     }
 }
 
+@Composable
+internal fun PhotoUploadDestination(
+    repo: FileStationRepository, space: PhotoSpace, browsingPath: String?, onClose: () -> Unit, onPick: (String?) -> Unit
+) {
+    CloudNasPicker(repo = repo, foldersOnly = true, initial = space.uploadFolder, allowCreate = true, writableFolders = true,
+        boundaryRoot = space.uploadFolder, folderShortcut = browsingPath, defaultFolder = space.defaultManualUploadFolder,
+        onUseDefault = { onPick(null) },
+        titleText = bi("上传到${space.label}", "Upload to ${space.label}"),
+        pickText = bi("选此目录并挑照片", "Use this folder and pick photos"),
+        onClose = onClose, onPick = { path, _ -> onPick(path) })
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TimelineGrid(
     baseUrl: String,
     items: List<PhotoItem>,
-    selectedIds: Set<Long>,
+    selectedKeys: Set<String>,
     isSelectionMode: Boolean,
     hasMore: Boolean,
     isLoadingMore: Boolean,
+    pagingError: String?,
     viewModel: PhotosViewModel,
     imageLoader: ImageLoader,
-    onLoadMore: () -> Unit,
+    serverTimelineDays: List<TimelineDay> = emptyList(),
+    isAlbum: Boolean = false,
+    onJumpToDay: (TimelineDay?) -> Unit = {},
+    headerContent: (@Composable () -> Unit)? = null,
+    onLoadMore: (Boolean) -> Unit,
     onOpenViewer: (Int) -> Unit,
+    onDragActive: (Boolean) -> Unit,
     onToggleSelect: (PhotoItem) -> Unit
 ) {
     if (items.isEmpty()) {
-        Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(
-                    Icons.Outlined.PhotoLibrary,
-                    contentDescription = null,
-                    modifier = Modifier.size(44.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                )
-                Text(bi("暂无照片", "No photos yet"), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        PrefetchPhotoPage(0, hasMore, isLoadingMore, pagingError, lastVisible = { -1 }) { onLoadMore(false) }
+        Column(Modifier.fillMaxSize()) {
+            headerContent?.invoke()
+            Box(Modifier.weight(1f).fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                if (isLoadingMore || pagingError != null) {
+                    ListStatus(pagingError, isLoadingMore, false) { onLoadMore(true) }
+                } else {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            Icons.Outlined.PhotoLibrary,
+                            contentDescription = null,
+                            modifier = Modifier.size(44.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                        )
+                        Text(bi("暂无照片", "No photos yet"), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
             }
         }
         return
@@ -1001,17 +1153,72 @@ private fun TimelineGrid(
     }
 
     val visualStyle by AppVisualState.style.collectAsStateWithLifecycle()
-    val cols = LocalConfiguration.current.screenWidthDp.let { if (it >= 840) 6 else if (it >= 600) 5 else 3 }
+    val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val (cols, zoom) = rememberPhotoGridDensity()
+    var lastCols by remember { mutableIntStateOf(cols) }
+    var showDensityHud by remember { mutableStateOf(false) }
+    LaunchedEffect(cols) {
+        if (cols != lastCols) {
+            lastCols = cols
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            showDensityHud = true
+            kotlinx.coroutines.delay(1100)
+            showDensityHud = false
+        }
+    }
+    val headerOffset = if (headerContent != null) 1 else 0
+    val grid = photoReturnGrid { target ->
+        photoReturnIndex(grouped, target, leading = headerOffset) { (it as? Pair<*, *>)?.second as? PhotoItem }
+    }
+    PrefetchPhotoPage(items.size, hasMore, isLoadingMore, pagingError, lastVisible = {
+        grid.layoutInfo.visibleItemsInfo.mapNotNull { (grouped.getOrNull(it.index - headerOffset) as? Pair<*, *>)?.first as? Int }
+            .maxOrNull() ?: -1
+    }) { onLoadMore(false) }
+    val ids = remember(items) { items.map(PhotoItem::viewerIdentity) }
+    val mergedDays = remember(serverTimelineDays, items) {
+        if (isAlbum) emptyList() else mergeTimelineIndex(serverTimelineDays, items)
+    }
+    val indexEntries = remember(mergedDays, grouped, headerOffset, isAlbum, AppLocale.isEnglish) {
+        buildTimelineIndexEntries(mergedDays, grouped, headerOffset, isAlbum)
+    }
+    val activeEntryIndex = remember(indexEntries, grid.firstVisibleItemIndex) {
+        if (indexEntries.isEmpty()) 0
+        else {
+            val loadedMatch = indexEntries.indexOfLast { entry ->
+                val g = entry.gridIndex
+                g != null && g <= grid.firstVisibleItemIndex
+            }
+            if (loadedMatch >= 0) loadedMatch
+            else indexEntries.indexOfLast { it.gridIndex != null }.coerceAtLeast(0)
+        }
+    }
+    Box(Modifier.fillMaxSize()) {
     LazyVerticalGrid(
         columns = GridCells.Fixed(cols),
-        state = photoReturnGrid { target -> photoReturnIndex(grouped, target) { (it as? Pair<*, *>)?.second as? PhotoItem } },
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 2.dp, end = 2.dp, top = 2.dp, bottom = if (visualStyle == VisualStyle.GLASS) 108.dp else 24.dp),
+        state = grid,
+        modifier = Modifier.fillMaxSize().then(zoom).favoriteDragSelection(grid, true, { ids }, selectedKeys,
+            itemIndex = { (grouped.getOrNull(it - headerOffset) as? Pair<*, *>)?.first as? Int },
+            onDragActive = { active ->
+                if (active) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                onDragActive(active)
+            },
+            select = viewModel::applyDragSelection),
+        contentPadding = PaddingValues(start = 2.dp, end = 2.dp, top = 2.dp, bottom = if (visualStyle.usesFloatingDock) 108.dp else 24.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
+        if (headerContent != null) {
+            item(key = "timeline-scrollable-controls", span = { GridItemSpan(maxLineSpan) }) {
+                headerContent()
+            }
+        }
         itemsIndexed(
             items = grouped,
+            key = { _, entry ->
+                if (entry is String) "hdr-$entry"
+                else "photo-${((entry as Pair<*, *>).second as PhotoItem).viewerIdentity()}"
+            },
             span = { _, entry ->
                 if (entry is String) GridItemSpan(maxLineSpan) else GridItemSpan(1)
             }
@@ -1022,30 +1229,46 @@ private fun TimelineGrid(
                         text = entry,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
+                        modifier = Modifier
+                            .animateItem(
+                                fadeInSpec = tween(160),
+                                placementSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+                                fadeOutSpec = tween(140)
+                            )
+                            .padding(horizontal = 10.dp, vertical = 10.dp)
                     )
                 }
                 is Pair<*, *> -> {
                     val index = entry.first as Int
                     val photo = entry.second as PhotoItem
-                    val selected = photo.id in selectedIds
-                    if (index >= items.size - 12 && hasMore && !isLoadingMore) {
-                        LaunchedEffect(items.size) { onLoadMore() }
-                    }
+                    val selected = photo.viewerIdentity() in selectedKeys
+                    val tileBg by animateColorAsState(
+                        targetValue = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                        animationSpec = tween(160),
+                        label = "tileBg"
+                    )
+                    val tileInset by animateDpAsState(
+                        targetValue = if (selected) 5.dp else 0.dp,
+                        animationSpec = tween(160),
+                        label = "tileInset"
+                    )
+                    val tileCorner by animateDpAsState(
+                        targetValue = if (selected) 8.dp else 3.dp,
+                        animationSpec = tween(160),
+                        label = "tileCorner"
+                    )
                     Box(
                         modifier = Modifier
+                            .animateItem(
+                                fadeInSpec = tween(160),
+                                placementSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+                                fadeOutSpec = tween(140)
+                            )
                             .aspectRatio(1f)
                             .clip(RoundedCornerShape(3.dp))
-                            .background(
-                                if (selected) MaterialTheme.colorScheme.primaryContainer
-                                else MaterialTheme.colorScheme.surfaceContainerLow
-                            )
-                            .combinedClickable(
-                                onClick = {
-                                    if (isSelectionMode) onToggleSelect(photo) else onOpenViewer(index)
-                                },
-                                onLongClick = { onToggleSelect(photo) }
-                            )
+                            .background(tileBg)
+                            .semantics { onLongClick(bi("多选", "Select")) { onToggleSelect(photo); true } }
+                            .clickable { if (isSelectionMode) onToggleSelect(photo) else onOpenViewer(index) }
                     ) {
                         AsyncImage(
                             model = viewModel.thumbnailModel(photo, large = false, baseUrl = baseUrl), error = videoCoverPlaceholder(photo.isVideo), fallback = videoCoverPlaceholder(photo.isVideo),
@@ -1054,12 +1277,8 @@ private fun TimelineGrid(
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
                                 .fillMaxSize()
-                                .then(
-                                    if (selected) Modifier
-                                        .padding(6.dp)
-                                        .clip(RoundedCornerShape(8.dp))
-                                    else Modifier
-                                )
+                                .padding(tileInset.coerceAtLeast(0.dp))
+                                .clip(RoundedCornerShape(tileCorner.coerceAtLeast(0.dp)))
                         )
                         if (photo.isVideo) {
                             Surface(
@@ -1090,32 +1309,67 @@ private fun TimelineGrid(
                                 }
                             }
                         }
-                        if (selected) {
+                        AnimatedVisibility(
+                            visible = selected,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(8.dp),
+                            enter = fadeIn(tween(140)) + scaleIn(
+                                initialScale = 0.6f,
+                                animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium)
+                            ),
+                            exit = fadeOut(tween(110)) + scaleOut(targetScale = 0.6f)
+                        ) {
                             Icon(
                                 Icons.Filled.CheckCircle,
                                 contentDescription = bi("已选", "Selected"),
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(8.dp)
                                     .size(22.dp)
-                                    .background(Color.White, CircleShape)
+                                    .background(MaterialTheme.colorScheme.surface, CircleShape)
                             )
                         }
                     }
                 }
             }
         }
-        if (isLoadingMore) {
-            item(span = { GridItemSpan(3) }) {
+        if (isLoadingMore || pagingError != null) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
                 Box(
                     modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+                    if (isLoadingMore) CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+                    else ListStatus(pagingError, false, false) { onLoadMore(true) }
                 }
             }
         }
+    }
+    PhotoIndexScrubber(
+        entries = indexEntries,
+        activeEntryIndex = activeEntryIndex,
+        visible = !isSelectionMode && indexEntries.isNotEmpty() && (indexEntries.size >= 2 || items.size >= 12),
+        bottomClearance = if (visualStyle.usesFloatingDock) 114.dp else 22.dp,
+        onScrubTo = { entry ->
+            entry.gridIndex?.let { idx ->
+                scope.launch { grid.scrollToItem(idx) }
+            }
+        },
+        onReleaseOn = { entry ->
+            if (entry == indexEntries.firstOrNull() && entry.gridIndex == null) {
+                onJumpToDay(null)
+            } else if (entry.gridIndex == null && entry.timelineDay != null) {
+                onJumpToDay(entry.timelineDay)
+            }
+        }
+    )
+    GlassHudPill(
+        visible = showDensityHud,
+        text = bi("每行 $cols 张", "$cols per row"),
+        modifier = Modifier
+            .align(Alignment.TopCenter)
+            .padding(top = 10.dp)
+    )
     }
 }
 
@@ -1138,7 +1392,7 @@ private fun AlbumsGrid(
     LazyVerticalGrid(
         columns = GridCells.Fixed(albumCols),
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = if (visualStyle == VisualStyle.GLASS) 108.dp else 24.dp),
+        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = if (visualStyle.usesFloatingDock) 108.dp else 24.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -1177,6 +1431,7 @@ private fun AlbumsGrid(
             Card(
                 onClick = { onOpenAlbum(album) },
                 shape = RoundedCornerShape(16.dp),
+                border = if (visualStyle.isNeon) BorderStroke(1.dp, Color(NeonTokens.FILAMENT_ORANGE).copy(alpha = 0.22f)) else null,
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
             ) {
                 Column {
@@ -1247,6 +1502,41 @@ private fun AlbumsGrid(
     }
 }
 
+@Composable
+private fun ConfigureFullscreenDialogWindow(
+    backgroundColor: Int,
+    darkSystemBars: Boolean
+) {
+    val dialogView = LocalView.current
+    DisposableEffect(dialogView, backgroundColor, darkSystemBars) {
+        (dialogView.parent as? DialogWindowProvider)?.window?.let { win ->
+            WindowCompat.setDecorFitsSystemWindows(win, false)
+            win.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
+            win.setBackgroundDrawable(ColorDrawable(backgroundColor))
+            win.setDimAmount(0f)
+            win.addFlags(
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                    WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS
+            )
+            win.attributes = win.attributes.apply {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    layoutInDisplayCutoutMode =
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    fitInsetsTypes = 0
+                }
+            }
+            WindowInsetsControllerCompat(win, dialogView).apply {
+                isAppearanceLightStatusBars = !darkSystemBars
+                isAppearanceLightNavigationBars = !darkSystemBars
+            }
+            win.decorView.requestApplyInsets()
+        }
+        onDispose {}
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun PhotoViewerDialog(
@@ -1257,19 +1547,28 @@ internal fun PhotoViewerDialog(
     imageLoader: ImageLoader,
     onDownload: (PhotoItem) -> Unit,
     onDismiss: (PhotoItem) -> Unit,
-    enableGestureTour: Boolean = false
+    enableGestureTour: Boolean = false,
+    page: PhotoPageView? = null,
+    onLoadPage: (Boolean) -> Unit = {}
 ) {
-    val pagerState = rememberPagerState(initialPage = initialIndex, pageCount = { items.size })
-    val updatedItems = remember(items) { mutableStateMapOf<Int, PhotoItem>() }
-    val detailsCache = remember(items) { mutableStateMapOf<String, PhotoDetails>() }
-    val currentItem = updatedItems[pagerState.currentPage] ?: items[pagerState.currentPage]
-    val cacheKey = "${currentItem.space.name}:${currentItem.id}"
+    // Pager may read its count before replacing the last composition's key/content lambdas.
+    val pagerItems by rememberUpdatedState(items)
+    val pagerState = rememberPagerState(initialPage = initialIndex, pageCount = { pagerItems.size })
+    val updatedItems = remember { mutableStateMapOf<String, PhotoItem>() }
+    val detailsCache = remember { mutableStateMapOf<String, PhotoDetails>() }
+    val visibleItem = items[pagerState.currentPage]
+    val cacheKey = visibleItem.viewerIdentity()
+    val currentItem = updatedItems[cacheKey] ?: visibleItem
+    PrefetchPhotoPage(items.size, page?.hasMore == true, page?.loading == true, page?.error,
+        PHOTO_VIEWER_PREFETCH, lastVisible = { pagerState.currentPage }) { onLoadPage(false) }
     val context = LocalContext.current
     val previewQuality = currentPhotoQuality(context)
     val favoriteNotice = remember(currentItem.space, currentItem.id, currentItem.albumId) { SnackbarHostState() }
     var showDetails by remember(currentItem.space, currentItem.id) { mutableStateOf(false) }
     var showRating by remember(currentItem.space, currentItem.id) { mutableStateOf(false) }
     var shareCurrent by remember(currentItem.space, currentItem.id) { mutableStateOf(false) }
+    var itemAction by remember { mutableStateOf<PhotoBatchActionRequest?>(null) }
+    var showControls by remember { mutableStateOf(false) }
     var currentPageZoomed by remember(pagerState.currentPage) { mutableStateOf(false) }
     var isVerticalDragging by remember(currentItem.space, currentItem.id) { mutableStateOf(false) }
     var rawDragOffsetY by remember(currentItem.space, currentItem.id) { mutableFloatStateOf(0f) }
@@ -1288,11 +1587,16 @@ internal fun PhotoViewerDialog(
     val hazeState = remember { HazeState() }
     var slideSeconds by remember { mutableIntStateOf(0) }
     var slideMenu by remember { mutableStateOf(false) }
-    LaunchedEffect(slideSeconds, pagerState.settledPage, showDetails, showRating, viewerTourStep, pagerState.isScrollInProgress) {
+    LaunchedEffect(slideSeconds) {
+        if (slideSeconds > 0) showControls = false
+    }
+    LaunchedEffect(slideSeconds, pagerState.settledPage, showDetails, showRating, viewerTourStep,
+        pagerState.isScrollInProgress, items.size, page?.hasMore, page?.error) {
         if (slideSeconds > 0 && !showDetails && !showRating && viewerTourStep == null && !pagerState.isScrollInProgress) {
             kotlinx.coroutines.delay(slideSeconds * 1000L)
             val next = pagerState.currentPage + 1
-            if (next < items.size) pagerState.scrollToPage(next) else slideSeconds = 0
+            if (next < items.size) pagerState.scrollToPage(next)
+            else if (page?.hasMore != true || page?.error != null) slideSeconds = 0
         }
     }
     var justDownloaded by remember(currentItem.id) { mutableStateOf(false) }
@@ -1305,9 +1609,10 @@ internal fun PhotoViewerDialog(
     }
 
     Dialog(
-        onDismissRequest = { onDismiss(items[pagerState.currentPage]) },
+        onDismissRequest = { onDismiss(currentItem) },
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
+        ConfigureFullscreenDialogWindow(backgroundColor = android.graphics.Color.BLACK, darkSystemBars = true)
         Surface(modifier = Modifier.fillMaxSize(), color = Color.Black) {
             Box(
                 Modifier
@@ -1323,23 +1628,49 @@ internal fun PhotoViewerDialog(
             ) {
                 HorizontalPager(
                     state = pagerState,
+                    key = { pagerItems[it].viewerIdentity() },
                     userScrollEnabled = !currentPageZoomed && !isVerticalDragging && !showDetails && !showRating && viewerTourStep == null,
                     modifier = Modifier
                         .fillMaxSize()
                         .haze(state = hazeState)
                         .graphicsLayer { translationY = animatedOffsetY }
                 ) { page ->
-                    val item = updatedItems[page] ?: items[page]
-                    var scale by remember(item.id) { mutableFloatStateOf(1f) }
+                    val rawItem = pagerItems[page]
+                    val item = updatedItems[rawItem.viewerIdentity()] ?: rawItem
+                    val scope = rememberCoroutineScope()
+                    val scaleAnim = remember(item.id) { Animatable(1f) }
+                    val scale = scaleAnim.value
                     var pan by remember(item.id) { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
                     LaunchedEffect(scale, pagerState.currentPage) {
                         if (page == pagerState.currentPage) currentPageZoomed = scale > 1.05f
                     }
                     val transformState = rememberTransformableState { zoomChange, shift, _ ->
-                        scale = (scale * zoomChange).coerceIn(1f, 5f)
-                        pan = if (scale > 1f) pan + shift else androidx.compose.ui.geometry.Offset.Zero
+                        val nextScale = (scaleAnim.value * zoomChange).coerceIn(1f, 5f)
+                        scope.launch { scaleAnim.snapTo(nextScale) }
+                        pan = if (nextScale > 1f) pan + shift else androidx.compose.ui.geometry.Offset.Zero
                     }
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .pointerInput(item.id, item.isVideo) {
+                                detectTapGestures(
+                                    onTap = { showControls = !showControls },
+                                    onDoubleTap = {
+                                        if (!item.isVideo) {
+                                            val target = if (scaleAnim.value > 1.2f) 1f else 2.5f
+                                            if (target <= 1.05f) pan = androidx.compose.ui.geometry.Offset.Zero
+                                            scope.launch {
+                                                scaleAnim.animateTo(
+                                                    targetValue = target,
+                                                    animationSpec = tween(durationMillis = 210, easing = FastOutSlowInEasing)
+                                                )
+                                            }
+                                        }
+                                    }
+                                )
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
                         AsyncImage(
                             model = viewModel.repository.viewerModel(item, baseUrl, previewQuality), error = videoCoverPlaceholder(item.isVideo), fallback = videoCoverPlaceholder(item.isVideo),
                             imageLoader = imageLoader,
@@ -1348,7 +1679,10 @@ internal fun PhotoViewerDialog(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .clip(RoundedCornerShape(0.dp))
-                                .transformable(state = transformState, canPan = { scale > 1f })
+                                .then(
+                                    if (!item.isVideo) Modifier.transformable(state = transformState, canPan = { scale > 1f })
+                                    else Modifier
+                                )
                                 .graphicsLayer {
                                     scaleX = scale; scaleY = scale
                                     translationX = pan.x.coerceIn(-size.width * (scale - 1) / 2, size.width * (scale - 1) / 2)
@@ -1356,16 +1690,30 @@ internal fun PhotoViewerDialog(
                                 }
                         )
                         if (item.isVideo && page == pagerState.currentPage) {
-                            if (item.allowDownload) NativePhotoVideoPlayer(item, baseUrl, viewModel)
-                            else Text(
-                                bi("此相册仅允许预览，未授权原片播放", "This album allows previews only. Original video playback is not authorized."),
-                                color = Color.White,
-                                modifier = Modifier.background(Color.Black.copy(alpha = 0.65f)).padding(8.dp)
-                            )
+                            val chromeVisibleNow = (showControls || viewerTourStep == 0) && !currentPageZoomed && !isVerticalDragging && !showDetails && !showRating
+                            if (item.allowDownload) NativePhotoVideoPlayer(item, baseUrl, viewModel, controlsVisible = chromeVisibleNow)
+                            else AnimatedVisibility(
+                                visible = chromeVisibleNow,
+                                enter = fadeIn(tween(180)),
+                                exit = fadeOut(tween(140))
+                            ) {
+                                Text(
+                                    bi("此相册仅允许预览，未授权原片播放", "This album allows previews only. Original video playback is not authorized."),
+                                    color = Color.White,
+                                    modifier = Modifier.background(Color.Black.copy(alpha = 0.65f)).padding(horizontal = 12.dp, vertical = 8.dp)
+                                )
+                            }
                         }
                     }
                 }
 
+                val chromeVisible = (showControls || viewerTourStep == 0) && !currentPageZoomed && !isVerticalDragging && !showDetails && !showRating
+                AnimatedVisibility(
+                    visible = chromeVisible,
+                    enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { -it / 2 },
+                    exit = fadeOut(tween(150)) + slideOutVertically(tween(180)) { -it / 2 },
+                    modifier = Modifier.align(Alignment.TopCenter)
+                ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1382,7 +1730,7 @@ internal fun PhotoViewerDialog(
                             .padding(horizontal = 8.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        IconButton(onClick = { onDismiss(items[pagerState.currentPage]) }) {
+                        IconButton(onClick = { onDismiss(currentItem) }) {
                             Icon(Icons.Outlined.Close, contentDescription = bi("关闭", "Close"), tint = Color.White)
                         }
                         Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
@@ -1401,6 +1749,21 @@ internal fun PhotoViewerDialog(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
+                        Surface(
+                            color = Color.White.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier.padding(end = 2.dp)
+                        ) {
+                            Text(
+                                text = "${pagerState.currentPage + 1}/${items.size}${if (page?.hasMore == true) "+" else ""}",
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
                         IconButton(
                             onClick = { showDetails = true },
                             modifier = Modifier.onGloballyPositioned { coords ->
@@ -1411,20 +1774,38 @@ internal fun PhotoViewerDialog(
                         }
                     }
                 }
+                }
 
-                val viewerNavBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding().coerceAtLeast(32.dp)
+                val hasBottomActions = (items.size > 1) || !currentItem.receivedAlbum || currentItem.allowDownload || currentItem.canManageOriginal()
+                val viewerNavBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding().coerceAtLeast(16.dp)
                 AnimatedVisibility(
-                    visible = !showRating,
-                    enter = fadeIn(tween(200)),
-                    exit = fadeOut(tween(150)),
+                    visible = chromeVisible && hasBottomActions,
+                    enter = fadeIn(tween(180)) +
+                        slideInVertically(
+                            spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMediumLow)
+                        ) { it / 2 } +
+                        scaleIn(initialScale = 0.94f, animationSpec = tween(180)),
+                    exit = fadeOut(tween(140)) +
+                        slideOutVertically(tween(150)) { it / 2 } +
+                        scaleOut(targetScale = 0.94f, animationSpec = tween(140)),
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(bottom = viewerNavBottom + 16.dp, start = 16.dp, end = 16.dp)
+                        .padding(bottom = viewerNavBottom + 12.dp, start = 16.dp, end = 16.dp)
                 ) {
                     Surface(
                         shape = RoundedCornerShape(999.dp),
-                        color = Color.Black.copy(alpha = 0.56f),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f))
+                        color = Color.Transparent,
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .hazeChild(
+                                state = hazeState,
+                                style = HazeDefaults.style(
+                                    backgroundColor = Color.Transparent,
+                                    tint = HazeTint(Color(0xFF14171E).copy(alpha = 0.62f)),
+                                    blurRadius = 18.dp
+                                )
+                            )
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -1468,6 +1849,7 @@ internal fun PhotoViewerDialog(
                                     tint = if (justDownloaded) Color(0xFF4ADE80) else Color.White
                                 )
                             }
+                            PhotoBatchActionMenu(listOf(currentItem), tint = Color.White) { itemAction = it }
                         }
                     }
                 }
@@ -1483,10 +1865,7 @@ internal fun PhotoViewerDialog(
                         viewModel = viewModel,
                         baseUrl = baseUrl,
                         imageLoader = imageLoader,
-                        onUpdated = { item ->
-                            val index = items.indexOfFirst { it.id == item.id && it.space == item.space }
-                            if (index >= 0) updatedItems[index] = item
-                        },
+                        onUpdated = { item -> updatedItems[item.viewerIdentity()] = item },
                         initialDetails = detailsCache[cacheKey],
                         onDetailsUpdated = { detailsCache[cacheKey] = it },
                         onDismiss = { showDetails = false }
@@ -1517,6 +1896,9 @@ internal fun PhotoViewerDialog(
                         onDismiss = { shareCurrent = false },
                         onCreated = { viewModel.reload() }
                     )
+                }
+                PhotoBatchActionDialogs(viewModel, itemAction, { itemAction = null }) { items, action ->
+                    if (action == PhotoBatchAction.DELETE) onDismiss(items.first())
                 }
 
                 if (isVerticalDragging && abs(rawDragOffsetY) > 18f) {
@@ -1553,7 +1935,7 @@ internal fun PhotoViewerDialog(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .navigationBarsPadding()
-                            .padding(bottom = 24.dp)
+                            .padding(bottom = if (chromeVisible) 74.dp else 20.dp)
                     ) {
                         Text(
                             bi("已加入「传输」队列，可到传输页查看进度", "Added to Transfers. Open Transfers to view progress."),
@@ -1567,6 +1949,32 @@ internal fun PhotoViewerDialog(
                     hostState = favoriteNotice,
                     modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 78.dp)
                 ) { data -> GlassToastPill(data, forceDark = true) }
+
+                if ((page?.error != null || page?.loading == true) && page.hasMore &&
+                    nearPhotoPageEnd(pagerState.currentPage, items.size, PHOTO_VIEWER_PREFETCH) &&
+                    !showDetails && !showRating && viewerTourStep == null) {
+                    Surface(
+                        modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding()
+                            .padding(bottom = if (chromeVisible) 74.dp else 20.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shape = RoundedCornerShape(999.dp)
+                    ) {
+                        if (page.error != null) {
+                            TextButton(onClick = { onLoadPage(true) }) {
+                                Text(bi("下一页加载失败，重试", "Couldn't load the next page. Retry"))
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                Text(bi("正在加载后续照片…", "Loading more photos…"), style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+                }
 
                 viewerTourStep?.let { step ->
                     PhotoViewerGestureSpotlight(
@@ -1691,7 +2099,7 @@ private fun PhotoViewerGestureSpotlight(
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Outlined.KeyboardArrowUp, contentDescription = null, tint = Color(0xFF93C5FD), modifier = Modifier.size(22.dp))
+                Icon(Icons.Outlined.KeyboardArrowUp, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
                 Spacer(Modifier.width(4.dp))
                 Text(bi("在此上滑评分", "Swipe up here"), color = Color.White, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
             }

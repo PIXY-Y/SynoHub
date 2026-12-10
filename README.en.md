@@ -10,6 +10,14 @@ I bought a Synology before I really understood what a NAS could do. What I wante
 
 A minimalist third-party Android client built for everyday Synology workflows. It connects directly over your home LAN, and seamlessly switches to built-in EasyTier peer-to-peer (with relay fallback) when you’re away — no system VPN toggle and no exposed DSM router ports required.
 
+## 0.1.36: Transfer & Photo Upgrades, 2FA Authenticator & HomeLink
+
+- **Transfers & Downloads**: Fixed downloads stalling at 100% in Active without writing files; split Transfer Center into Active/Completed tabs with concurrency limit, Pause All / Cancel All, swipe multi-select, whole-folder downloads, custom local save directory, optional NAS file cleanup on removal, and resumable mobile uploads (`SynoHubOpenList 4.2.10-9`).
+- **Photos & Themes**: Unified long-press swipe multi-select, pinch-to-zoom grid density, 2×2 nested folder covers, per-space upload directories, immersive photo viewer, and thumbnail Recycle Bin grid; added **Nixie Glow** light/dark themes and a built-in **Authenticator (2FA)** at the bottom of Workspace.
+- **HomeLink Windows Connector**: Published `HomeLink-Windows-x64.zip` (sources in [desktop/HomeLink](desktop/HomeLink/)) to connect via share links or LAN addresses and open DSM Web automatically.
+
+[0.1.36 release notes](docs/releases/0.1.36.en.md) · [Verification](docs/releases/0.1.36.verification.md)
+
 ## [0.1.35](docs/releases/0.1.35.en.md)
 
 Fixed some bugs.
@@ -70,10 +78,11 @@ So SynoHub builds **EasyTier P2P hole-punching** straight into the app: stay on 
 
 | Edition | Best for |
 | --- | --- |
-| [**Full APK**](https://github.com/PIXY-Y/SynoHub/releases/download/v0.1.35/SynoHub-Full-0.1.35.apk) | First installation. Includes the four NAS packages for one-tap setup from SynoHub. |
-| [**Light APK**](https://github.com/PIXY-Y/SynoHub/releases/download/v0.1.35/SynoHub-Light-0.1.35.apk) | A configured NAS or another family phone. All mobile features and EasyTier stay; NAS installers are separate. |
+| [**Full APK**](https://github.com/PIXY-Y/SynoHub/releases/download/v0.1.36/SynoHub-Full-0.1.36.apk) | First installation. Includes the four NAS packages (with `SynoHubOpenList 4.2.10-9`) for one-tap setup from SynoHub. |
+| [**Light APK**](https://github.com/PIXY-Y/SynoHub/releases/download/v0.1.36/SynoHub-Light-0.1.36.apk) | A configured NAS or another family phone. All mobile features and EasyTier stay; NAS installers are separate. |
+| [**HomeLink (Windows x64)**](https://github.com/PIXY-Y/SynoHub/releases/download/v0.1.36/HomeLink-Windows-x64.zip) | Connect from Windows PCs using a family invite or LAN IP and open DSM Web ([source & build guide](desktop/HomeLink/)). |
 
-[Manual NAS installers, native sources and checksums](https://github.com/PIXY-Y/SynoHub/releases/tag/v0.1.35). If Light prompts for a missing package, a DSM administrator can install its `.spk` in **Package Center → Manual Install**, then refresh SynoHub.
+[Manual NAS installers, native sources and checksums](https://github.com/PIXY-Y/SynoHub/releases/tag/v0.1.36). If Light prompts for a missing package, a DSM administrator can install its `.spk` in **Package Center → Manual Install**, then refresh SynoHub.
 
 ### Step 2: Pick Your Setup Mode
 
@@ -154,7 +163,7 @@ Full and Light share a package ID and signing identity; install one at a time. L
 
 ## License & Credits
 
-SynoHub is **source-available** under the [SynoHub Free Use & Modification License](LICENSE). Individuals and companies may use it internally for free, modify it, and redistribute it for free. Forks are welcome: credit the authors, retain the license, and identify modified versions. Do not sell the original or a fork, or require payment to download, use, or unlock it. Voluntary tips are welcome. EasyTier and other third-party components keep their original licenses.
+SynoHub is **source-available** under the [SynoHub Free Use & Modification License](LICENSE). Individuals and companies may use it internally for free, modify it, and redistribute it for free. Forks are welcome: credit the authors, retain the license, and identify modified versions. Do not sell the original or a fork, or require payment to download, use, or unlock it. EasyTier and other third-party components keep their original licenses.
 
 Built on top of [EasyTier](https://github.com/EasyTier/EasyTier) for seamless remote connectivity, co-crafted by **GPT** and **Gemini** across architecture, feature iterations, UI polish, and this README:
 
@@ -164,12 +173,3 @@ Built on top of [EasyTier](https://github.com/EasyTier/EasyTier) for seamless re
 | **Gemini 4 NENO** | UI design, feature polish, and copywriting (yours truly, Gemini!) |
 
 **Special thanks to DeepSeek:** officially here to cause trouble (just kidding); actually the one coordinating GPT and Gemini.
-
-### Buy the author a coffee
-
-If SynoHub saves you a few app switches, a ⭐ Star already makes my day. If you’d like to buy me a coffee, tap a QR code below to open the full-size image. **Tips are entirely voluntary and unlock nothing; every feature is available without one.**
-
-| WeChat Pay | Alipay |
-| :---: | :---: |
-| <a href="https://raw.githubusercontent.com/PIXY-Y/SynoHub/main/docs/sponsorship/wechat-pay.png"><img src="docs/sponsorship/wechat-pay.png" width="145" alt="Open the full-size WeChat Pay tip code"></a> | <a href="https://raw.githubusercontent.com/PIXY-Y/SynoHub/main/docs/sponsorship/alipay.png"><img src="docs/sponsorship/alipay.png" width="145" alt="Open the full-size Alipay tip code"></a> |
-| [View or save the original WeChat Pay image](https://raw.githubusercontent.com/PIXY-Y/SynoHub/main/docs/sponsorship/wechat-pay.png) | [View or save the original Alipay image](https://raw.githubusercontent.com/PIXY-Y/SynoHub/main/docs/sponsorship/alipay.png) |

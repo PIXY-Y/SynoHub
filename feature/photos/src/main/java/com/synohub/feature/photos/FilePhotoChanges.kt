@@ -38,7 +38,7 @@ data class PhotoPathChanges(val rules: Map<String, Boolean> = emptyMap()) {
 internal fun PhotosUiState.withFileChanges(): PhotosUiState {
     if (removedFilePaths.isEmpty()) return this
     val visible = items.filterNot(removedFilePaths::hides)
-    return copy(items = visible, selectedIds = selectedIds.intersect(visible.map { it.id }.toSet()))
+    return copy(items = visible, selectedKeys = selectedKeys.intersect(visible.map(PhotoItem::viewerIdentity).toSet()))
 }
 
 /** A delayed Photos index is not an existence check. Only a positive File Station file row lifts the mask. */

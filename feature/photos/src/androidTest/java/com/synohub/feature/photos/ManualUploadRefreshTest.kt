@@ -23,7 +23,7 @@ import java.util.concurrent.atomic.AtomicReference
  * forwards only two synthetic PNG uploads and looks up their exact random names.
  * This test never enumerates the emulator's MediaStore or another user's photos. */
 class ManualUploadRefreshTest {
-    @Test fun pickerResultUploadsToBothRootsAndRefreshesWithoutGestures() {
+    @Test fun pickerResultUploadsToPhotoLibraryInBothSpacesAndRefreshesWithoutGestures() {
         val inst=InstrumentationRegistry.getInstrumentation()
         val args=InstrumentationRegistry.getArguments()
         val port=args.getString("photoFixturePort")?.toIntOrNull()
@@ -45,6 +45,11 @@ class ManualUploadRefreshTest {
         val base="https://qa.invalid"
         val http=OkHttpClient.Builder().addInterceptor { chain ->
             val r=chain.request();check(r.url.host=="qa.invalid")
+            if (r.url.encodedPath.endsWith("/cloud.cgi")) {
+                // The relay and stand-alone part of this fixture both exercise legacy File Station.
+                return@addInterceptor Response.Builder().request(r).protocol(Protocol.HTTP_1_1)
+                    .code(404).message("Not found").body("".toResponseBody()).build()
+            }
             val api=r.url.queryParameter("api").orEmpty()
             val result=try {
                 when {
@@ -52,8 +57,8 @@ class ManualUploadRefreshTest {
                         val b=Buffer().also { r.body!!.writeTo(it) }.readByteArray()
                         val text=b.toString(Charsets.ISO_8859_1)
                         val sp=names.entries.single { text.contains("filename=\""+it.value+"\"") }.key
-                        val dest=if(sp==PhotoSpace.PERSONAL) "/home/Photos" else "/photo"
-                        check(text.substringAfter("name=\"path\"").substringAfter("\r\n\r\n").substringBefore("\r\n")==dest) { "manual upload destination differs from space root" }
+                        val dest=manualUploadDestination(sp, null, null, java.time.YearMonth.now())
+                        check(text.substringAfter("name=\"path\"").substringAfter("\r\n\r\n").substringBefore("\r\n")==dest) { "manual upload destination differs from default PhotoLibrary year/month" }
                         if(port!=null) exchange(JSONObject().put("op","upload").put("space",sp.name)
                             .put("mime",r.body!!.contentType().toString()).put("body",Base64.encodeToString(b,Base64.NO_WRAP)))
                         received.add(names.getValue(sp));JSONObject()

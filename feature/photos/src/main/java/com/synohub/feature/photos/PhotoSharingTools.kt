@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -174,7 +175,7 @@ private fun visibleTo(privacy: String) = when (privacy) {
 
 @Composable
 internal fun PhotoSharingTools(viewModel: PhotosViewModel, space: PhotoSpace, baseUrl: String,
-    imageLoader: ImageLoader, onOpenItem: (List<PhotoItem>, Int) -> Unit) {
+    imageLoader: ImageLoader, onOpenItem: (List<PhotoItem>, Int) -> Unit, onSelectionChange: (Boolean) -> Unit = {}) {
     var tab by remember { mutableStateOf(ShareTab.RECEIVED) }
     var chooseAlbum by remember { mutableStateOf(false) }
     var open by remember { mutableStateOf<SharedAlbumInfo?>(null) }
@@ -189,7 +190,7 @@ internal fun PhotoSharingTools(viewModel: PhotosViewModel, space: PhotoSpace, ba
     if (active != null) {
         BackHandler { open = null }
         SharedAlbumContents(viewModel, active, tab == ShareTab.RECEIVED, baseUrl, imageLoader, onOpenItem, { open = null },
-            { manage = active })
+            { manage = active }, onSelectionChange)
     } else Column(Modifier.fillMaxSize()) {
         SingleChoiceSegmentedButtonRow(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
@@ -245,8 +246,19 @@ internal fun PhotoSharingTools(viewModel: PhotosViewModel, space: PhotoSpace, ba
                 busy = false
             }
             val visualStyle by AppVisualState.style.collectAsStateWithLifecycle()
+            val listState = rememberLazyListState()
+            val totalCount = if (tab == ShareTab.REQUESTS) requests.size else albums.size
+            PrefetchPhotoPage(
+                count = totalCount,
+                hasMore = more,
+                loading = busy,
+                error = error,
+                lastVisible = { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 },
+                load = { if (more && !busy && error == null) offset += PAGE }
+            )
             LazyColumn(
-                contentPadding = PaddingValues(bottom = if (visualStyle == VisualStyle.GLASS) 108.dp else 20.dp)
+                state = listState,
+                contentPadding = PaddingValues(bottom = if (visualStyle.usesFloatingDock) 108.dp else 20.dp)
             ) {
                 items(albums, key = { it.id }) { album ->
                     ListItem(headlineContent = { Text(album.name) }, supportingContent = {
@@ -263,10 +275,14 @@ internal fun PhotoSharingTools(viewModel: PhotosViewModel, space: PhotoSpace, ba
                 item {
                     Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
                         when {
-                            busy -> CircularProgressIndicator()
-                            error != null -> Text(error!!, color = MaterialTheme.colorScheme.error)
+                            busy -> CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+                            error != null -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(error!!, color = MaterialTheme.colorScheme.error)
+                                TextButton(onClick = { error = null; revision++ }) {
+                                    Text(bi("重试", "Retry"))
+                                }
+                            }
                             albums.isEmpty() && requests.isEmpty() -> Text(if (chooseAlbum) bi("没有可管理的相册", "No albums to manage") else bi("这里还没有${tab.title}", "Nothing in ${tab.title} yet"))
-                            more -> OutlinedButton(onClick = { offset += PAGE }) { Text(bi("加载更多", "Load more")) }
                         }
                     }
                 }
@@ -543,29 +559,25 @@ private fun NewRequestDialog(repo: PhotosRepository, space: PhotoSpace, close: (
 
 @Composable
 private fun SharedAlbumContents(vm: PhotosViewModel, album: SharedAlbumInfo, received: Boolean, baseUrl: String,
-    imageLoader: ImageLoader, onOpen: (List<PhotoItem>, Int) -> Unit, back: () -> Unit, manage: () -> Unit) {
-    val items = remember(album.id) { mutableStateListOf<PhotoItem>() }
-    var offset by remember(album.id) { mutableIntStateOf(0) }
-    var more by remember { mutableStateOf(false) }
-    var loading by remember { mutableStateOf(true) }
-    var error by remember { mutableStateOf<String?>(null) }
+    imageLoader: ImageLoader, onOpen: (List<PhotoItem>, Int) -> Unit, back: () -> Unit, manage: () -> Unit,
+    onSelectionChange: (Boolean) -> Unit) {
+    val pages = remember(album.id, received) { LibraryListing(PhotoItem::viewerIdentity, PAGE) }
+    val selection = key(album.id, received) { rememberPhotoResultSelection(onSelectionChange) }
     var allowDownload by remember(album.id) { mutableStateOf(!received) }
-    LaunchedEffect(album.id, offset) {
-        loading = true
-        photoRequest({error = it}) {
+    LaunchedEffect(album.id, pages.request) {
+        pages.load { offset ->
             if (received && offset == 0) allowDownload = vm.repository.mayDownloadSharedAlbum(album)
             val page = vm.repository.listItems(PhotoSpace.PERSONAL, offset, PAGE, album.id)
             val access = if (received && allowDownload && album.token.isNotBlank()) ReceivedPhotoAccess(album.token) else null
-            items.addAll(page.map { it.copy(receivedAlbum = received, allowDownload = allowDownload, receivedAccess = access) }); more = page.size == PAGE
+            page.map { it.copy(receivedAlbum = received, allowDownload = allowDownload, receivedAccess = access) }
         }
-        loading = false
     }
     Column {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = back) {
+            IconButton(onClick = { if (selection.active) selection.clear() else back() }) {
                 Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = bi("返回", "Back"))
             }
             Text(
@@ -587,21 +599,38 @@ private fun SharedAlbumContents(vm: PhotosViewModel, album: SharedAlbumInfo, rec
                 }
             }
         }
-        val visible = items.filterNot(LocalRemovedPhotoPaths.current::hides)
-        LazyVerticalGrid(GridCells.Fixed(3), Modifier.fillMaxSize(), state = photoReturnGrid { target -> photoReturnIndex(visible, target) { it } },
-            contentPadding = PaddingValues(2.dp), horizontalArrangement = Arrangement.spacedBy(2.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            itemsIndexed(visible, key = { _, item -> item.id }) { index, item ->
-                AsyncImage(model = vm.thumbnailModel(item, false, baseUrl), error = videoCoverPlaceholder(item.isVideo), fallback = videoCoverPlaceholder(item.isVideo), contentDescription = item.filename,
-                    imageLoader = imageLoader, contentScale = ContentScale.Crop,
-                    modifier = Modifier.aspectRatio(1f).clickable { onOpen(visible, index) })
+        val visible = pages.rows.filterNot(LocalRemovedPhotoPaths.current::hides)
+        val grid = photoReturnGrid { target -> photoReturnIndex(visible, target) { it } }
+        val source = rememberPhotoPageSource(PhotoPageView(visible, pages.more, pages.loading, pages.error), pages::requestMore)
+        val openPaged = LocalPagedPhotoViewer.current
+        val visualStyle by AppVisualState.style.collectAsStateWithLifecycle()
+        val listBottomPadding = if (visualStyle.usesFloatingDock) 108.dp else 24.dp
+        PrefetchPhotoPage(visible.size, pages.more, pages.loading, pages.error, lastVisible = {
+            grid.layoutInfo.visibleItemsInfo.lastOrNull { it.index < visible.size }?.index ?: -1
+        }) { pages.requestMore() }
+        Box(Modifier.fillMaxSize()) {
+            LazyVerticalGrid(GridCells.Fixed(3), Modifier.fillMaxSize().favoriteDragSelection(
+                grid, true, { visible.map(PhotoItem::viewerIdentity) }, selection.ids, select = { selection.ids = it }), state = grid,
+                contentPadding = PaddingValues(start = 2.dp, top = 2.dp, end = 2.dp, bottom = if (selection.active) 96.dp else listBottomPadding),
+                horizontalArrangement = Arrangement.spacedBy(2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                itemsIndexed(visible, key = { _, item -> item.viewerIdentity() }) { index, item ->
+                    Box(Modifier.aspectRatio(1f).photoResultClick(selection, item) {
+                        if (openPaged != null) openPaged(source, item) else onOpen(visible, index)
+                    }) {
+                        AsyncImage(model = vm.thumbnailModel(item, false, baseUrl), error = videoCoverPlaceholder(item.isVideo), fallback = videoCoverPlaceholder(item.isVideo), contentDescription = item.filename,
+                            imageLoader = imageLoader, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                        PhotoResultSelectionBadge(selection.contains(item), Modifier.align(Alignment.TopEnd))
+                    }
+                }
+                item(span = { GridItemSpan(maxLineSpan) }) { when {
+                    pages.loading || pages.error != null -> ListStatus(pages.error, pages.loading, false) { pages.requestMore(retry = true) }
+                    visible.isEmpty() && !pages.more -> Text(bi("相册中没有照片", "No photos in this album"))
+                } }
             }
-            item(span = { GridItemSpan(maxLineSpan) }) { when {
-                loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
-                error != null -> Text(error!!, color = MaterialTheme.colorScheme.error)
-                items.isEmpty() -> Text(bi("相册中没有照片", "No photos in this album"))
-                more -> TextButton(onClick = { offset += PAGE }) { Text(bi("加载更多", "Load more")) }
-            } }
+            PhotoResultSelectionBar(selection, visible, vm, baseUrl, Modifier.align(Alignment.BottomCenter)) { changed, action ->
+                if (action == PhotoBatchAction.DELETE) pages.removeAcknowledged(changed.map(PhotoItem::viewerIdentity).toSet())
+                if (action == PhotoBatchAction.MOVE) pages.restart()
+            }
         }
     }
 }

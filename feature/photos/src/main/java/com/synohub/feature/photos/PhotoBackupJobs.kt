@@ -212,7 +212,8 @@ class PhotoBackupJob : JobService() {
                     val root=opt.destinationRoot()
                     var result=BackupStatus(state="scanning");store.status(result)
                     showBackupNotification(this@PhotoBackupJob, params.jobId, result.done)
-                    val remote=DsmBackupRemote(host.photoBackupClient())
+                    val dsm = host.photoBackupClient()
+                    val remote = DsmBackupRemote(dsm, com.synohub.core.dsm.DsmResumableUploads(dsm, owner))
                     val staging=File(cacheDir,"photo-backup-stage").apply { mkdirs() }
                     // Only one active writer owns this private staging directory; remove leftovers after process death.
                     staging.listFiles()?.filter { it.name.startsWith("photo-") && it.name.endsWith(".part") }?.forEach(File::delete)

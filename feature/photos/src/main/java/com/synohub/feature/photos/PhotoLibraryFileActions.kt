@@ -23,6 +23,7 @@ import com.synohub.core.dsm.str
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
@@ -70,46 +71,56 @@ internal suspend fun PhotosRepository.nameLibraryEntry(action: LibraryAction, ta
     }
 }
 
-internal suspend fun PhotosRepository.transferLibraryEntry(action: LibraryAction, source: LibraryEntry, destination: LibraryDestination): Long {
-    require(source.space == destination.space) { bi("请选择同一空间内的目录", "Choose a folder in the same space") }
-    require(!source.folder || destination.trail.none { it.id == source.id }) { bi("目标不能是该文件夹或其子目录", "The destination cannot be this folder or one of its subfolders") }
+internal suspend fun PhotosRepository.transferLibraryEntry(action: LibraryAction, source: LibraryEntry, destination: LibraryDestination): Long =
+    transferLibraryEntries(action, listOf(source), destination)
+
+internal suspend fun PhotosRepository.transferLibraryEntries(action: LibraryAction, sources: List<LibraryEntry>, destination: LibraryDestination): Long {
+    require(sources.isNotEmpty() && sources.all { it.space == destination.space }) { bi("请选择同一空间内的目录", "Choose a folder in the same space") }
+    val folders = sources.filter(LibraryEntry::folder).map(LibraryEntry::id).toSet()
+    require(destination.trail.none { it.id in folders }) { bi("目标不能是所选文件夹或其子目录", "The destination cannot be a selected folder or one of its subfolders") }
     val method = when (action) { LibraryAction.COPY -> "copy"; LibraryAction.MOVE -> "move"; else -> error(bi("不是移动或复制操作", "Not a move or copy operation")) }
     val params = buildMap {
         put("target_folder_id", destination.current.id.toString())
-        put("folder_id", if (source.folder) "[${source.id}]" else "[]")
-        put("item_id", if (source.folder) "[]" else "[${source.id}]")
+        put("folder_id", folders.joinToString(",", "[", "]"))
+        put("item_id", sources.filterNot(LibraryEntry::folder).map(LibraryEntry::id).distinct().joinToString(",", "[", "]"))
         put("action", JsonPrimitive("skip").toString())
         if (action == LibraryAction.MOVE) {
             val info = buildJsonObject {
                 put("version", 2)
-                put("source_library", if (source.space == PhotoSpace.PERSONAL) "personal_space" else "shared_space")
+                put("source_library", if (destination.space == PhotoSpace.PERSONAL) "personal_space" else "shared_space")
             }
             put("extra_info", JsonPrimitive(info.toString()).toString())
         }
     }
-    val result = client.post("${source.space.apiPrefix}.BackgroundTask.File", 1, method, params)
+    val result = client.post("${destination.space.apiPrefix}.BackgroundTask.File", 1, method, params)
     return result.obj("task_info")?.longVal("id")?.takeIf { it > 0 } ?: error(bi("群晖未返回任务编号", "The NAS did not return a task ID"))
 }
 
-internal suspend fun PhotosRepository.libraryTaskResult(id: Long): String {
+internal suspend fun PhotosRepository.libraryFinishedTask(id: Long): JsonObject {
     while (true) {
         val data = client.get("SYNO.Foto.BackgroundTask.Info", 1, "get_status", mapOf("id" to "[$id]"))
         val task = data.arr("list")?.firstOrNull { it.jsonObject.longVal("id") == id }?.jsonObject
             ?: error(bi("群晖已移除此任务，结果未知", "The task was removed from the NAS; its result is unknown"))
         when (val status = task.str("status")) {
-            "done" -> return when {
-                task.intVal("error") > 0 -> bi("群晖处理失败", "The NAS could not complete the operation")
-                task.intVal("skip") > 0 -> bi("目标已有同名项，已跳过", "An item with the same name already exists; skipped")
-                else -> bi("操作完成", "Operation completed")
-            }
+            "done" -> return task
             "waiting", "processing", "aborting" -> delay(1000)
             else -> error(bi("群晖任务状态：$status", "NAS task status: $status"))
         }
     }
 }
 
+internal suspend fun PhotosRepository.libraryTaskResult(id: Long): String {
+    val task = libraryFinishedTask(id)
+    return when {
+        task.intVal("error") > 0 -> bi("群晖处理失败", "The NAS could not complete the operation")
+        task.intVal("skip") > 0 -> bi("目标已有同名项，已跳过", "An item with the same name already exists; skipped")
+        else -> bi("操作完成", "Operation completed")
+    }
+}
+
 @Composable
-internal fun LibraryActionMenu(entry: LibraryEntry, enabled: Boolean, choose: (LibraryAction, LibraryEntry) -> Unit) {
+internal fun LibraryActionMenu(entry: LibraryEntry, enabled: Boolean, choose: (LibraryAction, LibraryEntry) -> Unit,
+                               delete: (() -> Unit)? = null) {
     var menu by remember { mutableStateOf(false) }
     Box {
         IconButton(onClick = { menu = true }, enabled = enabled) { Icon(Icons.Outlined.MoreVert, bi("${entry.name}的操作", "Options for ${entry.name}")) }
@@ -117,14 +128,22 @@ internal fun LibraryActionMenu(entry: LibraryEntry, enabled: Boolean, choose: (L
             listOf(LibraryAction.RENAME, LibraryAction.MOVE, LibraryAction.COPY).forEach { action ->
                 DropdownMenuItem(text = { Text(action.label) }, onClick = { menu = false; choose(action, entry) })
             }
+            if (delete != null) DropdownMenuItem(text = { Text(bi("删除原始文件", "Delete original")) }, onClick = { menu = false; delete() })
         }
     }
 }
 
 @Composable
 internal fun LibraryActionDialog(repo: PhotosRepository, action: LibraryAction, entry: LibraryEntry,
+                                dismiss: () -> Unit, submitted: (Long?) -> Unit) =
+    LibraryActionDialog(repo, action, listOf(entry), dismiss, submitted)
+
+@Composable
+internal fun LibraryActionDialog(repo: PhotosRepository, action: LibraryAction, entries: List<LibraryEntry>,
                                 dismiss: () -> Unit, submitted: (Long?) -> Unit) {
     val transfer = action == LibraryAction.MOVE || action == LibraryAction.COPY
+    val entry = entries.first()
+    val selectedFolders = entries.filter(LibraryEntry::folder).map(LibraryEntry::id).toSet()
     var name by remember { mutableStateOf(if (action == LibraryAction.RENAME) entry.name else "") }
     var trail by remember { mutableStateOf(emptyList<LibraryFolder>()) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -141,7 +160,8 @@ internal fun LibraryActionDialog(repo: PhotosRepository, action: LibraryAction, 
         title = { Text(action.label) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("${entry.space.label} · ${entry.name}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val sourceLabel = if (entries.size == 1) entry.name else bi("${entries.size} 项", "${entries.size} items")
+                Text("${entry.space.label} · $sourceLabel", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (!transfer) {
                     OutlinedTextField(
                         value = name, onValueChange = { name = it }, enabled = !busy,
@@ -163,7 +183,7 @@ internal fun LibraryActionDialog(repo: PhotosRepository, action: LibraryAction, 
                                 ListItem(
                                     headlineContent = { Text(child.name.substringAfterLast('/')) },
                                     leadingContent = { Icon(Icons.Outlined.Folder, null, tint = MaterialTheme.colorScheme.primary) },
-                                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(enabled = !busy && !(entry.folder && child.id == entry.id)) { trail = trail + child }
+                                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(enabled = !busy && child.id !in selectedFolders) { trail = trail + child }
                                 )
                             }
                             item { ListStatus(children.error, children.loading, children.more, bi("更多文件夹", "More folders")) { children.request++ } }
@@ -181,7 +201,7 @@ internal fun LibraryActionDialog(repo: PhotosRepository, action: LibraryAction, 
                     error = null
                     scope.launch {
                         try {
-                            val task = if (transfer) repo.transferLibraryEntry(action, entry, LibraryDestination(entry.space, trail))
+                            val task = if (transfer) repo.transferLibraryEntries(action, entries, LibraryDestination(entry.space, trail))
                             else { repo.nameLibraryEntry(action, entry, name); null }
                             submitted(task)
                         } catch (e: CancellationException) { throw e }

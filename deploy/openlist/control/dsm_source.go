@@ -26,7 +26,9 @@ type dsmSourceFile struct {
 // POST keeps the DSM SID out of URLs; neither peer is chosen by the caller.
 func (s *control) sourceRequest(ctx context.Context, sid, api, method string, fields url.Values) (*http.Response, error) {
 	fields.Set("api", "SYNO.FileStation."+api)
-	fields.Set("version", "2")
+	if fields.Get("version") == "" {
+		fields.Set("version", "2")
+	}
 	fields.Set("method", method)
 	fields.Set("_sid", sid)
 	r, e := http.NewRequestWithContext(ctx, "POST", s.authURL, strings.NewReader(fields.Encode()))
@@ -198,7 +200,9 @@ func (s *control) uploadSourceFile(ctx context.Context, sid, token string, f dsm
 		}
 		size = *f.Additional.Size
 	}
-	r, e := http.NewRequestWithContext(ctx, "PUT", "http://localhost/api/fs/put", io.TeeReader(resp.Body, count))
+	// Reading the request into the localhost OpenList buffer is not cloud progress.
+	sent := &byteCounter{}
+	r, e := http.NewRequestWithContext(ctx, "PUT", "http://localhost/api/fs/put", io.TeeReader(resp.Body, sent))
 	if e != nil {
 		return e
 	}
@@ -212,7 +216,6 @@ func (s *control) uploadSourceFile(ctx context.Context, sid, token string, f dsm
 	c := *s.upstream
 	c.Timeout = 0
 	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	begin := count.done.Load()
 	out, e := c.Do(r)
 	if e != nil {
 		return fail("向网盘发送文件失败")
@@ -231,8 +234,13 @@ func (s *control) uploadSourceFile(ctx context.Context, sid, token string, f dsm
 		}
 		return fmt.Errorf("网盘未确认上传成功（%d）", reply.Code)
 	}
-	if size >= 0 && count.done.Load()-begin != size {
+	if size >= 0 && sent.Load() != size {
 		return fail("上传文件长度不符")
 	}
+	count.report(count.done.Add(sent.Load()), count.total)
 	return nil
 }
+
+type byteCounter struct{ atomic.Int64 }
+
+func (c *byteCounter) Write(b []byte) (int, error) { c.Add(int64(len(b))); return len(b), nil }

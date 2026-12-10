@@ -3,7 +3,6 @@ package com.synohub.feature.photos
 import com.synohub.core.player.videoCoverPlaceholder
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -48,12 +47,13 @@ internal fun stackMutation(space: PhotoSpace, stack: SimilarStack, newCover: Lon
 }
 
 @Composable
-internal fun PhotoSimilarStacks(vm: PhotosViewModel, space: PhotoSpace, baseUrl: String, loader: ImageLoader, open: (List<PhotoItem>,Int) -> Unit) {
+internal fun PhotoSimilarStacks(vm: PhotosViewModel, space: PhotoSpace, baseUrl: String, loader: ImageLoader,
+    open: (List<PhotoItem>,Int) -> Unit, selection: PhotoResultSelection) {
     var group by remember { mutableStateOf<SimilarStack?>(null) }
     var refresh by remember { mutableIntStateOf(0) }
     var status by remember { mutableStateOf<String?>(null) }
     val client = vm.repository.client
-    BackHandler(enabled = group != null) { group = null }
+    BackHandler(enabled = group != null) { if (selection.active) selection.clear() else group = null }
     val selected = group
     if (selected == null) {
         LaunchedEffect(space, refresh) {
@@ -120,7 +120,7 @@ internal fun PhotoSimilarStacks(vm: PhotosViewModel, space: PhotoSpace, baseUrl:
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            TextButton(onClick = { group = null }, enabled = !busy) {
+            TextButton(onClick = { if (selection.active) selection.clear() else group = null }, enabled = !busy) {
                 Icon(Icons.AutoMirrored.Outlined.ArrowBack, null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
                 Text(bi("所有堆叠", "All stacks"))
@@ -129,23 +129,39 @@ internal fun PhotoSimilarStacks(vm: PhotosViewModel, space: PhotoSpace, baseUrl:
         }
         failure?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 12.dp)) }
         key(selected.id) {
-            StackPages<PhotoItem>(space,{offset,limit ->
-                val ids = selected.members.drop(offset).take(limit)
-                if (ids.isEmpty()) emptyList() else {
-                    val data = client.get("${space.apiPrefix}.Browse.Item",7,"get",mapOf(
-                        "id" to JsonArray(ids.map { JsonPrimitive(it) }).toString(), "additional" to """["thumbnail","video_meta","folder"]"""))
-                    check(data.arr("list") != null) { bi("Photos 未返回堆叠媒体", "Photos did not return media for this stack") }
-                    val found = parsePhotoItems(data,space).associateBy { it.id }
-                    ids.map { found[it] ?: error(bi("堆叠已更新或部分媒体不可见，请返回后刷新", "The stack changed or some items are no longer visible. Go back and refresh.")) }
+            DiscoveryGrid(2, space, DiscoveryCategory.SIMILAR, bi("堆叠中没有照片", "No photos in this stack"),
+                id = PhotoItem::id, load = { offset, limit ->
+                    val ids = selected.members.drop(offset).take(limit)
+                    if (ids.isEmpty()) emptyList() else {
+                        val data = client.get("${space.apiPrefix}.Browse.Item",7,"get",mapOf(
+                            "id" to JsonArray(ids.map { JsonPrimitive(it) }).toString(), "additional" to """["thumbnail","video_meta","folder"]"""))
+                        check(data.arr("list") != null) { bi("Photos 未返回堆叠媒体", "Photos did not return media for this stack") }
+                        val found = parsePhotoItems(data,space).associateBy { it.id }
+                        ids.map { found[it] ?: error(bi("堆叠已更新或部分媒体不可见，请返回后刷新", "The stack changed or some items are no longer visible. Go back and refresh.")) }
+                    }
+                }, photoSelection = selection, viewModel = vm, baseUrl = baseUrl, onMutated = { changed, action ->
+                if (action == PhotoBatchAction.DELETE) {
+                    val deleted = changed.map { it.id }.toSet()
+                    val remaining = selected.members.filterNot(deleted::contains)
+                    group = if (remaining.isEmpty()) null else selected.copy(
+                        top = selected.top.takeIf(remaining::contains) ?: remaining.first(), members = remaining)
+                    refresh++
                 }
-            },{it.id}) { rows, index, photo ->
+            }) { rows, index, photo ->
+                val source = LocalPhotoGridPageSource.current
+                val openPaged = LocalPagedPhotoViewer.current
                 Card(
                     shape = RoundedCornerShape(12.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
                 ) {
                     Column {
-                        AsyncImage(vm.thumbnailModel(photo,false,baseUrl),photo.filename, error=videoCoverPlaceholder(photo.isVideo), fallback=videoCoverPlaceholder(photo.isVideo),imageLoader=loader,contentScale=ContentScale.Crop,
-                            modifier=Modifier.fillMaxWidth().aspectRatio(1f).clickable { open(rows,index) })
+                        Box(Modifier.fillMaxWidth().aspectRatio(1f).photoResultClick(selection, photo) {
+                            if (source != null && openPaged != null) openPaged(source, photo) else open(rows,index)
+                        }) {
+                            AsyncImage(vm.thumbnailModel(photo,false,baseUrl),photo.filename, error=videoCoverPlaceholder(photo.isVideo), fallback=videoCoverPlaceholder(photo.isVideo),imageLoader=loader,contentScale=ContentScale.Crop,
+                                modifier=Modifier.fillMaxSize())
+                            PhotoResultSelectionBadge(selection.contains(photo), Modifier.align(Alignment.TopEnd))
+                        }
                         Box(Modifier.fillMaxWidth().padding(6.dp), contentAlignment = Alignment.Center) {
                             if (photo.id == selected.top) {
                                 Text(bi("当前封面", "Current cover"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
@@ -168,5 +184,5 @@ internal fun PhotoSimilarStacks(vm: PhotosViewModel, space: PhotoSpace, baseUrl:
 
 @Composable
 private fun <T> StackPages(space:PhotoSpace, load:suspend (Int,Int)->List<T>, id:(T)->Long, cell:@Composable (List<T>,Int,T)->Unit) {
-    DiscoveryGrid(2,space,DiscoveryCategory.SIMILAR,bi("此空间暂无相似堆叠", "No similar-photo stacks in this space"),id,load,cell)
+    DiscoveryGrid(2,space,DiscoveryCategory.SIMILAR,bi("此空间暂无相似堆叠", "No similar-photo stacks in this space"),id,load,cell = cell)
 }

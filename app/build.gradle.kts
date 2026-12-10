@@ -32,7 +32,7 @@ data class EmbeddedSpk(val release: String, val id: String, val asset: String, v
 val embeddedPackages = listOf(
     EmbeddedSpk("synology", "SynoHubConnect", "SynoHubConnect-x86_64", "0.1.0-4", listOf("bin/easytier-core", "bin/easytier-cli", "bin/pair-service")),
     EmbeddedSpk("recycle", "SynoHubRecycle", "SynoHubRecycle-x86_64", "0.1.0-7", listOf("bin/recycle-worker")),
-    EmbeddedSpk("openlist", "SynoHubOpenList", "SynoHubCloud-x86_64", "4.2.10-7", listOf("bin/openlist","bin/cloud-control")),
+    EmbeddedSpk("openlist", "SynoHubOpenList", "SynoHubCloud-x86_64", "4.2.10-9", listOf("bin/openlist","bin/cloud-control")),
     EmbeddedSpk("bt", "SynoHubBT", "SynoHubBT-x86_64", "0.1.3-3", listOf("bin/bt-worker", "bin/bt-engine", "bin/bt-session"))
 )
 val cloudAssetDir = layout.buildDirectory.dir("generated/synohubCloudAssets")
@@ -113,8 +113,8 @@ android {
         minSdk = 26
         targetSdk = 35
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 44
-        versionName = "0.1.35"
+        versionCode = 45
+        versionName = "0.1.36"
     }
 
     signingConfigs {

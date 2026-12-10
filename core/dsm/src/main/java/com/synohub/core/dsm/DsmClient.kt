@@ -1,6 +1,10 @@
 package com.synohub.core.dsm
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -51,6 +55,32 @@ class DsmClient(
     }
 
     fun packageControlCalls():okhttp3.Call.Factory = httpClientProvider().newBuilder().followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).readTimeout(55,java.util.concurrent.TimeUnit.SECONDS).build()
+
+    /** The DSM proof for deleting a share travels only to its existing signed-in origin. */
+    suspend fun confirmShareRemoval(base: String, account: String, expectedSid: String) = withContext(Dispatchers.IO) {
+        val origin = base.toHttpUrl()
+        check(origin.isHttps || origin.host in setOf("127.0.0.1", "::1", "localhost")) {
+            bi("删除共享文件夹需要 DSM HTTPS 或 EasyTier 隧道。", "Use DSM HTTPS or the EasyTier tunnel to delete a shared folder.")
+        }
+        val endpoint = apiRegistry.require("SYNO.Core.User.PasswordConfirm", 2)
+        val password = sessionManager.shareRemovalPassword(origin, account, expectedSid)
+        val form = FormBody.Builder().add("api", endpoint.api).add("version", endpoint.version.toString())
+            .add("method", "auth").add("_sid", expectedSid).add("password", JsonPrimitive(password).toString()).build()
+        val once = object : RequestBody() {
+            override fun contentType() = form.contentType()
+            override fun contentLength() = form.contentLength()
+            override fun isOneShot() = true
+            override fun writeTo(sink: BufferedSink) = form.writeTo(sink)
+        }
+        val request = Request.Builder().url(base.trimEnd('/') + "/webapi/" + endpoint.path).post(once).build()
+        packageControlCalls().newCall(request).execute().use { response ->
+            check(response.isSuccessful) { bi("DSM 管理员验证失败（HTTP ${response.code}）。", "DSM administrator verification failed (HTTP ${response.code}).") }
+            val proof = parseDsmData(response.body?.string().orEmpty(), endpoint.api) as? JsonObject
+            check(proof?.str("SynoConfirmPWToken")?.isNotBlank() == true) {
+                bi("DSM 未确认管理员身份，请重新登录后再试。", "DSM did not confirm the administrator. Sign in again and retry.")
+            }
+        }
+    }
 
     suspend fun get(
         api: String,
@@ -243,6 +273,55 @@ class DsmClient(
             body.byteStream().use { stream ->
                 onBytes(stream, body.contentLength())
             }
+        }
+    }
+
+    internal suspend fun <T> downloadResponse(
+        source: DownloadSource,
+        offset: Long,
+        validator: String?,
+        read: suspend (okhttp3.Response) -> T
+    ): T {
+        sessionManager.ensureApiRegistry()
+        suspend fun request(): T {
+            val sid = sessionManager.sid.value ?: sessionManager.refreshSession()
+            check(sid.isNotBlank())
+            val builder = Request.Builder()
+                .url(buildDirectUrl(source.api, source.version, source.method, source.params))
+                .header("Accept-Encoding", "identity")
+            if (offset > 0) {
+                builder.header("Range", "bytes=$offset-")
+                builder.header("If-Range", requireNotNull(validator))
+            }
+            return withContext(Dispatchers.IO) {
+                coroutineScope {
+                    val call = httpClientProvider().newCall(builder.build())
+                    val cancellation = launch(start = CoroutineStart.UNDISPATCHED) {
+                        try { awaitCancellation() } finally { call.cancel() }
+                    }
+                    try {
+                        call.execute().use { response ->
+                            if (response.code == 200 && response.header("Content-Disposition") == null &&
+                                response.body?.contentType()?.subtype == "json") {
+                                val peek = response.peekBody(8192).string()
+                                val jsonResponse = runCatching { json.parseToJsonElement(peek) as? JsonObject }.getOrNull()
+                                if (jsonResponse?.get("success") == JsonPrimitive(false) && jsonResponse["error"] is JsonObject)
+                                    parseDsmData(peek, source.api)
+                            }
+                            read(response)
+                        }
+                    } finally {
+                        cancellation.cancel()
+                    }
+                }
+            }
+        }
+        return try {
+            request()
+        } catch (ex: Exception) {
+            if (!(ex is DsmException && ex.isSessionInvalid || ex is DsmDownloadHttpException && ex.status == 401)) throw ex
+            sessionManager.refreshSession()
+            request()
         }
     }
 

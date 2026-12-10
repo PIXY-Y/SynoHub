@@ -72,6 +72,33 @@ internal fun recordCloudTaskDrive(
     }.apply()
 }
 
+internal fun cloudTaskDestinationEntries(
+    body: JsonObject,
+    cloudRoots: List<DriveRoot>
+): List<Pair<String, String>> {
+    val parent = body["destination"]?.jsonPrimitive?.contentOrNull?.takeIf { it.startsWith("/") } ?: return emptyList()
+    val srcDir = body["dir"]?.jsonPrimitive?.contentOrNull
+    val provider = srcDir?.let { driveRootOf(it, cloudRoots)?.let { r -> driveDownloadFolder(r.driver) } }
+    val destDir = driveCopyDestination(parent, provider).trimEnd('/')
+    val fileNames = body["names"]?.jsonArray
+        ?.mapNotNull { it.jsonPrimitive.contentOrNull?.takeIf { n -> n.isNotBlank() } }
+        .orEmpty()
+    return fileNames.map { name -> name to "$destDir/$name" }
+}
+
+internal fun recordCloudTaskDestination(
+    prefs: android.content.SharedPreferences,
+    owner: String,
+    body: JsonObject,
+    cloudRoots: List<DriveRoot>
+) {
+    val entries = cloudTaskDestinationEntries(body, cloudRoots)
+    if (entries.isEmpty()) return
+    prefs.edit().apply {
+        entries.forEach { (name, path) -> putString("$owner:$name", path) }
+    }.apply()
+}
+
 @Composable
 fun rememberGatewaySession(
     profile: ServerProfile,
@@ -85,6 +112,7 @@ fun rememberGatewaySession(
     val ctx = LocalContext.current
     val prefs = ctx.getSharedPreferences("cloud_task_sync", 0)
     val drivePrefs = ctx.getSharedPreferences("cloud_task_drives", 0)
+    val destPrefs = ctx.getSharedPreferences("cloud_task_destinations", 0)
     DisposableEffect(session) {
         onDispose {
             center.pruneRemoteQueue(session.queue, emptySet())
@@ -97,17 +125,29 @@ fun rememberGatewaySession(
             session.api.call(action, buildJsonObject { put("task", id) })
             session.poll++
         }
-        val rates = GatewayTransferSpeed()
         while (true) {
             try {
                 val jobs = session.api.call("tasks").jsonArray.map { it.jsonObject }
                 jobs.forEach { j ->
                     val id = j.str("id")
-                    val state = gatewayState(j.getValue("state").jsonPrimitive.int)
+                    val canResume = j["can_resume"]?.jsonPrimitive?.booleanOrNull == true
+                    val rawState = j.getValue("state").jsonPrimitive.int
+                    val state = if (rawState == 4 && canResume) TransferStatus.PAUSED else gatewayState(rawState)
                     val expanded = state == TransferStatus.COMPLETED && j["expanded"]?.jsonPrimitive?.booleanOrNull == true
                     val total = j["total_bytes"]?.jsonPrimitive?.longOrNull
                     val percent = j["progress"]?.jsonPrimitive?.doubleOrNull
                     val name = j.str("name")
+                    val direction = when (j.str("direction")) {
+                        "download" -> TransferDirection.DOWNLOAD
+                        "upload" -> TransferDirection.UPLOAD
+                        else -> gatewayDirection(name)
+                    }
+                    val phase = j.str("phase")
+                    val (shownProgress, shownBytes, shownRate) = cloudTransferReading(
+                        direction, state, percent, j["done_bytes"]?.jsonPrimitive?.longOrNull,
+                        j["rate_bytes_per_sec"]?.jsonPrimitive?.longOrNull,
+                        j["confirmed_upload"]?.jsonPrimitive?.booleanOrNull == true, phase
+                    )
                     val rawDriver = j.str("driver").ifBlank { j.str("drive") }
                     val driveLabel = rawDriver.takeIf { it.isNotBlank() }?.let { driverDisplayName(it) }
                         ?: gatewayDriveName(name, session.driveMounts).takeIf { it.isNotBlank() }
@@ -117,28 +157,38 @@ fun rememberGatewaySession(
                         j.str("error").isNotBlank() -> j.str("error")
                         expanded -> bi("目录已创建，文件进度见子任务", "Folder created; see child tasks for file progress")
                         state == TransferStatus.COMPLETED -> driveLabel.ifBlank { bi("NAS 后台", "On NAS") }
+                        phase == "writing_dsm" -> bi("正在写入 NAS 目标目录", "Writing to the NAS destination")
+                        state == TransferStatus.RUNNING && direction == TransferDirection.UPLOAD -> listOf(driveLabel, bi("NAS 正在上传，等待网盘确认", "NAS is uploading; waiting for provider confirmation")).filter { it.isNotBlank() }.joinToString(" · ")
                         else -> listOf(driveLabel, bi("NAS 后台", "On NAS")).filter { it.isNotBlank() }.joinToString(" · ")
+                    }
+                    val canDeleteNasOutput = j["can_delete_output"]?.jsonPrimitive?.booleanOrNull == true
+                    val serverPaths = j["output_paths"]?.jsonArray
+                        ?.mapNotNull { it.jsonPrimitive.contentOrNull?.takeIf { p -> p.startsWith("/") } }
+                        .orEmpty()
+                    val resolvedPaths = when {
+                        serverPaths.isNotEmpty() -> serverPaths
+                        direction == TransferDirection.DOWNLOAD && (canDeleteNasOutput || state == TransferStatus.COMPLETED) ->
+                            destPrefs.getString("$owner:$name", null)?.takeIf { it.startsWith("/") }?.let(::listOf).orEmpty()
+                        else -> emptyList()
                     }
                     center.upsertRemote(
                         remoteId = session.queue + ":" + id,
                         source = OperationSource.CLOUD_GATEWAY,
                         name = name,
                         stage = stageText,
-                        progress = if (expanded) null else percent?.div(100)?.coerceIn(0.0, 1.0)?.toFloat(),
-                        doneBytes = j["done_bytes"]?.jsonPrimitive?.longOrNull,
+                        progress = if (expanded) null else shownProgress?.div(100)?.coerceIn(0.0, 1.0)?.toFloat(),
+                        doneBytes = shownBytes,
                         totalBytes = total,
                         state = if (expanded) TransferStatus.HANDED_OFF else state,
-                        direction = when(j.str("direction")) {
-                            "download" -> TransferDirection.DOWNLOAD
-                            "upload" -> TransferDirection.UPLOAD
-                            else -> gatewayDirection(name)
-                        },
-                        rateBytesPerSec = j["rate_bytes_per_sec"]?.jsonPrimitive?.longOrNull ?: rates.sample(id, state, total, percent),
-                        canDeleteNasOutput = j["can_delete_output"]?.jsonPrimitive?.booleanOrNull == true
+                        direction = direction,
+                        rateBytesPerSec = shownRate,
+                        canDeleteNasOutput = canDeleteNasOutput,
+                        nasOutputPaths = resolvedPaths,
+                        canResumeRemote = canResume,
+                        canDiscardRemote = j["can_discard"]?.jsonPrimitive?.booleanOrNull == true
                     )
                 }
                 val ids = jobs.map { it.str("id") }.toSet()
-                rates.retain(ids)
                 center.pruneRemoteQueue(session.queue, ids)
                 session.taskNote = ""
                 prefs.edit().putBoolean(owner, true).apply()
@@ -225,8 +275,9 @@ fun OpenListGatewayScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val visualStyle by AppVisualState.style.collectAsStateWithLifecycle()
-    val glassBottomClearance = if (visualStyle == VisualStyle.GLASS) 104.dp else 8.dp
+    val glassBottomClearance = if (visualStyle.usesFloatingDock) 104.dp else 8.dp
     val drivePrefs = remember(context) { context.getSharedPreferences("cloud_task_drives", 0) }
+    val destPrefs = remember(context) { context.getSharedPreferences("cloud_task_destinations", 0) }
     var showPackage by remember { mutableStateOf(false) }
     var packageUpdateAvailable by remember { mutableStateOf(false) }
     var showCloudGuide by remember { mutableStateOf(FirstVisitGuide.isPending(context, FirstVisitGuide.KEY_CLOUD_DRIVES)) }
@@ -956,6 +1007,9 @@ fun OpenListGatewayScreen(
         val trackedCall: suspend (String, JsonObject) -> JsonElement = { action, body ->
             if (action in setOf("copy", "copy_to_dsm", "copy_from_dsm")) {
                 recordCloudTaskDrive(drivePrefs, session.api.owner, body, cloudRoots)
+            }
+            if (action == "copy_to_dsm") {
+                recordCloudTaskDestination(destPrefs, session.api.owner, body, cloudRoots)
             }
             session.api.call(action, body)
         }

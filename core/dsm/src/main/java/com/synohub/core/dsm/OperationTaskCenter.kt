@@ -54,7 +54,9 @@ class OperationTaskCenter(
     fun upsertRemote(remoteId: String, source: OperationSource, name: String, stage: String, progress: Float?,
                      doneBytes: Long?, totalBytes: Long?, state: TransferStatus,
                      direction: TransferDirection = TransferDirection.OPERATION, rateBytesPerSec: Long? = null,
-                     downloadBytesPerSec: Long? = null, uploadBytesPerSec: Long? = null, canDeleteNasOutput: Boolean = false) {
+                     downloadBytesPerSec: Long? = null, uploadBytesPerSec: Long? = null, canDeleteNasOutput: Boolean = false,
+                     nasOutputPaths: List<String> = emptyList(),
+                     canResumeRemote: Boolean = false, canDiscardRemote: Boolean = false) {
         if (remoteId in dismissed) {
             if (state.isFinishedHistory || state == TransferStatus.UNCONFIRMED) return
             // An actual retry may reuse the server ID. Track this active run normally.
@@ -64,7 +66,9 @@ class OperationTaskCenter(
         val task = TransferTask(remoteId, name, direction, totalBytes?.coerceAtLeast(0L) ?: 0L,
             doneBytes?.coerceAtLeast(0L) ?: 0L, rateBytesPerSec, state, "", source = source, stage = stage,
             reportedProgress = progress?.takeIf { it in 0f..1f }, bytesKnown = doneBytes != null, isRemote = true,
-            downloadBytesPerSec = downloadBytesPerSec, uploadBytesPerSec = uploadBytesPerSec, canDeleteNasOutput = canDeleteNasOutput)
+            downloadBytesPerSec = downloadBytesPerSec, uploadBytesPerSec = uploadBytesPerSec, canDeleteNasOutput = canDeleteNasOutput,
+            nasOutputPaths = nasOutputPaths,
+            canResumeRemote = canResumeRemote, canDiscardRemote = canDiscardRemote)
         mutableTasks.update { list ->
             if (list.none { it.id == remoteId }) listOf(task) + list
             else list.map { if (it.id == remoteId) task else it }
@@ -80,6 +84,10 @@ class OperationTaskCenter(
     /** Called only after the worker returned its complete, authoritative account queue. */
     fun pruneRemoteQueue(scope: String, ids: Set<String>) {
         mutableTasks.update { tasks -> tasks.filterNot { it.id.substringBeforeLast(':', "") == scope && it.id.substringAfterLast(':') !in ids } }
+    }
+
+    fun removeRemoteTask(id: String) {
+        mutableTasks.update { list -> list.filterNot { it.isRemote && it.id == id } }
     }
     fun complete(id: String, stage: String) = end(id, TransferStatus.COMPLETED, stage)
     fun fail(id: String, reason: String) = changeActive(id) { it.copy(status = TransferStatus.FAILED, errorMessage = reason) }

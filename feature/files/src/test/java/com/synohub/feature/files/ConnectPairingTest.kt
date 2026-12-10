@@ -43,10 +43,11 @@ class ConnectPairingTest {
     }
 
     @Test fun partialStateIsCompletedWhileManualNetworksArePreserved()=runBlocking {
-        val partial=personal.copy(easyTier=EasyTierConfig(networkName="fixture",ipv4="10.179.20.88"))
+        val partial=personal.copy(easyTier=EasyTierConfig(networkName="fixture",ipv4="10.179.20.88",directUplink=true))
         assertFalse(partial.easyTier.hasUsablePairing())
         val paired=(resolve(local=partial) as ConnectPairRead.Found).profile
         assertTrue(paired.easyTier.hasUsablePairing())
+        assertTrue(paired.easyTier.directUplink)
         assertEquals("10.179.20.88",paired.easyTier.ipv4)
         assertEquals(7443,paired.easyTier.nasPort)
         val custom=paired.copy(easyTier=paired.easyTier.copy(enabled=false,peers=listOf("tcp://my-seed.invalid:9911")))

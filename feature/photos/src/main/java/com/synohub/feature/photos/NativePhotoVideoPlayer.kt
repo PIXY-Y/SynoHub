@@ -2,6 +2,10 @@ package com.synohub.feature.photos
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -41,7 +45,12 @@ import com.synohub.core.player.CinemaVideoPlayerDialog
 import okhttp3.Call
 
 @Composable
-internal fun NativePhotoVideoPlayer(item: PhotoItem, baseUrl: String, viewModel: PhotosViewModel) {
+internal fun NativePhotoVideoPlayer(
+    item: PhotoItem,
+    baseUrl: String,
+    viewModel: PhotosViewModel,
+    controlsVisible: Boolean = true
+) {
     val isEnglish by AppLocale.isEnglishFlow.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var play by remember(item.id, item.space, item.albumId, baseUrl) { mutableStateOf(false) }
@@ -74,34 +83,40 @@ internal fun NativePhotoVideoPlayer(item: PhotoItem, baseUrl: String, viewModel:
             onDismiss = { play = false }
         )
     } else {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically
+        AnimatedVisibility(
+            visible = controlsVisible,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(140))
         ) {
-            FilledTonalButton(
-                onClick = { play = true },
-                shape = RoundedCornerShape(999.dp),
-                colors = ButtonDefaults.filledTonalButtonColors(
-                    containerColor = Color(0xCC161616),
-                    contentColor = Color.White
-                ),
-                border = BorderStroke(1.dp, Color(0x4DFFFFFF))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Outlined.PlayCircle, contentDescription = null)
-                Spacer(Modifier.width(6.dp))
-                Text(bi("播放视频", "Play Video"))
-            }
-            Surface(
-                shape = CircleShape,
-                color = Color(0xCC161616),
-                border = BorderStroke(1.dp, Color(0x4DFFFFFF))
-            ) {
-                IconButton(onClick = openExternal) {
-                    Icon(
-                        Icons.AutoMirrored.Outlined.OpenInNew,
-                        contentDescription = bi("外部播放器打开", "Open Externally"),
-                        tint = Color.White
-                    )
+                FilledTonalButton(
+                    onClick = { play = true },
+                    shape = RoundedCornerShape(999.dp),
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = Color(0xCC161616),
+                        contentColor = Color.White
+                    ),
+                    border = BorderStroke(1.dp, Color(0x4DFFFFFF))
+                ) {
+                    Icon(Icons.Outlined.PlayCircle, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text(bi("播放视频", "Play Video"))
+                }
+                Surface(
+                    shape = CircleShape,
+                    color = Color(0xCC161616),
+                    border = BorderStroke(1.dp, Color(0x4DFFFFFF))
+                ) {
+                    IconButton(onClick = openExternal) {
+                        Icon(
+                            Icons.AutoMirrored.Outlined.OpenInNew,
+                            contentDescription = bi("外部播放器打开", "Open Externally"),
+                            tint = Color.White
+                        )
+                    }
                 }
             }
         }

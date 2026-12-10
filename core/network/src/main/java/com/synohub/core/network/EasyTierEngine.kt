@@ -1,6 +1,7 @@
 package com.synohub.core.network
 
 import android.content.Context
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -13,6 +14,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -22,8 +24,14 @@ interface TunnelEngine {
     val logs: StateFlow<List<String>>
     val linkStatus: StateFlow<EasyTierLinkStatus>
     suspend fun start(config: EasyTierConfig)
+    suspend fun start(config: EasyTierConfig, directNetworkHandle: Long?) {
+        if (directNetworkHandle != null) throw DirectUplinkDeniedException(null)
+        start(config)
+    }
     suspend fun stop()
 }
+
+internal class DirectUplinkDeniedException(val errno: Int?) : IOException()
 
 /**
  * Manages the embedded `libeasytier_core.so` userspace process lifecycle.
@@ -38,6 +46,13 @@ class EasyTierEngine(
     @Volatile private var process: Process? = null
     private var logJob: Job? = null
     private var activeConfig: EasyTierConfig? = null
+    private var activeNetworkHandle: Long? = null
+    private var bindingResult: CompletableDeferred<BindingResult>? = null
+    private sealed interface BindingResult {
+        data object Bound : BindingResult
+        data object Unconfirmed : BindingResult
+        data class Denied(val errno: Int?) : BindingResult
+    }
     private var linkTracker = EasyTierLogTracker()
 
     private val _isRunning = MutableStateFlow(false)
@@ -49,11 +64,13 @@ class EasyTierEngine(
     private val _linkStatus = MutableStateFlow<EasyTierLinkStatus>(EasyTierLinkStatus.Idle)
     override val linkStatus: StateFlow<EasyTierLinkStatus> = _linkStatus.asStateFlow()
 
-    override suspend fun start(config: EasyTierConfig): Unit = withContext(Dispatchers.IO) {
-        mutex.withLock {
+    override suspend fun start(config: EasyTierConfig) = start(config, null)
+
+    override suspend fun start(config: EasyTierConfig, directNetworkHandle: Long?) {
+        val pending = withContext(Dispatchers.IO) { mutex.withLock {
             val current = process
-            if (current != null && current.isAlive && activeConfig == config) {
-                return@withLock
+            if (current != null && current.isAlive && activeConfig == config && activeNetworkHandle == directNetworkHandle) {
+                return@withLock bindingResult
             }
             stopLocked()
 
@@ -85,7 +102,10 @@ class EasyTierEngine(
                 throw IOException(networkText("Android 未允许在后台启动隧道，请在前台连接", "Android blocked a background tunnel start. Open the app to connect."), e)
             }
             val spawned = try {
-                ProcessBuilder(args).redirectErrorStream(true).start()
+                ProcessBuilder(args).redirectErrorStream(true).apply {
+                    if (directNetworkHandle == null) environment().remove(DIRECT_NETWORK_ENV)
+                    else environment()[DIRECT_NETWORK_ENV] = java.lang.Long.toUnsignedString(directNetworkHandle)
+                }.start()
             } catch (e: IOException) {
                 EasyTierForegroundService.stop(context)
                 configFile.delete()
@@ -93,6 +113,9 @@ class EasyTierEngine(
             }
             process = spawned
             activeConfig = config
+            activeNetworkHandle = directNetworkHandle
+            val bound = directNetworkHandle?.let { CompletableDeferred<BindingResult>() }
+            bindingResult = bound
             linkTracker = EasyTierLogTracker(config.peers)
             _linkStatus.value = EasyTierLinkStatus.Connecting
             _isRunning.value = true
@@ -103,6 +126,11 @@ class EasyTierEngine(
                 try {
                     spawned.inputStream.bufferedReader().useLines { lines ->
                         lines.forEach { line ->
+                            if (bound != null) {
+                                if (line == DIRECT_NETWORK_BOUND) bound.complete(BindingResult.Bound)
+                                else if (line.startsWith(DIRECT_NETWORK_DENIED))
+                                    bound.complete(BindingResult.Denied(line.substringAfter(':', "").toIntOrNull()))
+                            }
                             mutex.withLock {
                                 if (process !== spawned) return@launch
                                 _linkStatus.value = tracker.onLogLine(line)
@@ -115,16 +143,33 @@ class EasyTierEngine(
                     if (!isActive || process !== spawned) return@launch
                     appendLog("EasyTier 日志读取结束：${e.message}")
                 }
+                bound?.complete(BindingResult.Unconfirmed)
                 val code = spawned.waitFor()
                 mutex.withLock {
                     if (process !== spawned) return@launch
                     process = null
                     activeConfig = null
+                    activeNetworkHandle = null
+                    bindingResult = null
                     appendLog("EasyTier 进程退出 (code=$code)")
                     runtimeConfigFile().delete()
                     _isRunning.value = false
                     _linkStatus.value = EasyTierLinkStatus.Idle
                     EasyTierForegroundService.stop(context)
+                }
+            }
+            bound
+        } }
+        if (pending != null) {
+            when (val result = withTimeoutOrNull(4_000L) { pending.await() }) {
+                BindingResult.Bound -> Unit
+                is BindingResult.Denied -> {
+                    stop()
+                    throw DirectUplinkDeniedException(result.errno)
+                }
+                BindingResult.Unconfirmed, null -> {
+                    stop()
+                    throw DirectUplinkDeniedException(null)
                 }
             }
         }
@@ -142,6 +187,9 @@ class EasyTierEngine(
         val current = process
         process = null
         activeConfig = null
+        activeNetworkHandle = null
+        bindingResult?.complete(BindingResult.Unconfirmed)
+        bindingResult = null
         linkTracker.reset()
         if (current != null) {
             current.destroy()
@@ -171,6 +219,9 @@ class EasyTierEngine(
 
     companion object {
         private const val BINARY_NAME = "libeasytier_core.so"
+        private const val DIRECT_NETWORK_ENV = "SYNOHUB_DIRECT_NETWORK_HANDLE"
+        private const val DIRECT_NETWORK_BOUND = "SYNOHUB_DIRECT_NETWORK_BOUND"
+        private const val DIRECT_NETWORK_DENIED = "SYNOHUB_DIRECT_NETWORK_DENIED"
         private const val MAX_LOG_LINES = 200
     }
 }

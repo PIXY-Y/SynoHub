@@ -10,6 +10,14 @@
 
 为日常高频使用群晖而做的极简第三方安卓客户端——在家直连局域网，出门通过内置 EasyTier 自动穿透或中转直达，不用为了用一台 NAS 在手机上装一排 App，也不必先连系统 VPN 或向公网开放 DSM 端口。
 
+## 0.1.36：传输与相册体验完善、2FA 验证器与 HomeLink
+
+- **传输与下载**：修复下载达 100% 后卡在「进行中」未落盘问题；传输中心拆分为「进行中 / 已完成」双选项卡，支持并发数调节、全部暂停/取消与滑动多选、文件夹整体下载及自选保存目录；删除任务可选同步删除 NAS 文件（随回收站开关）；配合 `SynoHubOpenList 4.2.10-9` 实现手机上传断点续传。
+- **相册与主题**：全入口统一长按滑动多选与双指捏合列数缩放、2×2 嵌套文件夹封面、分空间自定义上传位置、沉浸式大图浏览与缩略图回收站；新增 **辉光钟（Neon Nixie）** 深浅主题，并在工作台底部集成 **动态验证码 (2FA)**。
+- **Windows 桌面连接器 HomeLink**：发布 `HomeLink-Windows-x64.zip`（源码在 [desktop/HomeLink](desktop/HomeLink/)），支持粘贴家人共享链接或局域网地址一键打开 DSM。
+
+[0.1.36 更新说明](docs/releases/0.1.36.zh-CN.md) · [验证记录](docs/releases/0.1.36.verification.md)
+
 ## [0.1.35](docs/releases/0.1.35.zh-CN.md)
 
 修复了一些 bug
@@ -70,10 +78,11 @@
 
 | 选哪个 | 适合谁 |
 | --- | --- |
-| [**完整版 APK**](https://github.com/PIXY-Y/SynoHub/releases/download/v0.1.35/SynoHub-Full-0.1.35.apk) | 第一次部署。内含四个 NAS 套件，管理员可在 App 内按需一键安装。 |
-| [**Light 版 APK**](https://github.com/PIXY-Y/SynoHub/releases/download/v0.1.35/SynoHub-Light-0.1.35.apk) | NAS 已配好，或给家人安装。保留手机端全部功能和 EasyTier，不内置 NAS 安装包。 |
+| [**完整版 APK**](https://github.com/PIXY-Y/SynoHub/releases/download/v0.1.36/SynoHub-Full-0.1.36.apk) | 第一次部署。内含四个 NAS 套件（含 `SynoHubOpenList 4.2.10-9`），管理员可在 App 内按需一键安装。 |
+| [**Light 版 APK**](https://github.com/PIXY-Y/SynoHub/releases/download/v0.1.36/SynoHub-Light-0.1.36.apk) | NAS 已配好，或给家人安装。保留手机端全部功能和 EasyTier，不内置 NAS 安装包。 |
+| [**HomeLink (Windows x64)**](https://github.com/PIXY-Y/SynoHub/releases/download/v0.1.36/HomeLink-Windows-x64.zip) | 在 Windows 电脑上通过家人共享链接或局域网地址直连并打开 DSM 网页，[源码与说明见此](desktop/HomeLink/)。 |
 
-[手动安装用的套件、原生库源码与校验值](https://github.com/PIXY-Y/SynoHub/releases/tag/v0.1.35)。Light 提示缺少套件时，管理员下载对应 `.spk`，在 DSM「套件中心 → 手动安装」装好后回 App 刷新。
+[手动安装用的套件、原生库源码与校验值](https://github.com/PIXY-Y/SynoHub/releases/tag/v0.1.36)。Light 提示缺少套件时，管理员下载对应 `.spk`，在 DSM「套件中心 → 手动安装」装好后回 App 刷新。
 
 ### 第二步：按你的需求二选一
 
@@ -154,7 +163,7 @@ Windows 把 `./gradlew` 换成 `.\gradlew.bat`。正式发布请自行签名，�
 
 ## 源码许可与鸣谢
 
-本项目[源码公开，限制收费分发](LICENSE)。**个人与企业均可免费使用、修改和二次分享**，不设任何会员、激活码或付费门槛（全功能免费使用，仅接受自愿赞赏）。**欢迎并支持基于本项目进行二次开发与魔改，但在分发、转载或二开时请注明原作者**，标明修改版并保留[《SynoHub 免费使用与二次开发许可》](LICENSE)。禁止出售原版或改版，禁止付费下载、订阅解锁或强制赞赏；公司内部免费自用没问题。EasyTier 等第三方组件仍遵循各自原许可证。
+本项目[源码公开，限制收费分发](LICENSE)。**个人与企业均可免费使用、修改和二次分享**，不设任何会员、激活码或付费门槛（全功能免费使用）。**欢迎并支持基于本项目进行二次开发与魔改，但在分发、转载或二开时请注明原作者**，标明修改版并保留[《SynoHub 免费使用与二次开发许可》](LICENSE)。禁止出售原版或改版，禁止付费下载或订阅解锁；公司内部免费自用没问题。EasyTier 等第三方组件仍遵循各自原许可证。
 
 感谢 [EasyTier](https://github.com/EasyTier/EasyTier) 提供底层无感穿透能力，以及 **GPT** 与 **Gemini** 一路搭档完成本项目的架构搭建、功能迭代、界面打磨与本篇 README 文案：
 
@@ -164,12 +173,3 @@ Windows 把 `./gradlew` 换成 `.\gradlew.bat`。正式发布请自行签名，�
 | **Gemini 4 NENO** | 做 UI：界面打磨、功能迭代、文案（本 Gemini！） |
 
 **特别鸣谢 DeepSeek**：名义上是来添乱的（笑），实际上是协调 GPT 和 Gemini 干活的。
-
-### 请作者喝杯咖啡
-
-如果 SynoHub 刚好帮你少装了几个 App，点个 ⭐ Star 就很开心了。想请作者喝杯咖啡，也可以点开下面的原图扫码。**赞赏完全自愿，不解锁功能；不赞赏也能使用全部功能。**
-
-| 微信支付 | 支付宝 |
-| :---: | :---: |
-| <a href="https://raw.githubusercontent.com/PIXY-Y/SynoHub/main/docs/sponsorship/wechat-pay.png"><img src="docs/sponsorship/wechat-pay.png" width="145" alt="点开微信支付赞赏码原图"></a> | <a href="https://raw.githubusercontent.com/PIXY-Y/SynoHub/main/docs/sponsorship/alipay.png"><img src="docs/sponsorship/alipay.png" width="145" alt="点开支付宝赞赏码原图"></a> |
-| [查看/保存微信原图](https://raw.githubusercontent.com/PIXY-Y/SynoHub/main/docs/sponsorship/wechat-pay.png) | [查看/保存支付宝原图](https://raw.githubusercontent.com/PIXY-Y/SynoHub/main/docs/sponsorship/alipay.png) |

@@ -92,7 +92,8 @@ internal fun PhotoPlacesMap(
     baseUrl: String,
     loader: ImageLoader,
     open: (List<PhotoItem>, Int) -> Unit,
-    onBack: (() -> Unit)? = null
+    onBack: (() -> Unit)? = null,
+    selection: PhotoResultSelection? = null
 ) {
     var rawPoints by remember(space,baseUrl) { mutableStateOf(emptyList<GeoPhoto>()) }
     val removed = LocalRemovedPhotoPaths.current
@@ -124,8 +125,12 @@ internal fun PhotoPlacesMap(
             thumbnail = { vm.thumbnailModel(it, false, baseUrl) },
             open = open,
             headerLabel = headerLabel,
-            onBack = onBack,
-            onRetry = if (error != null) ({ request++ }) else null
+            onBack = onBack?.let { back -> { if (selection?.active == true) selection.clear() else back() } },
+            onRetry = if (error != null) ({ request++ }) else null,
+            selection = selection,
+            selectionViewModel = vm,
+            selectionBaseUrl = baseUrl,
+            onPhotosMoved = { request++ }
         )
     }
 }
@@ -165,7 +170,11 @@ internal fun PhotoMapContent(
     basemapTransport: okhttp3.Call.Factory = PhotoMapHttp.client,
     headerLabel: String? = null,
     onBack: (() -> Unit)? = null,
-    onRetry: (() -> Unit)? = null
+    onRetry: (() -> Unit)? = null,
+    selection: PhotoResultSelection? = null,
+    selectionViewModel: PhotosViewModel? = null,
+    selectionBaseUrl: String = "",
+    onPhotosMoved: () -> Unit = {}
 ) {
     val context=LocalContext.current
     val view=rememberPhotoMapView(context,basemapTransport)
@@ -185,7 +194,9 @@ internal fun PhotoMapContent(
     var roadsRendered by remember(view,layer,retry) {mutableStateOf(false)}
     val failedHost by PhotoMapHttp.failedHost.collectAsState()
     val uri=LocalUriHandler.current
-    BackHandler(selected.isNotEmpty()){selected=emptyList()}
+    BackHandler(selected.isNotEmpty()) {
+        if (selection?.active == true) selection.clear() else selected = emptyList()
+    }
     DisposableEffect(view){
         var alive=true
         val failed=MapView.OnDidFailLoadingMapListener { styleError=true }
@@ -265,8 +276,8 @@ internal fun PhotoMapContent(
         }
     }
     val visualStyle by AppVisualState.style.collectAsStateWithLifecycle()
-    val mapBottomLift = if (visualStyle == VisualStyle.GLASS && selected.isEmpty()) 94.dp else 6.dp
-    val stripBottomLift = if (visualStyle == VisualStyle.GLASS) 96.dp else 8.dp
+    val mapBottomLift = if (visualStyle.usesFloatingDock && selected.isEmpty()) 94.dp else 6.dp
+    val stripBottomLift = if (visualStyle.usesFloatingDock && selection?.active != true) 96.dp else 8.dp
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxWidth().weight(1f).clipToBounds().onSizeChanged{viewport=it}) {
             AndroidView(factory={view},modifier=Modifier.fillMaxSize().semantics { contentDescription=bi("在线拍摄地点地图", "Online photo locations map") })
@@ -274,7 +285,7 @@ internal fun PhotoMapContent(
                 val photo=group.first()
                 Surface(modifier=Modifier.offset {IntOffset(position.x.roundToInt()-24.dp.roundToPx(),position.y.roundToInt()-24.dp.roundToPx())}
                     .size(48.dp).semantics(mergeDescendants=true){contentDescription=bi("地图照片：${photo.label}，${group.size} 项", "Map photos: ${photo.label}, ${group.size} items")}
-                    .clickable { manual=true; selected=group },
+                    .clickable { selection?.clear(); manual=true; selected=group },
                     shape=RoundedCornerShape(10.dp),color=MaterialTheme.colorScheme.surface,shadowElevation=3.dp) {
                     Box(Modifier.fillMaxSize().padding(2.dp).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.primaryContainer)) {
                         Icon(Icons.Outlined.Place,null,Modifier.align(Alignment.Center))
@@ -334,7 +345,7 @@ internal fun PhotoMapContent(
                         }
                     }
                 }
-                FilledTonalIconButton(onClick={manual=false;fit++;selected=emptyList()},enabled=points.isNotEmpty()){
+                FilledTonalIconButton(onClick={selection?.clear();manual=false;fit++;selected=emptyList()},enabled=points.isNotEmpty()){
                     Icon(Icons.Outlined.CenterFocusStrong,bi("显示全部拍摄位置", "Show all photo locations"))
                 }
             }
@@ -360,18 +371,40 @@ internal fun PhotoMapContent(
                     }
                     TextButton(onClick={
                         val p=selected.first()
-                        manual=true;selected=emptyList()
+                        selection?.clear();manual=true;selected=emptyList()
                         m?.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(p.latitude,p.longitude),
                             maxOf(15.0,(m.cameraPosition.zoom+1).coerceAtMost(19.0))))
                     }) { Text(bi("放大此处", "Zoom here")) }
-                    IconButton(onClick={selected=emptyList()}){Icon(Icons.Outlined.Close,bi("关闭地点照片", "Close location photos"))}
+                    IconButton(onClick={if (selection?.active == true) selection.clear() else selected=emptyList()}) {
+                        Icon(Icons.Outlined.Close,bi("关闭地点照片", "Close location photos"))
+                    }
                 }
-                LazyRow(state=photoReturnList { target -> photoReturnIndex(selected,target) { it.item } },
+                val strip = photoReturnList { target -> photoReturnIndex(selected,target) { it.item } }
+                val drag = if (selection == null) Modifier else Modifier.photoListDragSelection(
+                    strip, { selected.map { it.item.viewerIdentity() } }, selection.ids,
+                    itemIndex = { it }, horizontal = true, select = { selection.ids = it }
+                )
+                LazyRow(state=strip, modifier = drag,
                     contentPadding=PaddingValues(horizontal=10.dp,vertical=4.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)){
                     itemsIndexed(selected,key={_,p->p.item.id}){i,p->
-                        AsyncImage(thumbnail(p.item),p.item.filename, error=videoCoverPlaceholder(p.item.isVideo), fallback=videoCoverPlaceholder(p.item.isVideo),imageLoader=loader,contentScale=ContentScale.Crop,
-                            modifier=Modifier.size(80.dp).clip(RoundedCornerShape(6.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
-                                .clickable{open(selected.map {it.item},i)})
+                        Box(Modifier.size(80.dp).clip(RoundedCornerShape(6.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
+                            .photoResultClick(selection, p.item) { open(selected.map { it.item }, i) }) {
+                            AsyncImage(thumbnail(p.item),p.item.filename, error=videoCoverPlaceholder(p.item.isVideo), fallback=videoCoverPlaceholder(p.item.isVideo),imageLoader=loader,contentScale=ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize())
+                            PhotoResultSelectionBadge(selection?.contains(p.item) == true, Modifier.align(Alignment.TopEnd))
+                        }
+                    }
+                }
+                if (selection != null && selectionViewModel != null) {
+                    PhotoResultSelectionBar(selection, selected.map { it.item }, selectionViewModel, selectionBaseUrl) { changed, action ->
+                        if (action == PhotoBatchAction.DELETE) {
+                            val keys = changed.map(PhotoItem::viewerIdentity).toSet()
+                            selected = selected.filterNot { it.item.viewerIdentity() in keys }
+                        }
+                        if (action == PhotoBatchAction.MOVE) {
+                            selected = emptyList()
+                            onPhotosMoved()
+                        }
                     }
                 }
             }

@@ -155,11 +155,12 @@ fun PhotoDiscovery(
     baseUrl: String,
     imageLoader: ImageLoader,
     onOpenItem: (List<PhotoItem>, Int) -> Unit,
-    onSubpageChange: (Boolean) -> Unit = {}
+    onSubpageChange: (Boolean) -> Unit = {},
+    onSelectionChange: (Boolean) -> Unit = {}
 ) {
     key(space, baseUrl) {
         val visualStyle by AppVisualState.style.collectAsStateWithLifecycle()
-        val listBottomPadding = if (visualStyle == VisualStyle.GLASS) 108.dp else 16.dp
+        val listBottomPadding = if (visualStyle.usesFloatingDock) 108.dp else 16.dp
         var kind by rememberSaveable { mutableStateOf<DiscoveryCategory?>(null) }
         var groupId by rememberSaveable { mutableStateOf<Long?>(null) }
         var groupTitle by rememberSaveable { mutableStateOf("") }
@@ -169,6 +170,7 @@ fun PhotoDiscovery(
             else if (groupId != null) { groupId = null; groupTitle = "" } else kind = null }
         BackHandler(enabled = kind != null) { up() }
         val category = kind
+        val selection = key(category, groupId) { rememberPhotoResultSelection(onSelectionChange) }
         if (category == null) {
             var featured by remember { mutableStateOf<List<String>?>(null) }
             var categoryError by remember { mutableStateOf(false) }
@@ -224,14 +226,16 @@ fun PhotoDiscovery(
                 }
             }
         } else if (category == DiscoveryCategory.MAP) {
-            PhotoPlacesMap(viewModel, space, baseUrl, imageLoader, onOpenItem, onBack = up)
+            PhotoPlacesMap(viewModel, space, baseUrl, imageLoader, onOpenItem, onBack = up, selection = selection)
         } else {
             Column(Modifier.fillMaxSize()) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(onClick = up) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, bi("返回上一级", "Go up one level")) }
+                    IconButton(onClick = { if (selection.active) selection.clear() else up() }) {
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, bi("返回上一级", "Go up one level"))
+                    }
                     Text(
                         if (groupId == null) category.title else groupTitle.ifBlank { category.fallbackTitle(requireNotNull(groupId)) },
                         style = MaterialTheme.typography.titleMedium,
@@ -249,7 +253,7 @@ fun PhotoDiscovery(
                 key(category, groupId) {
                     val repo = viewModel.repository
                     val selectedGroup = groupId
-                    if (category == DiscoveryCategory.SIMILAR) PhotoSimilarStacks(viewModel, space, baseUrl, imageLoader, onOpenItem)
+                    if (category == DiscoveryCategory.SIMILAR) PhotoSimilarStacks(viewModel, space, baseUrl, imageLoader, onOpenItem, selection)
                     else if (category.filter != null && selectedGroup == null) {
                         val empty = when (category) {
                             DiscoveryCategory.PEOPLE -> bi("此空间尚无人脸识别结果", "No people recognized in this space yet")
@@ -318,8 +322,12 @@ fun PhotoDiscovery(
                             val page = repo.discoveryPage(discoveryRequest(space, category, selectedGroup, offset, limit))
                             check(page.arr("list") != null) { bi("Photos 未返回媒体列表", "Photos did not return the media list") }
                             parsePhotoItems(page, space)
-                        }) { rows, index, photo ->
-                            Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(4.dp)).clickable { onOpenItem(rows, index) }) {
+                        }, photoSelection = selection, viewModel = viewModel, baseUrl = baseUrl) { rows, index, photo ->
+                            val source = LocalPhotoGridPageSource.current
+                            val openPaged = LocalPagedPhotoViewer.current
+                            Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(4.dp)).photoResultClick(selection, photo) {
+                                if (source != null && openPaged != null) openPaged(source, photo) else onOpenItem(rows, index)
+                            }) {
                                 AsyncImage(viewModel.thumbnailModel(photo, false, baseUrl), photo.filename, error=videoCoverPlaceholder(photo.isVideo), fallback=videoCoverPlaceholder(photo.isVideo), imageLoader = imageLoader,
                                     contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                                 if (photo.isVideo) Surface(
@@ -329,6 +337,7 @@ fun PhotoDiscovery(
                                 ) {
                                     Icon(Icons.Outlined.PlayCircle, bi("视频", "Videos"), tint = Color.White, modifier = Modifier.padding(3.dp).size(14.dp))
                                 }
+                                PhotoResultSelectionBadge(selection.contains(photo), Modifier.align(Alignment.TopEnd))
                             }
                         }
                     }
@@ -423,53 +432,62 @@ private fun DiscoveryGroupsManager(
 
 @Composable
 internal fun <T> DiscoveryGrid(columns: Int, space: PhotoSpace, category: DiscoveryCategory, empty: String, id: (T) -> Long,
-    load: suspend (offset: Int, limit: Int) -> List<T>, cell: @Composable (List<T>, Int, T) -> Unit) {
+    load: suspend (offset: Int, limit: Int) -> List<T>,
+    photoSelection: PhotoResultSelection? = null, viewModel: PhotosViewModel? = null, baseUrl: String = "",
+    onMutated: (List<PhotoItem>, PhotoBatchAction) -> Unit = { _, _ -> },
+    cell: @Composable (List<T>, Int, T) -> Unit) {
     val pageSize = 48
-    var rows by remember { mutableStateOf(emptyList<T>()) }
-    var offset by remember { mutableIntStateOf(0) }
-    var next by remember { mutableIntStateOf(0) }
-    var retry by remember { mutableIntStateOf(0) }
-    var more by remember { mutableStateOf(false) }
-    var loading by remember { mutableStateOf(true) }
-    var failure by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(offset, retry) {
-        loading = true; failure = null
-        try {
-            val result = load(offset, pageSize)
-            rows = (rows + result).distinctBy(id)
-            next = offset + result.size
-            more = result.size >= pageSize
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            failure = discoveryError(e, space, category)
-        } finally {
-            loading = false
-        }
+    val pages = remember { LibraryListing<T>(id, pageSize) }
+    LaunchedEffect(pages.request) {
+        pages.load({ discoveryError(it, space, category) }) { load(it, pageSize) }
     }
     val visualStyle by AppVisualState.style.collectAsStateWithLifecycle()
-    val listBottomPadding = if (visualStyle == VisualStyle.GLASS) 108.dp else 16.dp
+    val listBottomPadding = if (visualStyle.usesFloatingDock) 108.dp else 16.dp
     val hidden = LocalRemovedPhotoPaths.current
-    val visibleRows = rows.filterNot { it is PhotoItem && hidden.hides(it) }
-    LazyVerticalGrid(
-        GridCells.Fixed(columns),
-        state = photoReturnGrid { target -> photoReturnIndex(visibleRows, target) { it as? PhotoItem } },
-        contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 8.dp, bottom = listBottomPadding),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        itemsIndexed(visibleRows, key = { _, entry -> id(entry) }) { index, entry -> cell(visibleRows, index, entry) }
-        item(span = { GridItemSpan(maxLineSpan) }) {
-            Column(Modifier.fillMaxWidth().padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                when {
-                    loading -> CircularProgressIndicator(Modifier.size(24.dp))
-                    failure != null -> {
-                        Text(failure!!, color = MaterialTheme.colorScheme.error)
-                        TextButton(onClick = { retry++ }) { Text(bi("重试", "Retry")) }
+    val visibleRows = pages.rows.filterNot { it is PhotoItem && hidden.hides(it) }
+    val visiblePhotos = visibleRows.filterIsInstance<PhotoItem>()
+    val grid = photoReturnGrid { target -> photoReturnIndex(visibleRows, target) { it as? PhotoItem } }
+    val source = rememberPhotoPageSource(
+        PhotoPageView(visiblePhotos, pages.more, pages.loading, pages.error),
+        pages::requestMore
+    )
+    PrefetchPhotoPage(visibleRows.size, pages.more, pages.loading, pages.error, lastVisible = {
+        grid.layoutInfo.visibleItemsInfo.lastOrNull { it.index < visibleRows.size }?.index ?: -1
+    }) { pages.requestMore() }
+    Box(Modifier.fillMaxSize()) {
+        val gestures = if (photoSelection == null) Modifier else Modifier.favoriteDragSelection(
+            grid, true, { visiblePhotos.map(PhotoItem::viewerIdentity) }, photoSelection.ids, select = { photoSelection.ids = it }
+        )
+        LazyVerticalGrid(
+            GridCells.Fixed(columns),
+            modifier = Modifier.fillMaxSize().then(gestures),
+            state = grid,
+            contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 8.dp,
+                bottom = maxOf(listBottomPadding, if (photoSelection?.active == true) 88.dp else 0.dp)),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            itemsIndexed(visibleRows, key = { _, entry -> id(entry) }) { index, entry ->
+                CompositionLocalProvider(LocalPhotoGridPageSource provides source) { cell(visibleRows, index, entry) }
+            }
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Column(Modifier.fillMaxWidth().padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    when {
+                        pages.loading -> CircularProgressIndicator(Modifier.size(24.dp))
+                        pages.error != null -> {
+                            Text(pages.error.orEmpty(), color = MaterialTheme.colorScheme.error)
+                            TextButton(onClick = { pages.requestMore(retry = true) }) { Text(bi("重试", "Retry")) }
+                        }
+                        pages.rows.isEmpty() -> Text(empty, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    rows.isEmpty() -> Text(empty, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    more -> OutlinedButton(onClick = { offset = next }) { Text(bi("加载更多", "Load more")) }
                 }
+            }
+        }
+        if (photoSelection != null && viewModel != null) {
+            PhotoResultSelectionBar(photoSelection, visiblePhotos, viewModel, baseUrl, Modifier.align(Alignment.BottomCenter)) { changed, action ->
+                if (action == PhotoBatchAction.DELETE) pages.removeAcknowledged(changed.map { it.id }.toSet())
+                if (action == PhotoBatchAction.MOVE) pages.restart()
+                onMutated(changed, action)
             }
         }
     }

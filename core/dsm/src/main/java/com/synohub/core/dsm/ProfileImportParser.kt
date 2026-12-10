@@ -32,7 +32,14 @@ object ProfileImportParser {
         prettyPrint = true
     }
 
-    fun exportJson(profile: ServerProfile): String = prettyJson.encodeToString(profile)
+    // A device must opt in locally; importing a connection must never opt it out of its VPN.
+    private fun portableEasyTier(config: EasyTierConfig): JsonObject =
+        JsonObject(prettyJson.encodeToJsonElement(config).jsonObject - "directUplink")
+
+    fun exportJson(profile: ServerProfile): String {
+        val root = prettyJson.encodeToJsonElement(profile).jsonObject
+        return prettyJson.encodeToString(JsonObject(root + ("easyTier" to portableEasyTier(profile.easyTier))))
+    }
 
     fun exportFamilyInvite(profile: ServerProfile): String {
         // Existing clients merge onto the recipient's profile. An omitted default leaves a
@@ -45,7 +52,7 @@ object ProfileImportParser {
             // Retain a recipient's stricter TLS policy and never export a device's pin or login.
             if (!profile.trustSelfSigned) put("trustSelfSigned", false)
             put("routePreference", RoutePreference.AUTO.name)
-            put("easyTier", prettyJson.encodeToJsonElement(profile.easyTier.copy(ipv4 = "")))
+            put("easyTier", portableEasyTier(profile.easyTier.copy(ipv4 = "")))
         }.toString()
         val token = Base64.getUrlEncoder()
             .withoutPadding()

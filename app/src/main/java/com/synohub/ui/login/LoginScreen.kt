@@ -33,6 +33,7 @@ import com.synohub.core.dsm.*
 import com.synohub.core.network.DiscoveredNas
 import com.synohub.core.network.EasyTierConfig
 import com.synohub.core.network.LanNasDiscovery
+import com.synohub.ui.EasyTierDirectUplinkToggle
 import com.synohub.ui.WakeNasDialog
 import com.synohub.ui.theme.LocalVisualStyle
 import kotlinx.coroutines.launch
@@ -51,7 +52,8 @@ fun LoginScreen(
     requireOtp: Boolean,
     onSubmitLogin: (ServerProfile, otpCode: String?, rememberDevice: Boolean) -> Unit,
     onDismissOtp: () -> Unit,
-    onSavedAccounts: (() -> Unit)? = null
+    onSavedAccounts: (() -> Unit)? = null,
+    savedTotpProvider: ((ServerProfile) -> TotpConfig?)? = null
 ) {
     var currentBase by remember { mutableStateOf(initialProfile ?: ServerProfile(useHttps=true,lanPort=5001)) }
     val isEnglish by AppLocale.isEnglishFlow.collectAsStateWithLifecycle()
@@ -311,7 +313,12 @@ fun LoginScreen(
                                             Text("${nas.host}:${nas.port} · ${if (nas.useHttps) "HTTPS" else "HTTP"}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
                                         if (selected) {
-                                            Text(bi("已发现", "Found"), style = MaterialTheme.typography.labelSmall, color = Color(0xFF16A34A), fontWeight = FontWeight.SemiBold)
+                                            Text(
+                                                bi("已发现", "Found"),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (LocalVisualStyle.current.isNeon) MaterialTheme.colorScheme.primary else Color(0xFF16A34A),
+                                                fontWeight = FontWeight.SemiBold
+                                            )
                                         }
                                     }
                                 }
@@ -499,6 +506,18 @@ fun LoginScreen(
                                 },
                                 modifier = Modifier.fillMaxWidth()
                             )
+                            if (hasRemoteReady) {
+                                EasyTierDirectUplinkToggle(
+                                    checked = currentBase.easyTier.directUplink,
+                                    onCheckedChange = { direct ->
+                                        currentBase = currentBase.copy(easyTier = currentBase.easyTier.copy(directUplink = direct))
+                                    },
+                                    enabled = !isBusy,
+                                    isEasyTierConnected = false,
+                                    activeTransport = null,
+                                    showStatusChip = currentBase.easyTier.directUplink
+                                )
+                            }
                             Button(
                                 onClick = { onSubmitLogin(buildProfile(), null, true) },
                                 enabled = !isBusy && username.isNotBlank() && password.isNotEmpty(),
@@ -532,24 +551,27 @@ fun LoginScreen(
                     Text(importError!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 }
 
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.Center
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     TextButton(onClick = { showOutsideLanDialog = true }) {
                         Text(
                             bi("不在局域网内？", "Not on the local network?"),
-                            color = Color(0xFF2563EB)
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                     if (onSavedAccounts != null) {
                         TextButton(onClick = onSavedAccounts, enabled = !isBusy) {
-                            Text(bi("已保存的账号", "Saved accounts"))
+                            Text(bi("已保存的账号", "Saved accounts"), maxLines = 1, softWrap = false)
                         }
                     }
                     if (lanHost.isNotBlank() && !isBusy) {
                         TextButton(onClick = { showWake = true }) {
-                            Text(bi("唤醒 NAS", "Wake NAS"))
+                            Text(bi("唤醒 NAS", "Wake NAS"), maxLines = 1, softWrap = false)
                         }
                     }
                 }
@@ -708,6 +730,20 @@ fun LoginScreen(
     }
 
     if (requireOtp) {
+        val candidateProfile = buildProfile()
+        val savedTotp = remember(candidateProfile, requireOtp) {
+            savedTotpProvider?.invoke(candidateProfile)
+        }
+        var liveTotpMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+        LaunchedEffect(savedTotp, requireOtp) {
+            while (savedTotp != null) {
+                liveTotpMillis = System.currentTimeMillis()
+                kotlinx.coroutines.delay(250L)
+            }
+        }
+        val liveCode = remember(savedTotp, liveTotpMillis / 1000L) {
+            savedTotp?.let { generateTotp(it, liveTotpMillis) }
+        }
         AlertDialog(
             onDismissRequest = onDismissOtp,
             title = { Text(bi("二次验证 (OTP)", "Two-Factor Verification")) },
@@ -720,6 +756,23 @@ fun LoginScreen(
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true
                     )
+                    if (liveCode != null) {
+                        FilledTonalButton(
+                            onClick = { otpCode = liveCode.code },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Outlined.Key, contentDescription = null, modifier = Modifier.size(17.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                bi(
+                                    "使用已存动态码（${liveCode.formatted()} · ${liveCode.remainingSeconds}s）",
+                                    "Use saved OTP (${liveCode.formatted()} · ${liveCode.remainingSeconds}s)"
+                                ),
+                                maxLines = 1
+                            )
+                        }
+                    }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = rememberDevice, onCheckedChange = { rememberDevice = it })
                         Text(bi("记住此设备（下次切换网络免输验证码）", "Trust this device"))

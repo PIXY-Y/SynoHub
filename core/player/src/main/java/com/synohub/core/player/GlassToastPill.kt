@@ -18,6 +18,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -26,6 +27,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.synohub.core.dsm.AppVisualState
+import com.synohub.core.dsm.NeonTokens
 
 private val errorCues = listOf("失败", "未能", "错误", "无法", "error", "failed")
 private val successCues = listOf("已", "完成", "成功", "copied", "added", "moved", "restored")
@@ -36,11 +40,14 @@ fun GlassToastPill(
     data: SnackbarData,
     forceDark: Boolean = false
 ) {
+    val visualStyle by AppVisualState.style.collectAsStateWithLifecycle()
+    val isNeon = visualStyle.isNeon
     val isDark = forceDark || MaterialTheme.colorScheme.background.red < 0.2f
     val msg = data.visuals.message
     val lower = msg.lowercase()
     val dotColor = when {
         errorCues.any { it in lower } -> Color(0xFFDC2626)
+        isNeon -> Color(if (isDark) NeonTokens.FILAMENT_ORANGE else NeonTokens.LIGHT_FILAMENT_ORANGE)
         successCues.any { it in lower } -> Color(0xFF16A34A)
         else -> MaterialTheme.colorScheme.primary
     }
@@ -52,10 +59,20 @@ fun GlassToastPill(
     ) {
         Surface(
             shape = RoundedCornerShape(999.dp),
-            color = if (isDark) Color(0xFF1E1E24) else Color.White,
+            color = when {
+                isNeon && isDark -> Color(0xFF12100F)
+                isNeon -> Color(NeonTokens.LIGHT_SURFACE_IVORY)
+                isDark -> Color(0xFF1E1E24)
+                else -> Color.White
+            },
             border = BorderStroke(
                 width = 1.dp,
-                color = if (isDark) Color.White.copy(alpha = 0.16f) else Color(0xFFE6E8EC)
+                color = when {
+                    isNeon && isDark -> Color(NeonTokens.FILAMENT_ORANGE).copy(alpha = 0.28f)
+                    isNeon -> Color(NeonTokens.LIGHT_BORDER_SAND)
+                    isDark -> Color.White.copy(alpha = 0.16f)
+                    else -> Color(0xFFE6E8EC)
+                }
             ),
             modifier = Modifier
                 .widthIn(max = 420.dp)
@@ -81,7 +98,12 @@ fun GlassToastPill(
                 Text(
                     text = msg,
                     style = MaterialTheme.typography.labelLarge,
-                    color = if (isDark) Color(0xFFF5F5F7) else Color(0xFF141416),
+                    color = when {
+                        isNeon && isDark -> Color(NeonTokens.TEXT_WARM_WHITE)
+                        isNeon -> Color(NeonTokens.LIGHT_TEXT_ESPRESSO)
+                        isDark -> Color(0xFFF5F5F7)
+                        else -> Color(0xFF141416)
+                    },
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false)

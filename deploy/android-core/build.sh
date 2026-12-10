@@ -2,6 +2,7 @@
 # Linux host. Point these at the upstream NDK r28c and exact v2.6.4 source bundle.
 # Also install Rust 1.95.0 and protoc 28.3, then run this script from any directory.
 set -eu
+recipe_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 : "${ANDROID_NDK_HOME:?set the path to Android NDK r28c}"
 src_archive=${1:?pass EasyTier-v2.6.4-source.tar.gz or the verified prepared source directory}
 output=${2:?pass an output directory}
@@ -20,6 +21,13 @@ else
     tar -xf "$src_archive" -C "$work"
     cd "$work/EasyTier-8428a89d2dabc94c97d370ec607c6ca142473626"
 fi
+
+direct_patch="$recipe_dir/synohub-direct-network.patch"
+if ! patch --dry-run -s -f -R -p1 < "$direct_patch" >/dev/null 2>&1; then
+    patch -s -f -p1 < "$direct_patch"
+fi
+install -m644 "$recipe_dir/synohub_android_network.rs" easytier/src/synohub_android_network.rs
+
 tool="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
 export CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_PROFILE_RELEASE_STRIP=symbols CARGO_PROFILE_RELEASE_DEBUG=false
 for abi in x86_64 arm64-v8a; do

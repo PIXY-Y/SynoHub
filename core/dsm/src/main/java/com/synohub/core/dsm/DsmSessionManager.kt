@@ -56,6 +56,18 @@ class DsmSessionManager(
         return use(profile.password)
     }
 
+    internal fun shareRemovalPassword(origin: okhttp3.HttpUrl, account: String, expectedSid: String): String {
+        val profile = profileRepository.load()
+        check(profile != null && profile.storageNamespace() == account && sid.value == expectedSid &&
+            origin == baseUrlProvider().toHttpUrlOrNull()) {
+            bi("NAS 或账号已变化，请重新确认。", "The NAS or account changed. Confirm again.")
+        }
+        check(profile.password.isNotEmpty()) {
+            bi("登录信息已失效，请重新登录 DSM 后再试。", "Sign in to DSM again before deleting this share.")
+        }
+        return profile.password
+    }
+
     /** Certificate pin already approved for this DSM profile (never learn a new pin in the wizard). */
     fun packageWizardTlsPin(): String? = profileRepository.load()?.takeIf { it.trustSelfSigned }
         ?.pinnedCertSha256?.takeIf { it.isNotBlank() }

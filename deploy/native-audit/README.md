@@ -35,6 +35,7 @@ Linux 推荐；解包脚本用 Python 3.12+ 的安全 tar 解包。新建的工�
 python3 prepare.py easytier sources work-easytier
 ANDROID_NDK_HOME=/path/to/ndk/r28c sh build-easytier.sh work-easytier out/easytier
 # 仓库内的同一脚本为 deploy/android-core/build.sh。准备好的工作目录使用离线 Cargo 源。
+# 脚本还会应用附件内的 SynoHub Android 补丁，将用户选择的网络限制在独立的 EasyTier 进程。
 
 # 2. MapLibre: JDK 17, Node (see upstream .nvmrc), Android SDK + NDK 28.1.13356709.
 python3 prepare.py maplibre sources work-maplibre

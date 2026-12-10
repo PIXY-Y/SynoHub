@@ -4,6 +4,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.material3.Text
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
@@ -20,6 +21,17 @@ import org.junit.Test
 class DockSmokeTest {
     @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
 
+    @Test fun easyTierUplinkIsAnIndependentOptInSwitch() {
+        val direct = mutableStateOf(false)
+        ui.setContent { EasyTierDirectUplinkToggle(direct.value, { direct.value = it }) }
+        val toggle = ui.onNode(
+            SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch) and
+                hasText(bi("仅 EasyTier 直走 Wi-Fi 或移动数据", "Use Wi-Fi or mobile data for EasyTier only"))
+        )
+        toggle.assertIsOff().performClick().assertIsOn()
+        toggle.performClick().assertIsOff()
+    }
+
     @Test fun workspaceLogoutRequiresConfirmation() {
         val app = ui.activity.application as SynoHubApp
         var logoutCalls = 0
@@ -29,7 +41,7 @@ class DockSmokeTest {
                 sessionKey = "workspace-logout-test", themeMode = ThemeMode.LIGHT, onChangeThemeMode = {},
                 appLanguage = AppLanguage.SYSTEM, onChangeLanguage = {}, syncBannerMessage = null,
                 isDetectingEasyTier = false, easyTierDetectStatus = null, onConsumeSyncBanner = {},
-                onAutoDetectEasyTier = {}, onChangeRoutePreference = {}, onRedetectRoute = {}, onEditServer = {},
+                onAutoDetectEasyTier = {}, onChangeRoutePreference = {}, onDirectUplinkChange = {}, onRedetectRoute = {}, onEditServer = {},
                 onLogout = { logoutCalls++ }, cloudSyncContent = { _, _ -> }, accountsContent = {}
             )
         }
@@ -60,7 +72,7 @@ class DockSmokeTest {
                         themeMode = ThemeMode.LIGHT, onChangeThemeMode = {}, appLanguage = AppLanguage.SYSTEM,
                         onChangeLanguage = {}, syncBannerMessage = null, isDetectingEasyTier = false,
                         easyTierDetectStatus = null, onConsumeSyncBanner = {}, onAutoDetectEasyTier = {},
-                        onChangeRoutePreference = {}, onRedetectRoute = {}, onEditServer = {}, onLogout = {},
+                        onChangeRoutePreference = {}, onDirectUplinkChange = {}, onRedetectRoute = {}, onEditServer = {}, onLogout = {},
                         cloudSyncContent = { _, _ -> Text("Cloud sync destination") }, accountsContent = { Text("Accounts destination") }
                     )
                 }

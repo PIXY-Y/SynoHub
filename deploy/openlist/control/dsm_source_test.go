@@ -85,6 +85,7 @@ func TestDSMSourceFolderStreamsThroughScopedWorkerWithoutOverwrite(t *testing.T)
 	payload := bytes.Repeat([]byte("source-data"), 30_000)
 	f.authURL = sourceFixture(t, payload).URL
 	seen := false
+	var done, total int64
 	f.upstream.Transport = uploadTestTransport{base: f.upstream.Transport, put: func(r *http.Request) (*http.Response, error) {
 		dest, _ := url.PathUnescape(r.Header.Get("File-Path"))
 		if dest != "/SynoHub/66/Test/dst/Folder/source + 1.bin" || r.Header.Get("Authorization") != "worker-bearer" || r.Method != "PUT" || r.Header.Get("Overwrite") != "false" {
@@ -94,6 +95,9 @@ func TestDSMSourceFolderStreamsThroughScopedWorkerWithoutOverwrite(t *testing.T)
 		if e != nil || !bytes.Equal(b, payload) {
 			t.Fatal("payload not identical", e)
 		}
+		if !seen && done != 0 {
+			t.Fatal("localhost buffering was counted as confirmed cloud progress", done)
+		}
 		reply := `{"code":200}`
 		if seen {
 			reply = `{"code":403,"message":"file exists"}`
@@ -102,7 +106,6 @@ func TestDSMSourceFolderStreamsThroughScopedWorkerWithoutOverwrite(t *testing.T)
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(reply)), Header: make(http.Header)}, nil
 	}}
 	q := request{Sid: "fixture-auth", Dir: "/home", Name: "Folder", Destination: "/SynoHub/66/Test/dst"}
-	var done, total int64
 	if e := f.runDSMUpload(context.Background(), 66, q, func(d, n int64) { done, total = d, n }); e != nil {
 		t.Fatal(e)
 	}

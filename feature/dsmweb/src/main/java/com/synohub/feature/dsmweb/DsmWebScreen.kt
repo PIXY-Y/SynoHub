@@ -30,6 +30,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.Hub
+import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Settings
@@ -60,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.synohub.core.dsm.AppVisualState
+import com.synohub.core.dsm.NeonTokens
 import com.synohub.core.dsm.VisualStyle
 import com.synohub.core.dsm.bi
 import com.synohub.core.network.PortForwardRule
@@ -85,7 +87,9 @@ fun DsmWebScreen(
     nativeShortcuts: (@Composable () -> Unit)? = null,
     onOpenAppSettings: (() -> Unit)? = null,
     appSettingsSummary: String = "",
-    appSettingsModifier: Modifier = Modifier
+    appSettingsModifier: Modifier = Modifier,
+    onOpenAuthenticator: (() -> Unit)? = null,
+    authenticatorBound: Boolean = false
 ) {
     var activeIndex by remember(extraForwards) { mutableStateOf<Int?>(null) }
 
@@ -128,9 +132,11 @@ fun DsmWebScreen(
     val visualStyle by AppVisualState.style.collectAsStateWithLifecycle()
     val isDark = MaterialTheme.colorScheme.background.red < 0.2f
     val cardColor = MaterialTheme.colorScheme.surfaceContainerLow
-    val cardBorder = if (visualStyle == VisualStyle.GLASS) {
-        BorderStroke(1.dp, if (isDark) Color.White.copy(alpha = 0.10f) else Color(0xFFE8EAEE))
-    } else null
+    val cardBorder = when {
+        visualStyle.isNeon -> BorderStroke(1.dp, Color(if (isDark) NeonTokens.FILAMENT_ORANGE else NeonTokens.LIGHT_FILAMENT_ORANGE).copy(alpha = 0.22f))
+        visualStyle == VisualStyle.GLASS -> BorderStroke(1.dp, if (isDark) Color.White.copy(alpha = 0.10f) else Color(0xFFE8EAEE))
+        else -> null
+    }
     val cardElevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val uriHandler = LocalUriHandler.current
@@ -272,9 +278,7 @@ fun DsmWebScreen(
             Card(
                 onClick = onOpenNetworkSettings,
                 shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = if (visualStyle == VisualStyle.GLASS) cardColor else MaterialTheme.colorScheme.secondaryContainer
-                ),
+                colors = CardDefaults.cardColors(containerColor = cardColor),
                 elevation = cardElevation,
                 border = cardBorder
             ) {
@@ -285,7 +289,7 @@ fun DsmWebScreen(
                     Icon(
                         Icons.Outlined.Hub,
                         contentDescription = null,
-                        tint = if (visualStyle == VisualStyle.GLASS) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSecondaryContainer
+                        tint = MaterialTheme.colorScheme.primary
                     )
                     Spacer(Modifier.width(12.dp))
                     Column {
@@ -293,8 +297,48 @@ fun DsmWebScreen(
                         Text(
                             bi("局域网 / EasyTier 切换与连接状态", "Switch LAN / EasyTier & inspect tunnel"),
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (visualStyle == VisualStyle.GLASS) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+                }
+            }
+        }
+
+        if (onOpenAuthenticator != null) {
+            item(span = { GridItemSpan(2) }) {
+                Card(
+                    onClick = onOpenAuthenticator,
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = cardColor),
+                    elevation = cardElevation,
+                    border = cardBorder
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            Icons.Outlined.Key,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                bi("动态验证码 (2FA)", "Authenticator (2FA)"),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                if (authenticatorBound) {
+                                    bi("已绑定 · 点击查看 6 位动态口令并复制", "Linked · Tap to view & copy 6-digit code")
+                                } else {
+                                    bi("绑定 DSM 6 位动态口令 · 外网登录免切群晖管家", "Bind DSM 6-digit OTP for remote sign-in")
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             }
@@ -348,6 +392,12 @@ fun DsmWebScreen(
 fun DsmHardwareScreen(baseUrl: String, sid: String?, trustSelfSigned: Boolean, pinnedCertSha256: String, onClose: () -> Unit) {
     val url = baseUrl.trimEnd('/') + "/?forceDesktop=1&launchApp=SYNO.SDS.AdminCenter.Application&launchParam=fn%3DSYNO.SDS.AdminCenter.HardwareControl.Main"
     Surface { AuthenticatedWebView(com.synohub.core.dsm.bi("硬件和电源", "Hardware & Power"), url, baseUrl, sid, trustSelfSigned, pinnedCertSha256, onClose) }
+}
+
+@Composable
+fun DsmSecurityWebScreen(baseUrl: String, sid: String?, trustSelfSigned: Boolean, pinnedCertSha256: String, onClose: () -> Unit) {
+    val url = baseUrl.trimEnd('/') + "/?forceDesktop=1"
+    Surface { AuthenticatedWebView(com.synohub.core.dsm.bi("DSM 管理桌面", "DSM desktop"), url, baseUrl, sid, trustSelfSigned, pinnedCertSha256, onClose) }
 }
 
 @Composable

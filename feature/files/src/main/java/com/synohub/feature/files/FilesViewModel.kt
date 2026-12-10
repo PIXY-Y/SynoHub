@@ -1,6 +1,7 @@
 package com.synohub.feature.files
 
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.lifecycle.ViewModel
@@ -8,12 +9,16 @@ import androidx.lifecycle.viewModelScope
 import com.synohub.core.dsm.DsmClient
 import com.synohub.core.dsm.TransferManager
 import com.synohub.core.dsm.bi
-import kotlinx.serialization.json.*
+import com.synohub.core.dsm.ensureSafFolderPath
+import com.synohub.core.dsm.formatTreeUriDisplayName
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 enum class PickerMode(private val zh: String, private val en: String) {
     MOVE("移动", "Move"),
@@ -48,6 +53,7 @@ data class FilesUiState(
     val isLoadingPreview: Boolean = false,
     val archiveBusy: Boolean = false,
     val deleteBusy: Boolean = false,
+    val isPreparingFolderDownload: Boolean = false,
     val message: String? = null,
     val error: String? = null
 ) {
@@ -69,16 +75,17 @@ class FilesViewModel(
         loadPath("")
         val account = repository.client.sessionManager.gatewayAccountScope()
         viewModelScope.launch {
-            transferManager.confirmedUploads.collect { upload ->
-                if (upload.account != account || upload.account != repository.client.sessionManager.gatewayAccountScope()) return@collect
-                val state = _uiState.value
-                val folder = upload.directory.trimEnd('/')
-                val current = state.currentPath.trimEnd('/')
-                if (state.isSearching && (folder == current || folder.startsWith("$current/"))) {
-                    search(state.searchQuery, keepView = true)
-                } else if (!state.isSearching && folder == current) {
-                    listPath(state.currentPath, keepView = true)
+            val username = repository.client.sessionManager.packageWizardAccount.first()
+            repository.client.libraryFileChanges.collect { change ->
+                if (change.account != account || change.account != repository.client.sessionManager.gatewayAccountScope()) return@collect
+                if (!change.restored) {
+                    forgetRemoved(change.paths, username)
+                    return@collect
                 }
+                val state = _uiState.value
+                if (!showsRestoredPath(state.currentPath, state.isSearching, change.paths, username)) return@collect
+                if (state.isSearching) search(state.searchQuery, keepView = true)
+                else listPath(state.currentPath, keepView = true)
             }
         }
     }
@@ -138,6 +145,12 @@ class FilesViewModel(
         val current = _uiState.value.selectedPaths
         val next = if (path in current) current - path else current + path
         _uiState.value = _uiState.value.copy(selectedPaths = next)
+    }
+
+    internal fun selectPaths(paths: Set<String>) {
+        val state = _uiState.value
+        val selection = state.selectedPaths + paths
+        if (selection != state.selectedPaths) _uiState.value = state.copy(selectedPaths = selection)
     }
 
     fun selectSingleAndOpenPicker(path: String, mode: PickerMode) {
@@ -309,29 +322,17 @@ class FilesViewModel(
     private var recycleReady: Pair<String, String>? = null
 
     fun recycleFiles(paths: List<String>, origin: String, owner: String) = removeFiles(paths) {
-        val api = NasDriveControl(dsmClient, owner, origin, PackageControlEndpoint.RECYCLE)
+        val recycle = FileRecycleClient(dsmClient, owner, origin)
         if (recycleReady != (owner to origin)) {
-            check(api.call("list").jsonObject["central_storage"]?.jsonPrimitive?.booleanOrNull == true) {
-                bi("请在工作台安装或更新回收站套件。","Install or update the recycle package in Workspace.")
-            }
+            recycle.verifyReady()
             recycleReady = owner to origin
         }
-        var moved = 0
-        var reason: String? = null
-        for (batch in paths.chunked(150)) {
-            val rows = api.call("trash", buildJsonObject { put("paths", JsonArray(batch.map(::JsonPrimitive))) })
-                .jsonObject.getValue("items").jsonArray.map { it.jsonObject }
-            val done = batch.toSet() - remainingRecyclePaths(batch, rows).toSet()
-            forgetRemoved(done)
-            dsmClient.notifyLibraryFilesChanged(owner, done)
-            moved += done.size
-            if (reason == null) reason = rows.firstOrNull { it["ok"]?.jsonPrimitive?.booleanOrNull != true }
-                ?.get("error")?.jsonPrimitive?.contentOrNull
-        }
-        val remaining = paths.size - moved
+        val result = recycle.trash(paths) { forgetRemoved(it) }
+        val moved = result.moved.size
+        val remaining = result.remaining.size
         if (remaining == 0) bi("已移入回收站 $moved 项","Moved $moved items to the recycle bin")
         else bi("已移入 $moved 项，$remaining 项未移入","Moved $moved items; $remaining not moved") +
-            reason?.let { "：$it" }.orEmpty()
+            result.firstError?.let { "：$it" }.orEmpty()
     }
 
     fun deleteFiles(paths: List<String>) = removeFiles(paths) {
@@ -342,9 +343,13 @@ class FilesViewModel(
         bi("已删除 ${paths.size} 项","Deleted ${paths.size} items")
     }
 
-    private fun forgetRemoved(removed: Set<String>) {
+    private fun forgetRemoved(removed: Set<String>, username: String = "") {
         if (removed.isEmpty()) return
-        fun removedPath(path: String) = path in removed || removed.any { path.startsWith("$it/") }
+        val normalized = removed.map { filePathForAccount(it, username) }.toSet()
+        fun removedPath(raw: String): Boolean {
+            val path = filePathForAccount(raw, username)
+            return path in normalized || normalized.any { path.startsWith("$it/") }
+        }
         val state = _uiState.value
         _uiState.value = state.copy(items = state.items.filterNot { removedPath(it.path) },
             selectedPaths = state.selectedPaths.filterNot(::removedPath).toSet())
@@ -429,6 +434,74 @@ class FilesViewModel(
         )
     }
 
+    fun downloadItemsToTree(
+        context: Context,
+        items: List<NasFileItem>,
+        baseUrl: String,
+        treeUri: Uri
+    ) {
+        if (items.isEmpty()) return
+        val appContext = context.applicationContext ?: context
+        runCatching {
+            appContext.contentResolver.takePersistableUriPermission(
+                treeUri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            )
+        }
+        val displayRoot = formatTreeUriDisplayName(treeUri)
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(
+                selectedPaths = emptySet(),
+                isPreparingFolderDownload = true,
+                error = null,
+                message = bi("正在扫描文件夹内容…", "Scanning folder contents…")
+            )
+            try {
+                val plan = repository.collectFilesForDownload(items)
+                withContext(Dispatchers.IO) {
+                    for (emptySub in plan.emptyFolders) {
+                        ensureSafFolderPath(appContext, treeUri, emptySub)
+                    }
+                }
+                plan.files.forEach { planned ->
+                    transferManager.enqueueDownload(
+                        fileName = planned.item.name,
+                        url = repository.buildDownloadUrl(planned.item.path, baseUrl),
+                        expectedSize = planned.item.sizeBytes,
+                        subfolder = planned.relativeSubfolder,
+                        targetTreeUri = treeUri,
+                        targetDisplayRoot = displayRoot
+                    )
+                }
+                val skippedNote = if (plan.skippedFolders > 0) {
+                    bi("（跳过 ${plan.skippedFolders} 个无权限子目录）", " (${plan.skippedFolders} skipped)")
+                } else ""
+                val msg = when {
+                    plan.files.isEmpty() && plan.emptyFolders.isNotEmpty() -> bi(
+                        "已在 $displayRoot 创建空文件夹",
+                        "Created empty folder(s) in $displayRoot"
+                    )
+                    plan.files.isEmpty() -> bi("所选目录没有可下载的文件", "No files found in the selected folder")
+                    else -> bi(
+                        "已加入传输队列（共 ${plan.files.size} 个文件 → $displayRoot）$skippedNote",
+                        "Queued ${plan.files.size} file(s) → $displayRoot$skippedNote"
+                    )
+                }
+                _uiState.value = _uiState.value.copy(
+                    isPreparingFolderDownload = false,
+                    message = msg
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.value = _uiState.value.copy(
+                    isPreparingFolderDownload = false,
+                    error = e.message ?: bi("读取文件夹内容失败", "Could not read folder contents")
+                )
+            }
+        }
+    }
+
     fun search(query: String) = search(query, keepView = false)
 
     private fun search(query: String, keepView: Boolean) {
@@ -456,9 +529,23 @@ class FilesViewModel(
         viewModelScope.launch {
             try {
                 repository.createFolder(parent, name.trim())
-                loadPath(parent)
+                if (_uiState.value.currentPath == parent) refresh()
             } catch (e: Exception) {
                 _uiState.value = _uiState.value.copy(error = e.message ?: bi("新建文件夹失败", "Could not create the folder"))
+            }
+        }
+    }
+
+    internal suspend fun shareCreationVolumes(): List<ShareVolume> = dsmClient.writableShareVolumes()
+
+    internal fun createShare(name: String, volume: ShareVolume) {
+        viewModelScope.launch {
+            try {
+                dsmClient.createFileStationShare(name.trim(), volume)
+                if (_uiState.value.currentPath.isBlank()) refresh()
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                _uiState.value = _uiState.value.copy(error = e.localizedMessage ?: bi("新建共享文件夹失败", "Could not create the shared folder"))
             }
         }
     }
@@ -499,11 +586,17 @@ class FilesViewModel(
         }
         val mime = resolver.getType(uri) ?: "application/octet-stream"
         val appContext = context.applicationContext
+        try {
+            resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        } catch (_: SecurityException) {
+            // Some document providers only grant access for the current session.
+        }
         transferManager.enqueueUpload(
             destFolderPath = destPath,
             fileName = fileName,
             mimeType = mime,
             contentLength = size,
+            sourceUri = uri,
             openStream = { appContext.contentResolver.openInputStream(uri) ?: error(bi("无法读取选中的文件", "Could not read the selected file")) }
         )
         _uiState.value = _uiState.value.copy(message = bi("已加入上传队列: $fileName", "Upload queued: $fileName"))

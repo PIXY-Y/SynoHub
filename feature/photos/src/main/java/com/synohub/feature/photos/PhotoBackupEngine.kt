@@ -2,11 +2,14 @@ package com.synohub.feature.photos
 
 import com.synohub.core.dsm.DsmClient
 import com.synohub.core.dsm.DsmException
+import com.synohub.core.dsm.DsmResumableUploads
+import com.synohub.core.dsm.DsmUploadSpec
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.security.MessageDigest
+import java.util.UUID
 import kotlinx.serialization.json.JsonPrimitive
 
 internal data class BackupMedia(val name: String, val parent: String, val mime: String,
@@ -49,19 +52,37 @@ internal fun inPhotosSpace(path: String): Boolean =
     isNamedHomePhotos(path) || listOf("/home/Photos", "/photo").any { path==it || path.startsWith("$it/") }
 internal interface BackupRemote {
     /** false means a path collision, never a successful skip. */
-    suspend fun create(target: BackupTarget, media: BackupMedia, size: Long, open: () -> InputStream): Boolean
+    suspend fun create(target: BackupTarget, media: BackupMedia, content: ContentHash, open: () -> InputStream): Boolean
     suspend fun existingHash(target: BackupTarget, check: () -> Unit): ContentHash
 }
-internal class DsmBackupRemote(private val client: DsmClient) : BackupRemote {
-    override suspend fun create(target: BackupTarget, media: BackupMedia, size: Long, open: () -> InputStream): Boolean {
+internal fun backupUploadId(target: BackupTarget, content: ContentHash): String =
+    UUID.nameUUIDFromBytes("photo-backup\u0000${target.path}\u0000${content.sha}".toByteArray(Charsets.UTF_8)).toString()
+
+internal class DsmBackupRemote(
+    private val client: DsmClient,
+    private val resumable: DsmResumableUploads? = null
+) : BackupRemote {
+    private var supportsResume: Boolean? = null
+
+    override suspend fun create(target: BackupTarget, media: BackupMedia, content: ContentHash, open: () -> InputStream): Boolean {
+        val useResume = resumable != null &&
+            (supportsResume ?: resumable.available().also { supportsResume = it })
+        val id = if (useResume) backupUploadId(target, content) else null
         return try {
-            // File Station specifies 1805 on name collisions when overwrite is omitted;
-            // overwrite=false would lie by returning success when it skips a different file.
-            client.postMultipart("SYNO.FileStation.Upload",2,"upload",mapOf("path" to target.folder,"create_parents" to "true"),
-                "file",target.name,media.mime,size,openStream=open)
+            if (id != null) {
+                checkNotNull(resumable).transfer(
+                    DsmUploadSpec(id, target.folder, target.name, media.mime, content.size, content.sha),
+                    openStream = open
+                )
+            } else {
+                // File Station specifies 1805 when overwrite is omitted; overwrite=false can report success on a skipped file.
+                client.uploadFile(target.folder, target.name, media.mime, content.size, overwrite = null, openStream = open)
+            }
             true
         } catch (e: DsmException) {
-            if (e.code == 1805 || e.code == 414) false else throw e
+            if (e.code != 1805 && e.code != 414) throw e
+            if (id != null) checkNotNull(resumable).discard(id)
+            false
         }
     }
     override suspend fun existingHash(target: BackupTarget, check: () -> Unit): ContentHash {
@@ -92,7 +113,7 @@ internal suspend fun backupOne(media: BackupMedia, root: String, scope: String, 
         suspend fun save(name: String): Boolean? {
             check()
             val target = BackupTarget(dir,name)
-            val made = remote.create(target,media,hash.size) {
+            val made = remote.create(target,media,hash) {
                 object : java.io.FilterInputStream(temp.inputStream()) {
                     override fun read(b: ByteArray, off: Int, len: Int): Int { check(); return super.read(b,off,len) }
                 }

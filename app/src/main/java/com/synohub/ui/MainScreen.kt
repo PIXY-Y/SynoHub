@@ -3,12 +3,25 @@ package com.synohub.ui
 import com.synohub.feature.files.hasUsablePairing
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,6 +31,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.size
@@ -44,6 +58,7 @@ import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.CloudSync
+import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Dashboard
@@ -68,6 +83,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationBar
@@ -100,12 +116,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -124,14 +145,19 @@ import com.synohub.core.dsm.AppLanguage
 import com.synohub.core.dsm.AppLocale
 import com.synohub.core.dsm.AppVisualState
 import com.synohub.core.dsm.FirstVisitGuide
+import com.synohub.core.dsm.NeonTokens
 import com.synohub.core.dsm.OperationSource
 import com.synohub.core.dsm.ProfileImportParser
 import com.synohub.core.dsm.ServerProfile
+import com.synohub.core.dsm.TransferTask
 import com.synohub.core.dsm.VisualStyle
 import com.synohub.core.dsm.bi
+import com.synohub.core.dsm.liveSpeedLabel
+import com.synohub.ui.theme.LiveNeonNixiePreview
 import com.synohub.core.dsm.storageNamespace
 import com.synohub.core.network.ConnectionState
 import com.synohub.core.network.EasyTierLinkStatus
+import com.synohub.core.network.EasyTierUplinkTransport
 import com.synohub.core.network.RouteMode
 import com.synohub.core.network.RoutePreference
 import com.synohub.core.network.openPhotoShareLink
@@ -197,6 +223,7 @@ fun MainScreen(
     onConsumeSyncBanner: () -> Unit,
     onAutoDetectEasyTier: () -> Unit,
     onChangeRoutePreference: (RoutePreference) -> Unit,
+    onDirectUplinkChange: (Boolean) -> Unit,
     onRedetectRoute: () -> Unit,
     onEditServer: () -> Unit,
     onLogout: () -> Unit,
@@ -213,13 +240,15 @@ fun MainScreen(
 ) {
     val isEnglish by AppLocale.isEnglishFlow.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    val isExpanded = LocalConfiguration.current.screenWidthDp >= 600
+    val screenWidthDp = LocalConfiguration.current.screenWidthDp
+    val isExpanded = screenWidthDp >= 600
     val dockPrefs = remember(context) { context.getSharedPreferences("synohub_dock", 0) }
     var dock by remember(dockPrefs) { mutableStateOf(DockLayout.decode(dockPrefs.getString("order", null))) }
     var currentTab by rememberSaveable { mutableStateOf(dock.tabs.first()) }
     var filesToCloud by remember(sessionKey) { mutableStateOf(emptyList<String>()) }
     var editDock by remember { mutableStateOf(false) }
     var isInChatRoom by remember { mutableStateOf(false) }
+    var inSelectionMode by remember(currentTab) { mutableStateOf(false) }
     var showNetworkSheet by remember { mutableStateOf(false) }
     var showConnectSetup by remember { mutableStateOf(false) }
     var showGlobalAvatarSheet by remember { mutableStateOf(false) }
@@ -274,52 +303,82 @@ fun MainScreen(
     var showHardware by remember { mutableStateOf(false) }
     var showPowerSchedule by remember { mutableStateOf(false) }
     var showAppSettingsSheet by remember { mutableStateOf(false) }
+    val accountNamespace = profile.storageNamespace()
+    var totpConfig by remember(accountNamespace) {
+        mutableStateOf(container.totpStore.load(accountNamespace))
+    }
+    var showAuthenticatorSheet by remember { mutableStateOf(false) }
+    var showDsmFor2fa by remember { mutableStateOf(false) }
     val coachRegistry = remember { CoachMarkRegistry() }
     val tourSteps = remember(isEnglish) {
         listOf(
             CoachStep(
                 id = "dock",
                 targetId = "dock_bar",
-                title = bi("精简底部导航栏", "Streamlined Dock"),
-                body = bi("底部默认只保留最常用的「状态」「文件」「相册」三项，单手就能快速切换。", "The Dock keeps Home, Files, and Photos right at your thumb.")
+                title = bi("悬浮 Dock 与手势操作", "Floating Dock & Gestures"),
+                body = bi(
+                    "底部保留最常用的「状态」「文件」「相册」，切换丝滑。在文件和相册网格中长按不放并滑动即可连续多选，相册还支持双指捏合缩放每行张数。",
+                    "Keep Home, Files, and Photos right under your thumb. In Files & Photos grids, long-press and drag to multi-select, or pinch in Photos to resize grid columns."
+                )
             ),
             CoachStep(
                 id = "route_pill",
                 targetId = "route_status_pill",
-                title = bi("实时线路与延迟", "Live Route & Latency"),
-                body = bi("这里实时显示当前连接走的是「局域网」「P2P 直连」还是「中转」以及当前延迟毫秒数，点一下即可打开网络调度切换。", "Shows whether you are on LAN, P2P, or Relay with live latency. Tap anytime to open Network Scheduling.")
+                title = bi("实时线路与直走开关", "Live Route & Direct Uplink"),
+                body = bi(
+                    "这里区分显示「局域网 / P2P / 中转」与延迟。点开可切换网络模式，或按需启用「仅 EasyTier 直走 Wi-Fi 或移动数据」（不会影响其他流量）。",
+                    "Shows LAN, P2P, or Relay latency. Tap to open Network Scheduling and optionally let only EasyTier bypass to Wi-Fi or mobile data."
+                )
+            ),
+            CoachStep(
+                id = "recycle",
+                targetId = "btn_recycle",
+                title = bi("文件与相册共用回收站", "Shared Recycle Bin"),
+                body = bi(
+                    "文件和相册共用同一个回收站开关。开启时删除直接入站；列表显示完整原路径，可分别恢复到各自原目录。",
+                    "Files and Photos share one Recycle Bin toggle. Deleted items show their original folder path so similarly named files restore accurately."
+                )
             ),
             CoachStep(
                 id = "transfers",
                 targetId = "btn_transfers",
-                title = bi("传输中心", "Transfer Center"),
-                body = bi("文件上传下载、网盘互传和 BT 任务进度全部汇集在这里。", "Monitor uploads, downloads, cloud transfers, and BT tasks in one place.")
+                title = bi("传输中心与迷你胶囊", "Transfer Center & Live Pill"),
+                body = bi(
+                    "手机上传下载、网盘互传和 BT 任务都在这里，支持全部暂停／继续；有进行中的任务时底部还会浮出迷你进度条。",
+                    "Uploads, downloads, cloud transfers, and BT live here with Pause/Resume All, plus a live mini-pill above the Dock."
+                )
             ),
             CoachStep(
                 id = "workspace_entry",
                 targetId = "btn_workspace",
                 title = bi("群晖工作台与设置", "Workspace & Settings"),
-                body = bi("点右上角设置按钮可打开工作台：里面有套件中心、DSM 桌面、聊天、网盘、应用外观和底部栏定制，点「下一步」带你进去看。", "Tap the top-right gear icon to open Workspace for Packages, DSM desktop, Cloud Drives, App Settings, and Dock customization.")
+                body = bi(
+                    "点右上角按钮可进入工作台，集成套件中心、DSM 桌面、聊天、网盘、外观主题与 Dock 定制。",
+                    "Tap the top-right settings button to open Workspace for Packages, DSM desktop, Cloud Drives, Appearance, and Dock layout."
+                )
             ),
             CoachStep(
                 id = "edit_dock",
                 targetId = "btn_edit_dock",
                 title = bi("自定义底部栏按钮", "Customize Your Dock"),
-                body = bi("可以把聊天、网盘同步、BT 下载或账号管理按需固定到底部栏，也能调整显示顺序。", "Pin Chat, Cloud Sync, BT, or Accounts to the Dock and reorder tabs anytime."),
+                body = bi("可以把聊天、网盘同步、BT 下载或账号管理按需固定到底部栏，也能随时调整显示顺序。", "Pin Chat, Cloud Sync, BT, or Accounts to the Dock and reorder tabs anytime."),
                 requiresWorkspaceOpen = true
             ),
             CoachStep(
                 id = "app_settings",
                 targetId = "card_app_settings",
-                title = bi("应用设置与悬浮玻璃", "App Settings & Glass Theme"),
-                body = bi("点这张卡片打开应用设置面板，可切换「经典极简 / 悬浮玻璃」、实时预览毛玻璃透明度、调整深浅色与语言，或重看本教程。", "Tap this card to switch Classic / Floating Glass styles, preview glass opacity live, adjust dark mode or language, or replay this guide."),
+                title = bi("氖气辉光与液态玻璃", "Neon Nixie & Liquid Glass"),
+                body = bi(
+                    "点这里切换新版「氖气辉光」单色暗夜主题与「液态玻璃」双色通透主题，或随时重看本新手指引。",
+                    "Switch between the new Neon Nixie monochrome obsidian theme and Liquid Glass, or replay this interactive guide anytime."
+                ),
                 requiresWorkspaceOpen = true
             )
         )
     }
     var activeTourStep by remember(sessionKey, showInteractiveTourOnStart) {
         mutableStateOf(
-            if (showInteractiveTourOnStart && FirstVisitGuide.isPending(context, FirstVisitGuide.KEY_SPOTLIGHT_TOUR_V1)) 0
+            if (showInteractiveTourOnStart && FirstVisitGuide.isPending(context, FirstVisitGuide.KEY_SPOTLIGHT_TOUR_V2)) 0
             else null
         )
     }
@@ -366,7 +425,14 @@ fun MainScreen(
     )
     val photosVm: PhotosViewModel = viewModel(
         key = "$sessionKey:photos",
-        factory = simpleFactory { PhotosViewModel(container.createPhotosRepository(), container.transferManager) }
+        factory = simpleFactory {
+            val repository = container.createPhotosRepository()
+            PhotosViewModel(repository, container.transferManager) {
+                container.dsmClient.sessionManager.gatewayAccountScope()?.let { owner ->
+                    com.synohub.feature.files.RecyclePreference.isEnabled(context.applicationContext, owner)
+                } == true
+            }
+        }
     )
     val chatVm: ChatViewModel = viewModel(
         key = "$sessionKey:chat",
@@ -453,11 +519,12 @@ fun MainScreen(
                     HorizontalDivider()
                     val appSettingsSummary = buildString {
                         append(
-                            if (visualStyle == VisualStyle.GLASS) bi("悬浮玻璃 ${(glassOpacity * 100).roundToInt()}%", "Glass ${(glassOpacity * 100).roundToInt()}%")
-                            else bi("经典极简", "Classic")
+                            if (visualStyle == VisualStyle.GLASS) {
+                                bi("液态玻璃 ${(glassOpacity * 100).roundToInt()}% · ", "Liquid Glass ${(glassOpacity * 100).roundToInt()}% · ") + themeMode.displayLabel()
+                            } else {
+                                bi("氖气辉光 · ", "Neon Nixie · ") + themeMode.displayLabel()
+                            }
                         )
-                        append(" · ")
-                        append(themeMode.displayLabel())
                     }
                     val shortcuts: @Composable () -> Unit = {
                         WorkspaceShortcuts(pinnedTabs = dock.tabs, onRequestLogout = { showLogoutConfirm = true }) { tab ->
@@ -493,6 +560,26 @@ fun MainScreen(
                                     Column {
                                         Text(bi("应用设置", "App Settings"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                                         Text(appSettingsSummary, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
+                            Surface(
+                                onClick = { showAuthenticatorSheet = true },
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Outlined.Key, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(bi("动态验证码 (2FA)", "Authenticator (2FA)"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                        Text(
+                                            if (totpConfig != null) bi("已绑定 · 点击查看 6 位动态口令并复制", "Linked · Tap to view & copy 6-digit code")
+                                            else bi("绑定 DSM 6 位动态口令 · 外网登录免切群晖管家", "Bind DSM 6-digit OTP for remote sign-in"),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
                                     }
                                 }
                             }
@@ -546,19 +633,30 @@ fun MainScreen(
                             onOpenAppSettings = { showAppSettingsSheet = true },
                             appSettingsSummary = appSettingsSummary,
                             appSettingsModifier = Modifier.coachTarget(coachRegistry, "card_app_settings"),
+                            onOpenAuthenticator = { showAuthenticatorSheet = true },
+                            authenticatorBound = totpConfig != null,
                             modifier = Modifier.weight(1f).fillMaxWidth()
                         )
                     }
                 }
             }
         } else {
-            val showBottomDock = activeBaseUrl == null || !(currentTab == MainTab.CHAT && isInChatRoom)
+            val isNarrowOuter = screenWidthDp < 380
+            val inSecondarySubpage = currentTab == MainTab.TRANSFERS || currentTab == MainTab.RECYCLE
+            val showBottomDock = !inSecondarySubpage && !inSelectionMode && (activeBaseUrl == null || !(currentTab == MainTab.CHAT && isInChatRoom))
+            val activeTasks = remember(transferTasks) { transferTasks.filter { it.isActive } }
+            val showLivePill = !isExpanded && showBottomDock && activeTasks.isNotEmpty()
             val hazeState = remember { HazeState() }
             Scaffold(
                 snackbarHost = {
+                    val toastBottom = when {
+                        showLivePill -> 144.dp
+                        showBottomDock && !isExpanded -> 92.dp
+                        else -> 0.dp
+                    }
                     SnackbarHost(
                         hostState = snackbarHostState,
-                        modifier = Modifier.padding(bottom = if (visualStyle == VisualStyle.GLASS && showBottomDock) 92.dp else 0.dp)
+                        modifier = Modifier.padding(bottom = toastBottom)
                     ) { data -> GlassToastPill(data) }
                 },
                 topBar = {
@@ -568,7 +666,7 @@ fun MainScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .statusBarsPadding()
-                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                    .padding(horizontal = if (isNarrowOuter) 10.dp else 12.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 val showBackFromTransfers = currentTab == MainTab.TRANSFERS && transferReturn != null
@@ -577,7 +675,7 @@ fun MainScreen(
                                     GlassCircleIconButton(
                                         visualStyle = visualStyle,
                                         onClick = { if (showBackFromTransfers) closeTransfers() else closeRecycle() },
-                                        modifier = Modifier.padding(end = 6.dp)
+                                        modifier = Modifier.padding(end = 4.dp)
                                     ) {
                                         Icon(
                                             Icons.AutoMirrored.Outlined.ArrowBack,
@@ -599,6 +697,7 @@ fun MainScreen(
                                     tunnelLinkStatus = tunnelLinkStatus,
                                     visualStyle = visualStyle,
                                     glassOpacity = glassOpacity,
+                                    compact = isNarrowOuter,
                                     onClick = { showNetworkSheet = true },
                                     modifier = Modifier
                                         .padding(end = 4.dp)
@@ -608,7 +707,9 @@ fun MainScreen(
                                     GlassCircleIconButton(
                                         visualStyle = visualStyle,
                                         onClick = ::openRecycle,
-                                        modifier = Modifier.padding(end = 4.dp)
+                                        modifier = Modifier
+                                            .padding(end = 4.dp)
+                                            .coachTarget(coachRegistry, "btn_recycle")
                                     ) {
                                         Icon(
                                             Icons.Outlined.DeleteOutline,
@@ -664,38 +765,17 @@ fun MainScreen(
                                     )
                                 }
                             }
-                            if (visualStyle != VisualStyle.GLASS) {
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-                            }
+                            HorizontalDivider(
+                                thickness = 0.75.dp,
+                                color = when {
+                                    visualStyle.isNeon && MaterialTheme.colorScheme.background.red < 0.2f -> Color.White.copy(alpha = 0.08f)
+                                    visualStyle.isNeon -> Color(NeonTokens.LIGHT_BORDER_HAIRLINE)
+                                    else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                                }
+                            )
                         }
                     }
                 },
-                bottomBar = {
-                    if (showBottomDock && !isExpanded && visualStyle != VisualStyle.GLASS) {
-                        Column(Modifier.coachTarget(coachRegistry, "dock_bar")) {
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-                            NavigationBar(
-                                containerColor = MaterialTheme.colorScheme.surface,
-                                tonalElevation = 0.dp
-                            ) {
-                                dock.tabs.forEach { tab ->
-                                    val selected = currentTab == tab
-                                    NavigationBarItem(
-                                        selected = selected,
-                                        onClick = { selectDockTab(tab) },
-                                        icon = {
-                                            Icon(
-                                                if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                                contentDescription = tab.displayLabel()
-                                            )
-                                        },
-                                        label = { Text(tab.displayLabel(), maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
             ) { innerPadding ->
                 val mainContent: @Composable () -> Unit = {
                     Box(Modifier.fillMaxSize()) {
@@ -714,7 +794,43 @@ fun MainScreen(
                                 onReconnect = onRedetectRoute
                             )
                             currentTab == MainTab.TRANSFERS -> tabState.SaveableStateProvider("transfers") {
-                                TransfersScreen(container.transferManager, transferSection, { transferSection = it })
+                                val owner = profile.storageNamespace()
+                                val recycleOn = com.synohub.feature.files.RecyclePreference.isEnabled(context, owner)
+                                val base = activeBaseUrl
+                                val deleter = remember(owner, recycleOn, base) {
+                                    com.synohub.feature.downloads.NasOutputDeleteHandler(
+                                        recycleEnabled = recycleOn,
+                                        deletePaths = { paths, useRecycle ->
+                                            val targetBase = base
+                                                ?: error(bi("请先连接 NAS 再删除文件。", "Connect to the NAS before deleting files."))
+                                            val clean = paths.map { it.trimEnd('/') }.filter { it.startsWith("/") }.distinct()
+                                            check(clean.isNotEmpty()) { bi("未找到有效的 NAS 文件路径。", "No valid NAS file paths found.") }
+                                            if (useRecycle) {
+                                                val bin = com.synohub.feature.files.FileRecycleClient(container.dsmClient, owner, targetBase)
+                                                bin.verifyReady()
+                                                val result = bin.trash(clean)
+                                                check(result.remaining.isEmpty()) {
+                                                    result.firstError ?: bi("部分 NAS 文件未能移入回收站。", "Some NAS files could not be moved to Recycle Bin.")
+                                                }
+                                            } else {
+                                                container.createFilesRepository().deleteMultiple(clean)
+                                                container.dsmClient.notifyLibraryFilesChanged(owner, clean.toSet())
+                                            }
+                                        },
+                                        onPermanentPathsRemoved = { paths ->
+                                            val clean = paths.map { it.trimEnd('/') }.filter { it.startsWith("/") }.toSet()
+                                            if (clean.isNotEmpty()) {
+                                                container.dsmClient.notifyLibraryFilesChanged(owner, clean)
+                                            }
+                                        }
+                                    )
+                                }
+                                TransfersScreen(
+                                    transferManager = container.transferManager,
+                                    section = transferSection,
+                                    onSectionChange = { transferSection = it },
+                                    nasOutputDeleter = deleter
+                                )
                             }
                             currentTab == MainTab.ACCOUNTS -> accountsContent()
                             activeBaseUrl == null -> RouteUnavailable(connectionState, onRedetectRoute)
@@ -722,7 +838,11 @@ fun MainScreen(
                                 cloudSyncContent({ openTransfers(TransferSection.forSource(it)) }, { currentTab = MainTab.ACCOUNTS })
                             }
                             currentTab == MainTab.RECYCLE -> com.synohub.feature.files.RecycleScreen(
-                                container.dsmClient, activeBaseUrl, profile.storageNamespace(), { currentTab = MainTab.ACCOUNTS }
+                                client = container.dsmClient,
+                                origin = activeBaseUrl,
+                                owner = profile.storageNamespace(),
+                                onSwitchAccount = { currentTab = MainTab.ACCOUNTS },
+                                imageLoader = container.imageLoader
                             )
                             currentTab == MainTab.BT -> {
                                 val folders = remember(container) { container.createFilesRepository() }
@@ -748,12 +868,14 @@ fun MainScreen(
                                 onUploadToCloud = if (filesCloudUploadContent != null) ({ paths -> filesToCloud = paths }) else null,
                                 onRecycle = if (com.synohub.feature.files.RecyclePreference.isEnabled(context, profile.storageNamespace()))
                                     ({ paths -> filesVm.recycleFiles(paths, activeBaseUrl, profile.storageNamespace()) }) else null,
-                                imageLoader = container.imageLoader
+                                imageLoader = container.imageLoader,
+                                onSelectionModeChange = { inSelectionMode = it }
                             )
                             currentTab == MainTab.PHOTOS -> PhotosScreen(
                                 baseUrl = activeBaseUrl,
                                 viewModel = photosVm,
-                                imageLoader = container.imageLoader
+                                imageLoader = container.imageLoader,
+                                onSelectionModeChange = { inSelectionMode = it }
                             )
                             currentTab == MainTab.CHAT -> NativeChatScreen(
                                 viewModel = chatVm,
@@ -770,7 +892,7 @@ fun MainScreen(
                         }
                     }
                 }
-                if (visualStyle == VisualStyle.GLASS) {
+                if (!isExpanded) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -780,54 +902,55 @@ fun MainScreen(
                         Box(Modifier.fillMaxSize().haze(state = hazeState)) {
                             mainContent()
                         }
-                        if (showBottomDock) {
-                            FloatingGlassDock(
-                                tabs = dock.tabs,
-                                currentTab = currentTab,
-                                hazeState = hazeState,
-                                glassOpacity = glassOpacity,
-                                onSelect = ::selectDockTab,
-                                modifier = Modifier
-                                    .coachTarget(coachRegistry, "dock_bar")
-                                    .align(Alignment.BottomCenter)
-                                    .navigationBarsPadding()
-                                    .padding(horizontal = 20.dp, vertical = 10.dp)
-                                    .widthIn(max = if (isExpanded) 420.dp else 360.dp)
-                            )
-                        }
-                    }
-                } else if (isExpanded) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(innerPadding)
-                            .consumeWindowInsets(innerPadding)
-                    ) {
-                        if (activeBaseUrl == null || !(currentTab == MainTab.CHAT && isInChatRoom)) {
-                            NavigationRail(
-                                containerColor = MaterialTheme.colorScheme.surface,
-                                modifier = Modifier.coachTarget(coachRegistry, "dock_bar")
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .navigationBarsPadding()
+                                .padding(horizontal = 20.dp, vertical = 10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            AnimatedVisibility(
+                                visible = showBottomDock && activeTasks.isNotEmpty() && !inSecondarySubpage,
+                                enter = fadeIn(tween(180)) + slideInVertically(tween(180)) { it / 2 },
+                                exit = fadeOut(tween(140)) + slideOutVertically(tween(140)) { it / 2 }
                             ) {
-                                Spacer(Modifier.height(8.dp))
-                                dock.tabs.forEach { tab ->
-                                    val selected = currentTab == tab
-                                    NavigationRailItem(
-                                        selected = selected,
-                                        onClick = { selectDockTab(tab) },
-                                        icon = {
-                                            Icon(
-                                                if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                                contentDescription = tab.displayLabel()
-                                            )
-                                        },
-                                        label = { Text(tab.displayLabel(), maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                                    )
-                                }
+                                LiveActivityTransferPill(
+                                    activeTasks = activeTasks,
+                                    visualStyle = visualStyle,
+                                    glassOpacity = glassOpacity,
+                                    hazeState = hazeState,
+                                    onClick = {
+                                        val first = activeTasks.firstOrNull()
+                                        openTransfers(
+                                            TransferSection.forSource(first?.source ?: OperationSource.FILES)
+                                        )
+                                    }
+                                )
                             }
-                            VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-                        }
-                        Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                            mainContent()
+                            AnimatedVisibility(
+                                visible = showBottomDock,
+                                enter = fadeIn(tween(180)) +
+                                    slideInVertically(
+                                        spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)
+                                    ) { it / 2 } +
+                                    scaleIn(initialScale = 0.94f, animationSpec = tween(180)),
+                                exit = fadeOut(tween(140)) +
+                                    slideOutVertically(tween(140)) { it / 2 } +
+                                    scaleOut(targetScale = 0.94f, animationSpec = tween(140))
+                            ) {
+                                FloatingGlassDock(
+                                    tabs = dock.tabs,
+                                    currentTab = currentTab,
+                                    hazeState = hazeState,
+                                    visualStyle = visualStyle,
+                                    glassOpacity = glassOpacity,
+                                    onSelect = ::selectDockTab,
+                                    modifier = Modifier
+                                        .coachTarget(coachRegistry, "dock_bar")
+                                        .widthIn(max = 360.dp)
+                                )
+                            }
                         }
                     }
                 } else {
@@ -837,7 +960,62 @@ fun MainScreen(
                             .padding(innerPadding)
                             .consumeWindowInsets(innerPadding)
                     ) {
-                        mainContent()
+                        Row(Modifier.fillMaxSize()) {
+                            if (!inSelectionMode && (activeBaseUrl == null || !(currentTab == MainTab.CHAT && isInChatRoom))) {
+                                NavigationRail(
+                                    containerColor = MaterialTheme.colorScheme.surface,
+                                    modifier = Modifier.coachTarget(coachRegistry, "dock_bar")
+                                ) {
+                                    Spacer(Modifier.height(8.dp))
+                                    dock.tabs.forEach { tab ->
+                                        val selected = currentTab == tab
+                                        NavigationRailItem(
+                                            selected = selected,
+                                            onClick = { selectDockTab(tab) },
+                                            icon = {
+                                                Icon(
+                                                    if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                                    contentDescription = tab.displayLabel()
+                                                )
+                                            },
+                                            label = { Text(tab.displayLabel(), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                        )
+                                    }
+                                }
+                                VerticalDivider(
+                                    color = when {
+                                        visualStyle.isNeon && MaterialTheme.colorScheme.background.red < 0.2f -> Color.White.copy(alpha = 0.08f)
+                                        visualStyle.isNeon -> Color(NeonTokens.LIGHT_BORDER_HAIRLINE)
+                                        else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                                    }
+                                )
+                            }
+                            Box(modifier = Modifier.weight(1f).fillMaxHeight().haze(state = hazeState)) {
+                                mainContent()
+                            }
+                        }
+                        AnimatedVisibility(
+                            visible = activeTasks.isNotEmpty() && !inSecondarySubpage && !inSelectionMode,
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .navigationBarsPadding()
+                                .padding(16.dp),
+                            enter = fadeIn(tween(180)) + slideInVertically(tween(180)) { it / 2 },
+                            exit = fadeOut(tween(140)) + slideOutVertically(tween(140)) { it / 2 }
+                        ) {
+                            LiveActivityTransferPill(
+                                activeTasks = activeTasks,
+                                visualStyle = visualStyle,
+                                glassOpacity = glassOpacity,
+                                hazeState = hazeState,
+                                onClick = {
+                                    val first = activeTasks.firstOrNull()
+                                    openTransfers(
+                                        TransferSection.forSource(first?.source ?: OperationSource.FILES)
+                                    )
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -858,12 +1036,14 @@ fun MainScreen(
                         activeTourStep = null
                         showWorkspace = false
                         FirstVisitGuide.dismiss(context, FirstVisitGuide.KEY_SPOTLIGHT_TOUR_V1)
+                        FirstVisitGuide.dismiss(context, FirstVisitGuide.KEY_SPOTLIGHT_TOUR_V2)
                     }
                 },
                 onSkip = {
                     activeTourStep = null
                     showWorkspace = false
                     FirstVisitGuide.dismiss(context, FirstVisitGuide.KEY_SPOTLIGHT_TOUR_V1)
+                    FirstVisitGuide.dismiss(context, FirstVisitGuide.KEY_SPOTLIGHT_TOUR_V2)
                 }
             )
         }
@@ -964,6 +1144,7 @@ fun MainScreen(
                 }
             },
             onChangeRoutePreference = onChangeRoutePreference,
+            onDirectUplinkChange = onDirectUplinkChange,
             onRedetect = onRedetectRoute,
             onEditServer = {
                 showNetworkSheet = false
@@ -987,6 +1168,66 @@ fun MainScreen(
                 onRemoveAvatar = { chatVm.removeMyAvatar() },
                 onDismiss = { showGlobalAvatarSheet = false }
             )
+        }
+    }
+
+    if (showAuthenticatorSheet) {
+        val authSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showAuthenticatorSheet = false },
+            sheetState = authSheetState
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(start = 16.dp, end = 16.dp, bottom = 24.dp)
+                    .navigationBarsPadding()
+            ) {
+                TotpAuthenticatorSheet(
+                    config = totpConfig,
+                    accountName = profile.username,
+                    canOpenDsm = activeBaseUrl != null,
+                    onSave = { saved ->
+                        container.totpStore.save(accountNamespace, saved)
+                        totpConfig = saved
+                    },
+                    onClear = {
+                        container.totpStore.clear(accountNamespace)
+                        totpConfig = null
+                    },
+                    onOpenDsm = {
+                        if (activeBaseUrl != null) {
+                            showAuthenticatorSheet = false
+                            showDsmFor2fa = true
+                        }
+                    },
+                    onDismiss = { showAuthenticatorSheet = false }
+                )
+            }
+        }
+    }
+
+    if (showDsmFor2fa && activeBaseUrl != null) {
+        androidx.compose.ui.window.Dialog(
+            onDismissRequest = {
+                showDsmFor2fa = false
+                showAuthenticatorSheet = true
+            },
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            key(activeBaseUrl, sid) {
+                com.synohub.feature.dsmweb.DsmSecurityWebScreen(
+                    baseUrl = activeBaseUrl,
+                    sid = sid,
+                    trustSelfSigned = profile.trustSelfSigned,
+                    pinnedCertSha256 = profile.pinnedCertSha256,
+                    onClose = {
+                        showDsmFor2fa = false
+                        showAuthenticatorSheet = true
+                    }
+                )
+            }
         }
     }
 
@@ -1091,37 +1332,44 @@ internal fun RouteStatusPill(
     visualStyle: VisualStyle,
     glassOpacity: Float,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    compact: Boolean = false
 ) {
     val isDark = MaterialTheme.colorScheme.background.red < 0.2f
+    val isNeon = visualStyle.isNeon
     val (dotColor, label) = when (connectionState) {
         is ConnectionState.Connected -> when (connectionState.mode) {
-            RouteMode.LAN -> Color(0xFF16A34A) to (bi("局域网", "LAN") + " ${connectionState.latencyMs}ms")
+            RouteMode.LAN -> Color(0xFF16A34A) to (
+                if (compact) "LAN ${connectionState.latencyMs}ms"
+                else bi("局域网", "LAN") + " ${connectionState.latencyMs}ms"
+            )
             RouteMode.EASYTIER -> when (tunnelLinkStatus) {
                 is EasyTierLinkStatus.P2P -> Color(0xFF16A34A) to "P2P ${connectionState.latencyMs}ms"
                 is EasyTierLinkStatus.Relay -> Color(0xFFD97706) to (bi("中转", "Relay") + " ${connectionState.latencyMs}ms")
-                else -> Color(0xFF52525B) to "EasyTier ${connectionState.latencyMs}ms"
+                else -> Color(0xFF52525B) to ((if (compact) "ET" else "EasyTier") + " ${connectionState.latencyMs}ms")
             }
         }
         is ConnectionState.Probing -> Color(0xFFD97706) to bi("探测中", "Probing")
         ConnectionState.Disconnected, is ConnectionState.Error -> Color(0xFFDC2626) to bi("未连接", "Offline")
     }
-    val pillBg = if (visualStyle == VisualStyle.GLASS) {
-        if (isDark) Color(0xFF1B1B20) else Color.White
-    } else {
-        MaterialTheme.colorScheme.surfaceContainerLow
+    val pillBg = when {
+        isNeon && isDark -> Color(NeonTokens.CARD_SMOKED)
+        isNeon -> Color(NeonTokens.LIGHT_CARD_IVORY)
+        visualStyle == VisualStyle.GLASS -> if (isDark) Color(0xFF1B1B20) else Color.White
+        else -> MaterialTheme.colorScheme.surfaceContainerLow
     }
-    val pillBorder = if (visualStyle == VisualStyle.GLASS) {
-        BorderStroke(1.dp, if (isDark) Color.White.copy(alpha = 0.12f) else Color(0xFFE8EAEE))
-    } else {
-        BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
+    val pillBorder = when {
+        isNeon && isDark -> BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
+        isNeon -> BorderStroke(1.dp, Color(NeonTokens.LIGHT_BORDER_SAND))
+        visualStyle == VisualStyle.GLASS -> BorderStroke(1.dp, if (isDark) Color.White.copy(alpha = 0.12f) else Color(0xFFE8EAEE))
+        else -> BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
     }
-    val pillModifier = if (visualStyle == VisualStyle.GLASS) {
+    val pillModifier = if (visualStyle == VisualStyle.GLASS || (isNeon && !isDark)) {
         modifier.shadow(
             elevation = 2.dp,
             shape = RoundedCornerShape(999.dp),
-            ambientColor = Color.Black.copy(alpha = 0.08f),
-            spotColor = Color.Black.copy(alpha = 0.08f),
+            ambientColor = Color.Black.copy(alpha = 0.07f),
+            spotColor = Color.Black.copy(alpha = 0.07f),
             clip = false
         )
     } else {
@@ -1135,14 +1383,14 @@ internal fun RouteStatusPill(
         modifier = pillModifier
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+            modifier = Modifier.padding(horizontal = if (compact) 7.dp else 9.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Box(Modifier.size(7.dp).clip(CircleShape).background(dotColor))
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 softWrap = false
@@ -1158,24 +1406,38 @@ private fun GlassCircleIconButton(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
-    if (visualStyle != VisualStyle.GLASS) {
-        IconButton(onClick = onClick, modifier = modifier.size(38.dp), content = content)
-        return
-    }
     val isDark = MaterialTheme.colorScheme.background.red < 0.2f
+    val isNeon = visualStyle.isNeon
     Surface(
         onClick = onClick,
         shape = CircleShape,
-        color = if (isDark) Color(0xFF1B1B20) else Color.White,
-        border = BorderStroke(1.dp, if (isDark) Color.White.copy(alpha = 0.12f) else Color(0xFFE8EAEE)),
+        color = when {
+            isNeon && isDark -> Color(NeonTokens.CARD_SMOKED)
+            isNeon -> Color(NeonTokens.LIGHT_CARD_IVORY)
+            isDark -> Color(0xFF1B1B20)
+            else -> Color.White
+        },
+        border = BorderStroke(
+            width = 1.dp,
+            color = when {
+                isNeon && isDark -> Color.White.copy(alpha = 0.13f)
+                isNeon -> Color(NeonTokens.LIGHT_BORDER_SAND)
+                isDark -> Color.White.copy(alpha = 0.12f)
+                else -> Color(0xFFE8EAEE)
+            }
+        ),
         modifier = modifier
             .size(34.dp)
-            .shadow(
-                elevation = 3.dp,
-                shape = CircleShape,
-                ambientColor = Color.Black.copy(alpha = 0.06f),
-                spotColor = Color.Black.copy(alpha = 0.06f),
-                clip = false
+            .then(
+                if ((visualStyle == VisualStyle.GLASS || isNeon) && !isDark) {
+                    Modifier.shadow(
+                        elevation = 3.dp,
+                        shape = CircleShape,
+                        ambientColor = Color.Black.copy(alpha = 0.06f),
+                        spotColor = Color.Black.copy(alpha = 0.06f),
+                        clip = false
+                    )
+                } else Modifier
             )
     ) {
         Box(contentAlignment = Alignment.Center) {
@@ -1185,22 +1447,134 @@ private fun GlassCircleIconButton(
 }
 
 @Composable
+private fun LiveActivityTransferPill(
+    activeTasks: List<TransferTask>,
+    visualStyle: VisualStyle,
+    glassOpacity: Float,
+    hazeState: HazeState,
+    onClick: () -> Unit
+) {
+    val first = activeTasks.firstOrNull() ?: return
+    val isDark = MaterialTheme.colorScheme.background.red < 0.2f
+    val isNeon = visualStyle.isNeon
+    val bgColor = when {
+        isNeon && isDark -> Color(NeonTokens.CARD_SMOKED).copy(alpha = 0.94f)
+        isNeon -> Color(NeonTokens.LIGHT_SURFACE_IVORY).copy(alpha = 0.96f)
+        isDark -> Color(0xFF18181C).copy(alpha = (glassOpacity * 0.90f).coerceIn(0.55f, 0.92f))
+        else -> Color(0xFFF3F4F6).copy(alpha = (glassOpacity * 0.88f).coerceIn(0.55f, 0.92f))
+    }
+    val rimColor = when {
+        isNeon && isDark -> Color.White.copy(alpha = 0.14f)
+        isNeon -> Color(NeonTokens.LIGHT_BORDER_SAND)
+        isDark -> Color.White.copy(alpha = 0.18f)
+        else -> Color.White.copy(alpha = 0.92f)
+    }
+    val animProgress by animateFloatAsState(
+        targetValue = (first.progress ?: 0f).coerceIn(0f, 1f),
+        animationSpec = tween(250, easing = FastOutSlowInEasing),
+        label = "livePillProgress"
+    )
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(999.dp),
+        color = Color.Transparent,
+        border = BorderStroke(1.dp, rimColor),
+        modifier = Modifier
+            .widthIn(max = 320.dp)
+            .shadow(10.dp, RoundedCornerShape(999.dp), clip = false)
+            .clip(RoundedCornerShape(999.dp))
+            .hazeChild(
+                state = hazeState,
+                style = HazeDefaults.style(
+                    backgroundColor = Color.Transparent,
+                    tint = HazeTint(bgColor),
+                    blurRadius = 14.dp
+                )
+            )
+    ) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 7.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    Icons.Outlined.SwapVert,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(15.dp)
+                )
+                val titleText = if (activeTasks.size > 1) {
+                    "${activeTasks.size} " + bi("个传输中 · ", "active · ") + first.name
+                } else {
+                    first.name
+                }
+                Text(
+                    text = titleText,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                val speed = first.liveSpeedLabel()
+                if (!speed.isNullOrBlank()) {
+                    Text(
+                        text = speed,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = FontFamily.Monospace,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+            if (first.progress != null) {
+                LinearProgressIndicator(
+                    progress = { animProgress },
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    gapSize = 0.dp,
+                    drawStopIndicator = {},
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.5.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun FloatingGlassDock(
     tabs: List<MainTab>,
     currentTab: MainTab,
     hazeState: HazeState,
+    visualStyle: VisualStyle,
     glassOpacity: Float,
     onSelect: (MainTab) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val haptic = LocalHapticFeedback.current
     val isDark = MaterialTheme.colorScheme.background.red < 0.2f
-    val glassBg = if (isDark) {
-        Color(0xFF18181C).copy(alpha = (glassOpacity * 0.88f).coerceIn(0.45f, 0.88f))
-    } else {
-        Color(0xFFECEEF2).copy(alpha = (glassOpacity * 0.84f).coerceIn(0.42f, 0.84f))
+    val isNeon = visualStyle.isNeon
+    val glassBg = when {
+        isNeon && isDark -> Color(NeonTokens.CARD_SMOKED).copy(alpha = 0.92f)
+        isNeon -> Color(NeonTokens.LIGHT_SURFACE_IVORY).copy(alpha = 0.95f)
+        isDark -> Color(0xFF18181C).copy(alpha = (glassOpacity * 0.88f).coerceIn(0.45f, 0.88f))
+        else -> Color(0xFFECEEF2).copy(alpha = (glassOpacity * 0.84f).coerceIn(0.42f, 0.84f))
     }
-    val rimColor = if (isDark) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.92f)
-    val blurDp = (14f + (1f - glassOpacity) * 16f).dp
+    val rimColor = when {
+        isNeon && isDark -> Color.White.copy(alpha = 0.14f)
+        isNeon -> Color(NeonTokens.LIGHT_BORDER_SAND)
+        isDark -> Color.White.copy(alpha = 0.16f)
+        else -> Color.White.copy(alpha = 0.92f)
+    }
+    val blurDp = if (isNeon) 16.dp else (14f + (1f - glassOpacity) * 16f).dp
+    val selectedIdx = tabs.indexOf(currentTab).coerceAtLeast(0)
+
     Surface(
         shape = RoundedCornerShape(999.dp),
         color = Color.Transparent,
@@ -1209,8 +1583,8 @@ private fun FloatingGlassDock(
             .shadow(
                 elevation = 16.dp,
                 shape = RoundedCornerShape(999.dp),
-                ambientColor = Color.Black.copy(alpha = 0.14f),
-                spotColor = Color.Black.copy(alpha = 0.14f),
+                ambientColor = if (isNeon && isDark) Color(NeonTokens.FILAMENT_ORANGE).copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.12f),
+                spotColor = Color.Black.copy(alpha = 0.16f),
                 clip = false
             )
             .clip(RoundedCornerShape(999.dp))
@@ -1222,69 +1596,137 @@ private fun FloatingGlassDock(
                     blurRadius = blurDp
                 )
             )
+            .drawBehind {
+                if (isNeon) {
+                    val glow = Color(if (isDark) NeonTokens.FILAMENT_ORANGE else NeonTokens.LIGHT_FILAMENT_ORANGE)
+                    drawLine(
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(Color.Transparent, glow.copy(alpha = if (isDark) 0.42f else 0.25f), Color.Transparent)
+                        ),
+                        start = Offset(size.width * 0.20f, 1.dp.toPx()),
+                        end = Offset(size.width * 0.80f, 1.dp.toPx()),
+                        strokeWidth = 1.5.dp.toPx()
+                    )
+                }
+            }
     ) {
-        Row(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .selectableGroup()
-                .padding(horizontal = 6.dp, vertical = 5.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(horizontal = 6.dp, vertical = 5.dp)
         ) {
-            tabs.forEach { tab ->
-                val selected = currentTab == tab
-                val selectedTint = if (isDark) Color.White else Color(0xFF141416)
-                val idleTint = if (isDark) Color(0xFFA1A1AA) else Color(0xFF71717A)
-                val bubbleModifier = if (selected) {
-                    Modifier
-                        .weight(1f)
-                        .shadow(
-                            elevation = if (isDark) 0.dp else 4.dp,
-                            shape = RoundedCornerShape(999.dp),
-                            ambientColor = Color.Black.copy(alpha = 0.12f),
-                            spotColor = Color.Black.copy(alpha = 0.12f),
-                            clip = false
+            val count = tabs.size.coerceAtLeast(1)
+            val gap = 4.dp
+            val itemWidth = ((maxWidth - gap * (count - 1)) / count).coerceAtLeast(36.dp)
+            val indicatorOffset by animateDpAsState(
+                targetValue = (itemWidth + gap) * selectedIdx,
+                animationSpec = spring(
+                    dampingRatio = 0.85f,
+                    stiffness = Spring.StiffnessMediumLow
+                ),
+                label = "dockIndicatorOffset"
+            )
+            val bubbleBg = when {
+                isNeon && isDark -> Color(NeonTokens.FILAMENT_ORANGE).copy(alpha = 0.14f)
+                isNeon -> Color(NeonTokens.LIGHT_FILAMENT_ORANGE).copy(alpha = 0.12f)
+                isDark -> Color.White.copy(alpha = 0.15f)
+                else -> Color.White.copy(alpha = 0.96f)
+            }
+            val bubbleBorder = when {
+                isNeon && isDark -> Color(NeonTokens.FILAMENT_ORANGE).copy(alpha = 0.22f)
+                isNeon -> Color(NeonTokens.LIGHT_FILAMENT_ORANGE).copy(alpha = 0.26f)
+                isDark -> Color.White.copy(alpha = 0.22f)
+                else -> Color.White
+            }
+
+            if (currentTab in tabs) {
+                Box(
+                    modifier = Modifier
+                        .offset(x = indicatorOffset)
+                        .width(itemWidth)
+                        .height(48.dp)
+                        .then(
+                            if (!isNeon && !isDark) {
+                                Modifier.shadow(4.dp, RoundedCornerShape(999.dp), clip = false)
+                            } else Modifier
                         )
                         .clip(RoundedCornerShape(999.dp))
-                        .background(if (isDark) Color.White.copy(alpha = 0.15f) else Color.White.copy(alpha = 0.96f))
+                        .background(
+                            when {
+                                isNeon && isDark -> {
+                                    val c = Color(NeonTokens.FILAMENT_ORANGE)
+                                    Brush.verticalGradient(listOf(c.copy(alpha = 0.18f), c.copy(alpha = 0.05f)))
+                                }
+                                isNeon -> Brush.verticalGradient(listOf(Color(0xFFFFF3EC), Color(0xFFFFE9DC)))
+                                else -> Brush.verticalGradient(listOf(bubbleBg, bubbleBg))
+                            }
+                        )
                         .border(
-                            width = 0.75.dp,
-                            color = if (isDark) Color.White.copy(alpha = 0.22f) else Color.White,
+                            width = if (isNeon && !isDark) 0.75.dp else 0.6.dp,
+                            color = if (isNeon && !isDark) Color(NeonTokens.LIGHT_FILAMENT_ORANGE).copy(alpha = 0.30f) else bubbleBorder,
                             shape = RoundedCornerShape(999.dp)
                         )
-                } else {
-                    Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(999.dp))
-                }
-                Box(
-                    modifier = bubbleModifier
-                        .selectable(
-                            selected = selected,
-                            role = Role.Tab,
-                            onClick = { onSelect(tab) }
-                        )
-                        .padding(vertical = 7.dp, horizontal = 4.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(gap),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                tabs.forEach { tab ->
+                    val selected = currentTab == tab
+                    val selectedTint = when {
+                        isNeon && isDark -> Color(NeonTokens.FILAMENT_ORANGE)
+                        isNeon -> Color(NeonTokens.LIGHT_FILAMENT_ORANGE)
+                        isDark -> Color.White
+                        else -> Color(0xFF141416)
+                    }
+                    val idleTint = when {
+                        isNeon && isDark -> Color(NeonTokens.TEXT_MUTED_ASH)
+                        isNeon -> Color(NeonTokens.LIGHT_TEXT_STONE)
+                        isDark -> Color(0xFFA1A1AA)
+                        else -> Color(0xFF71717A)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .selectable(
+                                selected = selected,
+                                role = Role.Tab,
+                                onClick = {
+                                    if (!selected) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                    onSelect(tab)
+                                }
+                            )
+                            .padding(horizontal = 4.dp),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            if (selected) tab.selectedIcon else tab.unselectedIcon,
-                            contentDescription = tab.displayLabel(),
-                            tint = if (selected) selectedTint else idleTint,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Text(
-                            tab.displayLabel(),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (selected) selectedTint else idleTint,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Icon(
+                                if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                contentDescription = tab.displayLabel(),
+                                tint = if (selected) selectedTint else idleTint,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                tab.displayLabel(),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (selected) selectedTint else idleTint,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }
@@ -1311,14 +1753,18 @@ private fun WorkspaceAppSettingsCard(
     styleTargetModifier: Modifier = Modifier
 ) {
     val isDark = MaterialTheme.colorScheme.background.red < 0.2f
+    val isNeon = visualStyle.isNeon
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow.copy(
             alpha = if (visualStyle == VisualStyle.GLASS) glassOpacity else 1f
         ),
-        border = if (visualStyle == VisualStyle.GLASS) {
-            BorderStroke(1.dp, if (isDark) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.90f))
-        } else null,
+        border = when {
+            isNeon && isDark -> BorderStroke(1.dp, Color.White.copy(alpha = 0.13f))
+            isNeon -> BorderStroke(1.dp, Color(NeonTokens.LIGHT_BORDER_SAND))
+            visualStyle == VisualStyle.GLASS -> BorderStroke(1.dp, if (isDark) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.90f))
+            else -> null
+        },
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 4.dp)
@@ -1336,8 +1782,8 @@ private fun WorkspaceAppSettingsCard(
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(bi("界面风格", "Theme Style"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     val styles = listOf(
-                        VisualStyle.CLASSIC to bi("经典极简", "Classic"),
-                        VisualStyle.GLASS to bi("悬浮玻璃", "Floating Glass")
+                        VisualStyle.CLASSIC to bi("氖气辉光", "Neon Nixie"),
+                        VisualStyle.GLASS to bi("液态玻璃", "Liquid Glass")
                     )
                     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                         styles.forEachIndexed { idx, (style, label) ->
@@ -1346,11 +1792,15 @@ private fun WorkspaceAppSettingsCard(
                                 onClick = { onChangeVisualStyle(style) },
                                 shape = SegmentedButtonDefaults.itemShape(idx, styles.size)
                             ) {
-                                Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
                 }
+            }
+
+            AnimatedVisibility(visible = visualStyle == VisualStyle.CLASSIC) {
+                LiveNeonNixiePreview()
             }
 
             AnimatedVisibility(visible = visualStyle == VisualStyle.GLASS) {
@@ -1377,7 +1827,7 @@ private fun WorkspaceAppSettingsCard(
                             onClick = { onChangeThemeMode(mode) },
                             shape = SegmentedButtonDefaults.itemShape(idx, ThemeMode.entries.size)
                         ) {
-                            Text(mode.displayLabel(), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(mode.displayLabel(), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -1454,6 +1904,7 @@ private fun NetworkControlSheet(
     onCopyFamilyInvite: () -> Unit,
     onInstallEasyTier: () -> Unit,
     onChangeRoutePreference: (RoutePreference) -> Unit,
+    onDirectUplinkChange: (Boolean) -> Unit,
     onRedetect: () -> Unit,
     onEditServer: () -> Unit,
     onDismiss: () -> Unit
@@ -1476,8 +1927,14 @@ private fun NetworkControlSheet(
         ) {
             Text(bi("网络调度与 EasyTier", "Network Scheduling & EasyTier"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
 
+            val activeConnected = connectionState as? ConnectionState.Connected
+            val isEasyTierConnected = activeConnected?.mode == RouteMode.EASYTIER
+            val activeUplink = activeConnected?.easyTierUplink
             val detail = when (connectionState) {
-                is ConnectionState.Connected -> bi("当前路径: ", "Route: ") + "${connectionState.baseUrl} (${connectionState.latencyMs}ms)"
+                is ConnectionState.Connected -> {
+                    val modeName = if (connectionState.mode == RouteMode.LAN) bi("局域网直连", "LAN Direct") else "EasyTier"
+                    bi("当前线路: ", "Route: ") + "$modeName · ${connectionState.baseUrl} (${connectionState.latencyMs}ms)"
+                }
                 is ConnectionState.Probing -> connectionState.message
                 is ConnectionState.Error -> bi("错误: ", "Error: ") + connectionState.message
                 ConnectionState.Disconnected -> bi("尚未建立连接", "Disconnected")
@@ -1496,9 +1953,19 @@ private fun NetworkControlSheet(
                         onClick = { onChangeRoutePreference(pref) },
                         shape = SegmentedButtonDefaults.itemShape(idx, options.size)
                     ) {
-                        Text(label)
+                        Text(label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                     }
                 }
+            }
+
+            if (profile.easyTier.hasUsablePairing()) {
+                EasyTierDirectUplinkToggle(
+                    checked = profile.easyTier.directUplink,
+                    onCheckedChange = onDirectUplinkChange,
+                    isEasyTierConnected = isEasyTierConnected,
+                    activeTransport = activeUplink,
+                    showStatusChip = true
+                )
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1586,6 +2053,17 @@ private fun NetworkControlSheet(
                 }
             }
 
+            val physicalUplinkSummary = when {
+                !profile.easyTier.directUplink -> bi("物理网络：跟随系统或当前代理路由", "Physical network: follows system or VPN route")
+                isEasyTierConnected && activeUplink == EasyTierUplinkTransport.WIFI -> bi("物理网络：已直走 Wi-Fi", "Physical network: direct via Wi-Fi")
+                isEasyTierConnected && activeUplink == EasyTierUplinkTransport.CELLULAR -> bi("物理网络：已直走移动数据", "Physical network: direct via mobile data")
+                else -> bi("物理网络：开关已打开 · 等待 EasyTier 启用后直走", "Physical network: switch on · waiting for EasyTier tunnel")
+            }
+            Text(
+                physicalUplinkSummary,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (isEasyTierConnected && activeUplink != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+            )
             val linkSummary = when {
                 !tunnelRunning -> bi("已休眠", "Idle")
                 tunnelLinkStatus is EasyTierLinkStatus.P2P -> bi("P2P 直连 (${tunnelLinkStatus.protocol}) · no-tun 端口转发", "Direct P2P (${tunnelLinkStatus.protocol}) · no-tun port forwarding")
@@ -1593,7 +2071,7 @@ private fun NetworkControlSheet(
                 else -> bi("运行中 (${tunnelLinkStatus.shortLabel()}) · no-tun 端口转发", "Running (${tunnelLinkStatus.shortLabel()}) · no-tun port forwarding")
             }
             Text(
-                bi("EasyTier 内核状态: $linkSummary", "EasyTier status: $linkSummary"),
+                bi("EasyTier 隧道通道: $linkSummary", "EasyTier tunnel link: $linkSummary"),
                 style = MaterialTheme.typography.labelLarge,
                 color = when {
                     tunnelRunning && tunnelLinkStatus is EasyTierLinkStatus.P2P -> Color(0xFF16A34A)

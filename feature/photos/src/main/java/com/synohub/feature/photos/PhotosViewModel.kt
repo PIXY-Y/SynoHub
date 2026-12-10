@@ -1,12 +1,15 @@
 package com.synohub.feature.photos
 
 import android.content.ContentResolver
+import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.synohub.core.dsm.DsmException
 import com.synohub.core.dsm.TransferManager
+import com.synohub.core.dsm.intVal
+import com.synohub.feature.files.FileRecycleClient
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -32,7 +35,9 @@ enum class PhotosTab(val label: String, val labelEn: String) {
     fun displayLabel(): String = bi(label, labelEn)
 }
 
-internal data class PickedMedia(val name: String, val mime: String, val size: Long, val open: () -> InputStream)
+internal data class PickedMedia(val name: String, val mime: String, val size: Long,
+                                val capturedOn: java.time.YearMonth? = null,
+                                val sourceUri: Uri? = null, val open: () -> InputStream)
 
 data class PhotosUiState(
     val space: PhotoSpace = PhotoSpace.PERSONAL,
@@ -42,23 +47,28 @@ data class PhotosUiState(
     val mediaFilter: TimelineMedia = TimelineMedia.ALL,
     val filters: PhotoFilters = PhotoFilters(),
     val anchor: TimelineDay? = null,
+    val timelineDays: List<TimelineDay> = emptyList(),
     val isAvailable: Boolean = true,
     val isLoading: Boolean = true,
     val isLoadingMore: Boolean = false,
     val hasMore: Boolean = true,
+    val pagingError: String? = null,
     val items: List<PhotoItem> = emptyList(),
     val albums: List<PhotoAlbum> = emptyList(),
     val selectedAlbum: PhotoAlbum? = null,
-    val selectedIds: Set<Long> = emptySet(),
+    val selectedKeys: Set<String> = emptySet(),
     val message: String? = null,
     val error: String? = null
 ) {
-    val isSelectionMode: Boolean get() = selectedIds.isNotEmpty()
+    val isSelectionMode: Boolean get() = selectedKeys.isNotEmpty()
+    val selectedPhotos: List<PhotoItem> get() = items.filter { it.viewerIdentity() in selectedKeys }
+    val selectedIds: Set<Long> get() = selectedPhotos.map(PhotoItem::id).toSet()
 }
 
 class PhotosViewModel(
     internal val repository: PhotosRepository,
-    private val transferManager: TransferManager
+    private val transferManager: TransferManager,
+    private val recycleEnabled: () -> Boolean = { false }
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(PhotosUiState())
@@ -66,8 +76,10 @@ class PhotosViewModel(
     internal val favoriteRevision = MutableStateFlow(0)
 
     private var loadJob: Job? = null
+    private var timelineIndexJob: Job? = null
     private var uploadIndexRefresh: Job? = null
     private var loadGeneration: Long = 0L
+    private var nextPhotoOffset = 0
     private var fileIndexRefresh: Job? = null
 
     init {
@@ -93,7 +105,7 @@ class PhotosViewModel(
                         val state = _uiState.value
                         val stillIndexed = state.items.any { hidden.hides(it) ||
                             it.folder == null && paths.any { p -> p.startsWith(it.space.uploadFolder + "/") } }
-                        if (stillIndexed || state.tab == PhotosTab.FOLDERS || state.tab == PhotosTab.ALBUMS)
+                        if (change.restored || stillIndexed || state.tab == PhotosTab.FOLDERS || state.tab == PhotosTab.ALBUMS)
                             refreshAfterFileChange()
                     }
                 }
@@ -120,9 +132,11 @@ class PhotosViewModel(
         loadGeneration++
         loadJob?.cancel()
         loadJob = null
+        timelineIndexJob?.cancel()
+        timelineIndexJob = null
     }
 
-    fun uploadMedia(resolver: ContentResolver, destination: PhotoSpace, uris: List<Uri>, folder: String = destination.uploadFolder) {
+    fun uploadMedia(resolver: ContentResolver, destination: PhotoSpace, uris: List<Uri>, folder: String? = null) {
         viewModelScope.launch {
             val media = try {
                 withContext(Dispatchers.IO) {
@@ -132,7 +146,14 @@ class PhotosViewModel(
                             if (!row.moveToFirst() || row.isNull(0)) null
                             else row.getString(0) to if (row.isNull(1)) -1L else row.getLong(1)
                         } ?: throw FileNotFoundException(bi("无法读取选中的媒体文件", "Could not read the selected media file"))
-                        PickedMedia(name, resolver.getType(uri) ?: "application/octet-stream", size) {
+                        val mime = resolver.getType(uri) ?: "application/octet-stream"
+                        val capturedOn = if (folder == null) captureMonth(resolver, uri, mime) else null
+                        try {
+                            resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        } catch (_: SecurityException) {
+                            // Providers that return transient grants can still be read by the queue now.
+                        }
+                        PickedMedia(name, mime, size, capturedOn, uri) {
                             resolver.openInputStream(uri) ?: throw FileNotFoundException(name)
                         }
                     }
@@ -148,14 +169,18 @@ class PhotosViewModel(
         }
     }
 
-    internal fun enqueueMedia(destination: PhotoSpace, media: List<PickedMedia>, folder: String = destination.uploadFolder) {
+    internal fun enqueueMedia(destination: PhotoSpace, media: List<PickedMedia>, folder: String? = null) {
+        val now = java.time.YearMonth.now()
         for (item in media) {
-            transferManager.enqueueUpload(folder, item.name, item.mime, item.size,
-                source = com.synohub.core.dsm.OperationSource.PHOTOS, openStream = item.open,
+            val target = manualUploadDestination(destination, folder, item.capturedOn, now)
+            transferManager.enqueueUpload(target, item.name, item.mime, item.size,
+                source = com.synohub.core.dsm.OperationSource.PHOTOS, sourceUri = item.sourceUri, openStream = item.open,
                 onCompleted = { storedName -> onManualUploadConfirmed(destination, storedName) })
         }
         _uiState.value = _uiState.value.copy(
-            message = bi("${media.size} 项已加入传输队列 → $folder", "Queued ${media.size} items → $folder")
+            message = if (folder != null) bi("${media.size} 项已加入传输队列 → $folder", "Queued ${media.size} items → $folder")
+            else bi("${media.size} 项已加入队列，将按年/月传到 ${destination.defaultManualUploadFolder}",
+                "Queued ${media.size} items for ${destination.defaultManualUploadFolder}, grouped by year/month")
         )
     }
 
@@ -203,8 +228,9 @@ class PhotosViewModel(
             space = space,
             filters = PhotoFilters(),
             anchor = null,
+            timelineDays = emptyList(),
             selectedAlbum = null,
-            selectedIds = emptySet(),
+            selectedKeys = emptySet(),
             items = emptyList(),
             albums = emptyList(),
             hasMore = true,
@@ -218,9 +244,9 @@ class PhotosViewModel(
         invalidateLoads()
         _uiState.value = _uiState.value.copy(
             tab = tab,
-            anchor = null, items = emptyList(), albums = emptyList(),
+            anchor = null, timelineDays = emptyList(), items = emptyList(), albums = emptyList(),
             selectedAlbum = null,
-            selectedIds = emptySet(),
+            selectedKeys = emptySet(),
             error = null
         )
         reload()
@@ -228,50 +254,55 @@ class PhotosViewModel(
 
     fun openAlbum(album: PhotoAlbum) {
         invalidateLoads()
-        _uiState.value = _uiState.value.copy(selectedAlbum = album, anchor = null, selectedIds = emptySet(), items = emptyList())
+        _uiState.value = _uiState.value.copy(selectedAlbum = album, anchor = null, selectedKeys = emptySet(), items = emptyList())
         loadTimeline(reset = true)
     }
 
     fun selectMedia(media: TimelineMedia) {
         if (media == _uiState.value.mediaFilter) return
-        _uiState.value = _uiState.value.copy(mediaFilter = media, anchor = null, items = emptyList(), selectedIds = emptySet())
+        _uiState.value = _uiState.value.copy(mediaFilter = media, anchor = null, timelineDays = emptyList(), items = emptyList(), selectedKeys = emptySet())
         reload()
     }
 
     fun jumpTo(day: TimelineDay?) {
-        _uiState.value = _uiState.value.copy(anchor = day, items = emptyList(), selectedIds = emptySet())
+        _uiState.value = _uiState.value.copy(anchor = day, items = emptyList(), selectedKeys = emptySet())
         reload()
     }
 
     fun selectFilters(filters: PhotoFilters) {
-        _uiState.value = _uiState.value.copy(filters = filters, anchor = null, items = emptyList(), selectedIds = emptySet())
+        _uiState.value = _uiState.value.copy(filters = filters, anchor = null, timelineDays = emptyList(), items = emptyList(), selectedKeys = emptySet())
         reload()
     }
 
     fun closeAlbum() {
         invalidateLoads()
-        _uiState.value = _uiState.value.copy(selectedAlbum = null, selectedIds = emptySet(), items = emptyList())
+        _uiState.value = _uiState.value.copy(selectedAlbum = null, selectedKeys = emptySet(), items = emptyList())
         reload()
     }
 
-    fun toggleSelect(id: Long) {
-        val current = _uiState.value.selectedIds
+    fun toggleSelect(item: PhotoItem) {
+        val id = item.viewerIdentity()
+        val current = _uiState.value.selectedKeys
         val next = if (id in current) current - id else current + id
-        _uiState.value = _uiState.value.copy(selectedIds = next)
+        _uiState.value = _uiState.value.copy(selectedKeys = next)
+    }
+
+    internal fun applyDragSelection(ids: Set<String>) {
+        _uiState.value = _uiState.value.copy(selectedKeys = ids)
     }
 
     fun enterSelectionMode() {
         val first = _uiState.value.items.firstOrNull() ?: return
-        _uiState.value = _uiState.value.copy(selectedIds = setOf(first.id))
+        _uiState.value = _uiState.value.copy(selectedKeys = setOf(first.viewerIdentity()))
     }
 
     fun selectAll() {
-        val allIds = _uiState.value.items.map { it.id }.toSet()
-        _uiState.value = _uiState.value.copy(selectedIds = allIds)
+        val allIds = _uiState.value.items.map(PhotoItem::viewerIdentity).toSet()
+        _uiState.value = _uiState.value.copy(selectedKeys = allIds)
     }
 
     fun clearSelection() {
-        _uiState.value = _uiState.value.copy(selectedIds = emptySet())
+        _uiState.value = _uiState.value.copy(selectedKeys = emptySet())
     }
 
     fun ensureAlbumsLoaded() {
@@ -289,7 +320,7 @@ class PhotosViewModel(
         if (trimmed.isEmpty()) return
         val state = _uiState.value
         val selectedItems = if (addSelected) {
-            state.items.filter { it.id in state.selectedIds }
+            state.selectedPhotos
         } else {
             emptyList()
         }
@@ -299,7 +330,7 @@ class PhotosViewModel(
                 val updatedAlbums = runCatching { repository.listAlbums() }.getOrNull()
                 _uiState.value = _uiState.value.copy(
                     albums = updatedAlbums ?: _uiState.value.albums,
-                    selectedIds = if (addSelected) emptySet() else _uiState.value.selectedIds,
+                    selectedKeys = if (addSelected) emptySet() else _uiState.value.selectedKeys,
                     message = if (selectedItems.isNotEmpty()) {
                         bi("已创建相册「$trimmed」并加入 ${selectedItems.size} 项", "Created “$trimmed” and added ${selectedItems.size} items")
                     } else {
@@ -314,14 +345,14 @@ class PhotosViewModel(
 
     fun addSelectedToAlbum(album: PhotoAlbum) {
         val state = _uiState.value
-        val selectedItems = state.items.filter { it.id in state.selectedIds }
+        val selectedItems = state.selectedPhotos
         if (selectedItems.isEmpty()) return
         viewModelScope.launch {
             try {
                 check(album.type == "normal") { bi("条件相册由 NAS 自动收录照片", "The NAS automatically adds items to conditional albums") }
                 repository.addItemsToAlbum(album.id, selectedItems)
                 _uiState.value = _uiState.value.copy(
-                    selectedIds = emptySet(),
+                    selectedKeys = emptySet(),
                     message = bi("已将 ${selectedItems.size} 项加入「${album.name}」", "Added ${selectedItems.size} items to “${album.name}”")
                 )
             } catch (e: Exception) {
@@ -361,7 +392,7 @@ class PhotosViewModel(
     }
 
     fun downloadSelected(baseUrl: String) {
-        val selected = _uiState.value.items.filter { it.id in _uiState.value.selectedIds }
+        val selected = _uiState.value.selectedPhotos
         if (selected.isEmpty()) return
         selected.forEach { item ->
             transferManager.enqueueDownload(
@@ -372,27 +403,75 @@ class PhotosViewModel(
             )
         }
         _uiState.value = _uiState.value.copy(
-            selectedIds = emptySet(),
+            selectedKeys = emptySet(),
             message = bi("已加入传输队列（共 ${selected.size} 项）", "Added ${selected.size} items to transfers")
         )
     }
 
-    fun deleteSelected() {
-        val state = _uiState.value
-        if (state.selectedAlbum != null) return
-        val selected = state.items.filter { it.id in state.selectedIds && it.space == state.space }
-        if (selected.isEmpty()) return
-        viewModelScope.launch {
-            try {
-                repository.deleteItems(state.space, selected)
-                _uiState.value = _uiState.value.copy(
-                    selectedIds = emptySet(),
-                    message = bi("已删除 ${selected.size} 项", "Deleted ${selected.size} items")
-                )
-                reload()
-            } catch (e: Exception) {
-                _uiState.value = _uiState.value.copy(error = e.message ?: bi("删除失败", "Delete failed"))
+    internal fun usesRecycleBin(): Boolean = recycleEnabled()
+
+    internal suspend fun deleteOriginalPhotos(items: List<PhotoItem>) {
+        val selected = items.distinctBy(PhotoItem::viewerIdentity)
+        require(selected.isNotEmpty() && selected.all(PhotoItem::canManageOriginal))
+        val acknowledged = mutableListOf<PhotoItem>()
+        val recycledPaths = mutableSetOf<String>()
+        val recycle = usesRecycleBin()
+        try {
+            if (recycle) {
+                val client = repository.client
+                val owner = checkNotNull(client.sessionManager.gatewayAccountScope())
+                val bin = FileRecycleClient(client, owner, client.activeBaseUrl())
+                bin.verifyReady()
+                val paths = selected.map { it to repository.photoRecyclePath(it) }
+                val result = bin.trash(paths.map { it.second }.distinct()) { moved ->
+                    recycledPaths += moved
+                    acknowledged += paths.filter { it.second in moved }.map { it.first }
+                }
+                check(result.remaining.isEmpty()) {
+                    result.firstError ?: bi("有照片未移入回收站，原文件已保留。", "Some photos were not recycled. Their originals were kept.")
+                }
+            } else {
+                for ((space, group) in selected.groupBy(PhotoItem::space)) {
+                    repository.deleteItems(space, group.map { it.copy(albumId = null) })
+                    acknowledged += group
+                }
             }
+        } finally {
+            if (acknowledged.isNotEmpty()) {
+                val current = _uiState.value
+                val paths = if (recycle) recycledPaths else acknowledged.mapNotNull(PhotoItem::ownFilePath).toSet()
+                val removed = acknowledged.map(PhotoItem::viewerIdentity).toSet()
+                val remaining = current.items.filterNot { it.viewerIdentity() in removed }
+                _uiState.value = current.copy(
+                    items = remaining,
+                    selectedKeys = current.selectedKeys - removed,
+                    removedFilePaths = current.removedFilePaths.changed(paths, restored = false),
+                    message = if (recycle) bi("已移入回收站 ${acknowledged.size} 项", "Moved ${acknowledged.size} items to the recycle bin")
+                        else bi("已删除 ${acknowledged.size} 项", "Deleted ${acknowledged.size} items")
+                )
+                refreshAfterFileChange()
+            }
+        }
+    }
+
+    internal suspend fun finishPhotoTransfer(taskId: Long): Boolean {
+        return try {
+            val task = repository.libraryFinishedTask(taskId)
+            val failed = task.intVal("error")
+            val skipped = task.intVal("skip")
+            val message = when {
+                failed > 0 -> bi("有 $failed 项未处理，请查看目标目录", "$failed items failed. Check the destination.")
+                skipped > 0 -> bi("有 $skipped 项同名，已跳过", "$skipped items with the same name were skipped.")
+                else -> bi("操作完成", "Operation completed")
+            }
+            _uiState.value = _uiState.value.copy(message = message)
+            refreshAfterFileChange()
+            failed == 0 && skipped == 0
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            _uiState.value = _uiState.value.copy(error = e.message ?: bi("照片操作失败", "Photo operation failed"))
+            false
         }
     }
 
@@ -408,6 +487,9 @@ class PhotosViewModel(
         _uiState.value = state.copy(isAvailable = true)
         if (state.tab == PhotosTab.TIMELINE || state.selectedAlbum != null) {
             loadTimeline(reset = true)
+            if (state.tab == PhotosTab.TIMELINE && state.selectedAlbum == null) {
+                refreshTimelineIndex()
+            }
         } else if (state.tab == PhotosTab.ALBUMS) {
             loadAlbums()
         } else {
@@ -415,9 +497,38 @@ class PhotosViewModel(
         }
     }
 
-    fun loadMore() {
+    private fun refreshTimelineIndex() {
+        timelineIndexJob?.cancel()
+        val state = _uiState.value
+        val requestGen = loadGeneration
+        val requestSpace = state.space
+        val requestMedia = state.mediaFilter
+        val requestFilters = state.filters
+        timelineIndexJob = viewModelScope.launch {
+            try {
+                val days = repository.timelineDays(requestSpace, requestMedia, requestFilters)
+                val cur = _uiState.value
+                if (requestGen == loadGeneration &&
+                    cur.space == requestSpace &&
+                    cur.tab == PhotosTab.TIMELINE &&
+                    cur.selectedAlbum == null &&
+                    cur.mediaFilter == requestMedia &&
+                    cur.filters == requestFilters
+                ) {
+                    _uiState.value = cur.copy(timelineDays = days)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Keep loaded-item dates if timeline summary endpoint is temporarily unavailable.
+            }
+        }
+    }
+
+    fun loadMore(retry: Boolean = false) {
         val state = _uiState.value
         if (state.isLoading || state.isLoadingMore || !state.hasMore) return
+        if ((state.pagingError != null) != retry) return
         loadTimeline(reset = false)
     }
 
@@ -443,13 +554,14 @@ class PhotosViewModel(
         val requestSpace = state.space
         val requestTab = state.tab
         val requestAlbumId = state.selectedAlbum?.id
-        val offset = (state.anchor?.offset ?: 0) + (if (reset) 0 else state.items.size)
+        val offset = if (reset) state.anchor?.offset ?: 0 else nextPhotoOffset
+        _uiState.value = state.copy(
+            isLoading = reset,
+            isLoadingMore = !reset,
+            error = if (reset) null else state.error,
+            pagingError = null
+        )
         loadJob = viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(
-                isLoading = reset,
-                isLoadingMore = !reset,
-                error = null
-            )
             try {
                 val page = repository.listItems(
                     space = requestSpace,
@@ -464,13 +576,17 @@ class PhotosViewModel(
                 reconcileIndexedFiles(page)
                 if (!isSameRequestContext(requestGen, requestSpace, requestTab, requestAlbumId)) return@launch
                 val latest = _uiState.value
-                val merged = if (reset) page else latest.items + page
+                val existing = if (reset) emptyList() else latest.items
+                val merged = (existing + page).distinctBy(PhotoItem::viewerIdentity)
+                nextPhotoOffset = offset + page.size
                 _uiState.value = latest.copy(
                     isLoading = false,
                     isLoadingMore = false,
                     items = merged,
-                    hasMore = page.size >= PAGE_SIZE
+                    hasMore = page.size >= PAGE_SIZE && merged.size > existing.size
                 )
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 if (!isSameRequestContext(requestGen, requestSpace, requestTab, requestAlbumId)) {
                     return@launch
@@ -486,7 +602,8 @@ class PhotosViewModel(
                     isLoadingMore = false,
                     items = if (reset) emptyList() else latest.items,
                     hasMore = if (e is DsmException && e.code == 801) false else latest.hasMore,
-                    error = friendlyError
+                    error = if (reset) friendlyError else latest.error,
+                    pagingError = if (reset) null else friendlyError
                 )
             }
         }

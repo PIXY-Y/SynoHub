@@ -30,6 +30,8 @@ android {
 dependencies {
     implementation(project(":core:dsm"))
     implementation(project(":core:network"))
+    implementation(project(":core:player"))
+    implementation("dev.chrisbanes.haze:haze-android:1.1.1")
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.graphics)

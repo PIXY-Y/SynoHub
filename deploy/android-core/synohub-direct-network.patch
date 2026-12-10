@@ -1,0 +1,22 @@
+--- a/easytier/src/easytier-core.rs
++++ b/easytier/src/easytier-core.rs
+@@ -24,7 +24,18 @@
+ 
+ rust_i18n::i18n!("locales", fallback = "en");
+ 
++#[cfg(target_os = "android")]
++mod synohub_android_network;
++
++fn main() -> std::process::ExitCode {
++    #[cfg(target_os = "android")]
++    if !synohub_android_network::initialize() {
++        return std::process::ExitCode::from(78);
++    }
++    run_core()
++}
++
+ #[tokio::main(flavor = "current_thread")]
+-async fn main() -> std::process::ExitCode {
++async fn run_core() -> std::process::ExitCode {
+     core::main().await
+ }

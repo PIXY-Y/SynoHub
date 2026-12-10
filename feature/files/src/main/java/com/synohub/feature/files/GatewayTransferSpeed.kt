@@ -36,26 +36,18 @@ internal fun gatewayDriveName(
     return ""
 }
 
-/** OpenList supplies a byte length and a percentage, not a link-speed measurement. */
-internal class GatewayTransferSpeed(private val clock: () -> Long = System::nanoTime) {
-    private data class Sample(val time: Long, val total: Long, val percent: Double, val rate: Long?)
-    private val samples = mutableMapOf<String, Sample>()
-
-    fun sample(id: String, state: TransferStatus, total: Long?, percent: Double?): Long? {
-        if (state != TransferStatus.RUNNING || total == null || total <= 0 || percent == null || percent !in 0.0..100.0) {
-            samples.remove(id)
-            return null
-        }
-        val now = clock()
-        val prev = samples[id]
-        val elapsed = prev?.let { now - it.time } ?: 0L
-        val consistent = prev != null && prev.total == total && percent >= prev.percent
-        if (consistent && elapsed in 0L..<250_000_000L) return prev?.rate
-        val rate = if (consistent && elapsed in 250_000_000L..15_000_000_000L)
-            (total * ((percent - prev!!.percent) / 100.0) * 1e9 / elapsed).toLong() else null
-        samples[id] = Sample(now, total, percent, rate)
-        return rate
-    }
-
-    fun retain(ids: Set<String>) { samples.keys.retainAll(ids) }
+internal fun cloudTransferReading(
+    direction: TransferDirection,
+    state: TransferStatus,
+    percent: Double?,
+    bytes: Long?,
+    reportedRate: Long?,
+    confirmedUpload: Boolean,
+    phase: String
+): Triple<Double?, Long?, Long?> {
+    // Older direct workers counted bytes read into OpenList, not bytes committed by the provider.
+    if (state != TransferStatus.COMPLETED && direction == TransferDirection.UPLOAD && !confirmedUpload) return Triple(null, null, null)
+    if (state != TransferStatus.RUNNING) return Triple(percent, bytes, null)
+    if (phase == "writing_dsm" || percent != null && percent >= 100.0) return Triple(null, null, null)
+    return Triple(percent, bytes, reportedRate?.takeIf { it > 0L })
 }

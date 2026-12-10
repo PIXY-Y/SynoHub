@@ -13,7 +13,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.synohub.core.dsm.bi
 
@@ -23,6 +26,7 @@ internal object ConnectionNotice {
     fun accept(c: Context) = prefs(c).edit().putInt("revision", 1).commit()
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun FirstConnectionNotice(onAgree: () -> Unit, onExit: () -> Unit) {
     var checked by rememberSaveable { mutableStateOf(false) }
@@ -111,26 +115,26 @@ internal fun FirstConnectionNotice(onAgree: () -> Unit, onExit: () -> Unit) {
                     }
                 }
 
-                Row(
+                FlowRow(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(vertical = 12.dp),
-                    horizontalArrangement = Arrangement.End
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     TextButton(
                         onClick = onExit,
                         modifier = Modifier.testTag("notice-decline")
                     ) {
-                        Text(bi("不同意，退出", "Decline and exit"))
+                        Text(bi("不同意，退出", "Decline and exit"), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                     }
-                    Spacer(Modifier.width(10.dp))
                     Button(
                         onClick = onAgree,
                         enabled = checked,
                         modifier = Modifier.testTag("notice-continue"),
                         shape = RoundedCornerShape(12.dp)
                     ) {
-                        Text(bi("同意并继续", "Agree and continue"))
+                        Text(bi("同意并继续", "Agree and continue"), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }

@@ -39,6 +39,7 @@ dependencies {
     implementation(libs.media3.ui)
     implementation(libs.media3.datasource.okhttp)
     api(libs.okhttp)
+    api("dev.chrisbanes.haze:haze-android:1.1.1")
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

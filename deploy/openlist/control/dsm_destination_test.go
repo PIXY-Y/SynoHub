@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -160,7 +161,15 @@ func verifyRealDownload(t *testing.T, s *control, uid int, cloud string) {
 	var receipts []dsmOutput
 	save := func(o dsmOutput) error { receipts = append(receipts, o); return nil }
 	q := request{Sid: "fixture-auth", Dir: cloud + "/upload", Name: "nested", Destination: "/home/private"}
-	if e := s.runDSMDownload(ctx, uid, q, func(int64, int64) {}, save); e != nil {
+	base := s.upstream.Transport
+	cut := &interruptOpenList{base: base}
+	s.upstream.Transport = cut
+	defer func() { s.upstream.Transport = base }()
+	journal := downloadJournal{dir: filepath.Join(t.TempDir(), "checkpoint"), phase: func(string) {}}
+	if e := s.runDSMDownload(ctx, uid, q, func(int64, int64) {}, save, journal); e == nil || !cut.cut || !hasCloudCheckpoint(journal.dir) {
+		t.Fatalf("expected an interrupted official proxy and retained checkpoint: cut=%v error=%v", cut.cut, e)
+	}
+	if e := s.runDSMDownload(ctx, uid, q, func(int64, int64) {}, save, journal); e != nil || !cut.resumed {
 		t.Fatal(e)
 	}
 	dst := "/home/private/WebDAV/nested"
@@ -180,4 +189,29 @@ func verifyRealDownload(t *testing.T, s *control, uid int, cloud string) {
 		t.Fatal("deleted unrelated files")
 	}
 	t.Log("WebDAV to unmapped DSM folder: nested files + empty folder; exclusive create; deletion preserves unrelated files")
+}
+
+type interruptOpenList struct {
+	base         http.RoundTripper
+	cut, resumed bool
+}
+type shortenedBody struct {
+	io.Reader
+	io.Closer
+}
+
+func (i *interruptOpenList) RoundTrip(r *http.Request) (*http.Response, error) {
+	resp, e := i.base.RoundTrip(r)
+	if e != nil || !strings.HasPrefix(r.URL.Path, "/p/") {
+		return resp, e
+	}
+	if i.cut {
+		if r.Header.Get("Range") == "bytes=1-" && resp.StatusCode == 206 && resp.Header.Get("Content-Range") == "bytes 1-2/3" {
+			i.resumed = true
+		}
+	} else if resp.ContentLength == 3 {
+		i.cut = true
+		resp.Body = shortenedBody{io.LimitReader(resp.Body, 1), resp.Body}
+	}
+	return resp, e
 }

@@ -116,6 +116,7 @@ class ConnectAutoReadWorkspaceTest {
             }
             FirstVisitGuide.dismiss(ctx,FirstVisitGuide.KEY_HOME_DOCK)
             FirstVisitGuide.dismiss(ctx,FirstVisitGuide.KEY_SPOTLIGHT_TOUR_V1)
+            FirstVisitGuide.dismiss(ctx,FirstVisitGuide.KEY_SPOTLIGHT_TOUR_V2)
             ActivityScenario.launch(MainActivity::class.java).use {
                 val workspace = hasContentDescription(bi("工作台","Workspace"))
                 fun visible(m:SemanticsMatcher) = ui.onAllNodes(m).fetchSemanticsNodes().isNotEmpty()

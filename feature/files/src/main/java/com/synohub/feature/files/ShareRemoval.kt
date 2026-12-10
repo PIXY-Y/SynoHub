@@ -12,7 +12,6 @@ import okhttp3.RequestBody
 import okio.BufferedSink
 
 private const val SHARE = "SYNO.Core.Share"
-private const val AUTH = "SYNO.Core.User.PasswordConfirm"
 internal val NasFileItem.isShareRoot get() = isDir && name.isNotEmpty() && name !in setOf(".", "..") && '/' !in name && path == "/"+name
 internal data class ShareRemoval(val name:String,val uuid:String,val volume:String,val base:String,val owner:String,val warnings:List<String>)
 private fun JsonObject.s(k:String)=(get(k) as? JsonPrimitive)?.contentOrNull.orEmpty()
@@ -35,7 +34,7 @@ internal suspend fun DsmClient.prepareShareRemoval(item:NasFileItem):ShareRemova
     require(item.isShareRoot && item.name!="home"){bi("个人 home 是账号目录，不是可删除的共享文件夹。","The personal home is an account alias, not a removable share.")}
     val base=activeBaseUrl();val owner=checkNotNull(sessionManager.gatewayAccountScope())
     val url=base.toHttpUrl()
-    check(url.isHttps || url.host in setOf("127.0.0.1","::1","localhost")){bi("删除共享文件夹需要确认管理员密码，请切换到 DSM HTTPS 或 EasyTier 隧道。","Use DSM HTTPS or the EasyTier tunnel to confirm your administrator password.")}
+    check(url.isHttps || url.host in setOf("127.0.0.1","::1","localhost")){bi("删除共享文件夹需要 DSM HTTPS 或 EasyTier 隧道。","Use DSM HTTPS or the EasyTier tunnel to delete a shared folder.")}
     check(packageInstallAdmin()==true){bi("只有 DSM 管理员可以删除共享文件夹。","Only a DSM administrator can delete a shared folder.")}
     val n=item.name
     val info=get(SHARE,1,"get",mapOf("name" to JsonPrimitive(n).toString(),"additional" to """["is_c2_share","is_tiering_bucket","is_tierfs_share","load_worm_attr"]"""))
@@ -56,14 +55,11 @@ internal suspend fun DsmClient.prepareShareRemoval(item:NasFileItem):ShareRemova
     return ShareRemoval(n,info.s("uuid"),info.s("vol_path"),base,owner,warnings)
 }
 
-internal suspend fun DsmClient.deleteConfirmedShare(item:NasFileItem,plan:ShareRemoval,typed:String,password:String,
+internal suspend fun DsmClient.deleteConfirmedShare(item:NasFileItem,plan:ShareRemoval,
     wait:suspend ()->Unit={delay(400)}) {
-    require(typed==plan.name && item.name==plan.name && password.isNotEmpty()){bi("请完整输入共享名和 DSM 管理员密码。", "Enter the full shared folder name and DSM administrator password.")}
     check(prepareShareRemoval(item)==plan){bi("共享、使用情况或账号已变化；请重新确认。", "The shared folder, its usage, or your account changed. Confirm again.")}
     val sid=checkNotNull(sessionManager.sid.value)
-    // DSM's own shared-folder deletion dialog uses PasswordConfirm v2, not a comparison to a cached login password.
-    val auth=shareActionOnce(plan.base,sid,AUTH,2,"auth",mapOf("password" to JsonPrimitive(password).toString()))
-    check(auth.s("SynoConfirmPWToken").isNotBlank()){bi("DSM 未确认管理员密码。","DSM did not confirm the administrator password.")}
+    confirmShareRemoval(plan.base,plan.owner,sid)
     check(sid==sessionManager.sid.value&&plan.owner==sessionManager.gatewayAccountScope()&&samePackageOrigin(plan.base,activeBaseUrl())){bi("NAS 或账号已变化，请重新确认。", "The NAS or account changed. Confirm again.")}
     shareActionOnce(plan.base,sid,SHARE,1,"delete",shareArgs(plan.name))
     repeat(8){
@@ -76,7 +72,7 @@ internal suspend fun DsmClient.deleteConfirmedShare(item:NasFileItem,plan:ShareR
     error(bi("DSM 已接收删除请求，尚未确认共享消失。请刷新查看，无需重复删除。","DSM accepted deletion; refresh to check completion without resubmitting."))
 }
 
-/** Credentials and the destructive command stay on the already confirmed DSM origin; neither is replayed. */
+/** The destructive command stays on the already confirmed DSM origin and is not replayed. */
 private suspend fun DsmClient.shareActionOnce(base:String,sid:String,api:String,version:Int,method:String,args:Map<String,String>):JsonObject {
     val endpoint=apiRegistry.require(api,version)
     val form=FormBody.Builder().add("api",api).add("version",endpoint.version.toString()).add("method",method)
@@ -89,8 +85,7 @@ private suspend fun DsmClient.shareActionOnce(base:String,sid:String,api:String,
             val out=json.parseToJsonElement(r.body!!.string()).jsonObject
             if(out.s("success")!="true"){
                 val code=(out["error"] as? JsonObject)?.s("code").orEmpty()
-                error(if(api==AUTH)bi("DSM 管理员密码验证未通过（$code）。","DSM administrator password verification failed ($code).")
-                    else bi("DSM 未确认删除（$code）。","DSM did not confirm deletion ($code)."))
+                error(bi("DSM 未确认删除（$code）。","DSM did not confirm deletion ($code)."))
             }
             out["data"] as? JsonObject ?: JsonObject(emptyMap())
         }

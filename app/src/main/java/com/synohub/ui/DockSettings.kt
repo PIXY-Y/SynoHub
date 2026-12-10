@@ -97,17 +97,29 @@ internal fun DockSettingsDialog(initial: DockLayout, onDismiss: () -> Unit, onSa
                                 Spacer(Modifier.width(6.dp))
                                 Text(tab.displayLabel(), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
-                            IconButton(onClick = { draft = draft.move(tab, -1) }, enabled = i > 0) {
-                                Icon(Icons.Outlined.ArrowUpward, bi("上移", "Move up") + " " + tab.displayLabel())
+                            IconButton(
+                                onClick = { draft = draft.move(tab, -1) },
+                                enabled = i > 0,
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(Icons.Outlined.ArrowUpward, bi("上移", "Move up") + " " + tab.displayLabel(), modifier = Modifier.size(18.dp))
                             }
-                            IconButton(onClick = { draft = draft.move(tab, 1) }, enabled = i < draft.tabs.lastIndex) {
-                                Icon(Icons.Outlined.ArrowDownward, bi("下移", "Move down") + " " + tab.displayLabel())
+                            IconButton(
+                                onClick = { draft = draft.move(tab, 1) },
+                                enabled = i < draft.tabs.lastIndex,
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(Icons.Outlined.ArrowDownward, bi("下移", "Move down") + " " + tab.displayLabel(), modifier = Modifier.size(18.dp))
                             }
-                            IconButton(onClick = {
-                                draft = draft.remove(tab)
-                                if (replacing == tab) replacing = null
-                            }, enabled = draft.tabs.size > 1) {
-                                Icon(Icons.Outlined.RemoveCircleOutline, bi("移除", "Remove") + " " + tab.displayLabel())
+                            IconButton(
+                                onClick = {
+                                    draft = draft.remove(tab)
+                                    if (replacing == tab) replacing = null
+                                },
+                                enabled = draft.tabs.size > 1,
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(Icons.Outlined.RemoveCircleOutline, bi("移除", "Remove") + " " + tab.displayLabel(), modifier = Modifier.size(18.dp))
                             }
                         }
                     }

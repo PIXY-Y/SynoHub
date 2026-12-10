@@ -14,7 +14,9 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/url"
+	"os"
 	"path"
+	"strconv"
 )
 
 type destinationError int
@@ -122,7 +124,13 @@ type cloudEntry struct {
 	Size       int64
 }
 
-func (s *control) runDSMDownload(ctx context.Context, uid int, q request, progress func(done, total int64), created func(dsmOutput) error) error {
+type downloadJournal struct {
+	dir   string
+	prior []dsmOutput
+	phase func(string)
+}
+
+func (s *control) runDSMDownload(ctx context.Context, uid int, q request, progress func(done, total int64), created func(dsmOutput) error, journals ...downloadJournal) error {
 	if q.Sid == "" || !validName(q.Name) || !validDSMDir(q.Destination) || !clean(q.Dir) || nasPath(q.Dir) {
 		return fail("传输目录无效")
 	}
@@ -163,6 +171,10 @@ func (s *control) runDSMDownload(ctx context.Context, uid int, q request, progre
 	counter := &sourceCounter{total: root.Size, report: progress}
 	if root.Dir {
 		counter.total = -1
+	}
+	var journal downloadJournal
+	if len(journals) > 0 {
+		journal = journals[0]
 	}
 	progress(0, counter.total)
 	var walk func(string, string, cloudEntry) error
@@ -207,6 +219,25 @@ func (s *control) runDSMDownload(ctx context.Context, uid int, q request, progre
 		if item.Size < 0 {
 			return fail("来源网盘没有报告文件长度")
 		}
+		pOut := path.Join(dst, item.Name)
+		for _, receipt := range journal.prior {
+			if receipt.Path != pOut {
+				continue
+			}
+			e := s.verifyOutput(ctx, q.Sid, pOut, receipt)
+			if errors.Is(e, destinationError(408)) {
+				break
+			}
+			if e != nil {
+				return e
+			}
+			if receipt.Size != item.Size {
+				return fail("来源文件大小已变化，保留原下载文件")
+			}
+			journal.phase("restored_offset")
+			counter.report(counter.done.Add(receipt.Size), counter.total)
+			return nil
+		}
 		local := url.URL{Scheme: "http", Host: "localhost", Path: "/p" + p}
 		values := url.Values{"force": {"true"}, "d": {"true"}}
 		if item.Sign != "" {
@@ -219,20 +250,34 @@ func (s *control) runDSMDownload(ctx context.Context, uid int, q request, progre
 		}
 		// The OpenList socket proxies provider-specific headers. Never follow an external URL with credentials.
 		client := http.Client{Transport: s.upstream.Transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-		r, e := client.Do(req)
-		if e != nil {
-			return fail("网盘读取失败")
-		}
-		defer r.Body.Close()
-		if r.StatusCode != 200 || r.ContentLength >= 0 && r.ContentLength != item.Size {
-			return fail("网盘返回的文件长度或响应不正确")
-		}
 		hash := sha256.New()
-		body := io.TeeReader(io.LimitReader(r.Body, item.Size), io.MultiWriter(hash, counter))
-		if e = s.destUpload(ctx, q.Sid, dst, item.Name, item.Size, body); e != nil {
-			return e
+		checkpoint := ""
+		if journal.dir != "" {
+			checkpoint = cloudCheckpoint(journal.dir, p)
+			f, e := stageCloudDownload(ctx, &client, local.String(), checkpoint, item.Size, counter, journal.phase)
+			if e != nil {
+				return e
+			}
+			journal.phase("writing_dsm")
+			e = s.destUpload(ctx, q.Sid, dst, item.Name, item.Size, io.TeeReader(f, hash))
+			_ = f.Close()
+			if e != nil {
+				return e
+			}
+		} else {
+			r, e := client.Do(req)
+			if e != nil {
+				return fail("网盘读取失败")
+			}
+			defer r.Body.Close()
+			if r.StatusCode != 200 || r.ContentLength >= 0 && r.ContentLength != item.Size {
+				return fail("网盘返回的文件长度或响应不正确")
+			}
+			body := io.TeeReader(io.LimitReader(r.Body, item.Size), io.MultiWriter(hash, counter))
+			if e = s.destUpload(ctx, q.Sid, dst, item.Name, item.Size, body); e != nil {
+				return e
+			}
 		}
-		pOut := path.Join(dst, item.Name)
 		f, e := s.destStat(ctx, q.Sid, pOut)
 		if e != nil {
 			return e
@@ -241,7 +286,13 @@ func (s *control) runDSMDownload(ctx context.Context, uid int, q request, progre
 			return fail("File Station 未确认已下载的文件长度")
 		}
 		if f.Additional.Time.Mtime != nil && *f.Additional.Time.Mtime > 0 {
-			return created(dsmOutput{Path: pOut, Size: item.Size, Mtime: *f.Additional.Time.Mtime, SHA256: hex.EncodeToString(hash.Sum(nil))})
+			if e := created(dsmOutput{Path: pOut, Size: item.Size, Mtime: *f.Additional.Time.Mtime, SHA256: hex.EncodeToString(hash.Sum(nil))}); e != nil {
+				return e
+			}
+		}
+		if checkpoint != "" {
+			_ = os.Remove(checkpoint)
+			_ = os.Remove(checkpoint + ".json")
 		}
 		return nil // Successfully written, but no verifiable identity: never offer deletion for this file.
 	}
@@ -253,6 +304,9 @@ func (s *control) runDSMDownload(ctx context.Context, uid int, q request, progre
 }
 
 func (s *control) destUpload(ctx context.Context, sid, folder, name string, size int64, data io.Reader) error {
+	return s.fileStationUpload(ctx, sid, folder, name, size, data, false, false)
+}
+func (s *control) fileStationUpload(ctx context.Context, sid, folder, name string, size int64, data io.Reader, createParents, overwrite bool) error {
 	var header bytes.Buffer
 	w := multipart.NewWriter(&header)
 	routing := url.Values{"api": {"SYNO.FileStation.Upload"}, "version": {"2"}, "method": {"upload"}, "_sid": {sid}}
@@ -265,8 +319,13 @@ func (s *control) destUpload(ctx context.Context, sid, folder, name string, size
 	if e := w.WriteField("path", folder); e != nil {
 		return e
 	}
-	if e := w.WriteField("create_parents", "false"); e != nil {
+	if e := w.WriteField("create_parents", strconv.FormatBool(createParents)); e != nil {
 		return e
+	}
+	if overwrite {
+		if e := w.WriteField("overwrite", "true"); e != nil {
+			return e
+		}
 	}
 	if _, e := w.CreateFormFile("file", name); e != nil {
 		return e

@@ -2,6 +2,11 @@ package com.synohub.core.network
 
 import okhttp3.OkHttpClient
 import okhttp3.internal.tls.OkHostnameVerifier
+import java.io.IOException
+import java.net.Proxy
+import java.net.ProxySelector
+import java.net.SocketAddress
+import java.net.URI
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -86,6 +91,20 @@ class PinnedSelfSignedTrustManager(
 }
 
 object HttpClientFactory {
+    private val directLoopback = object : ProxySelector() {
+        private fun isLoopback(uri: URI): Boolean = when (uri.host?.lowercase()) {
+            "localhost", "127.0.0.1", "[::1]", "::1" -> true
+            else -> false
+        }
+
+        override fun select(uri: URI): List<Proxy> =
+            if (isLoopback(uri)) listOf(Proxy.NO_PROXY)
+            else getDefault()?.select(uri) ?: listOf(Proxy.NO_PROXY)
+
+        override fun connectFailed(uri: URI, address: SocketAddress, error: IOException) {
+            if (!isLoopback(uri)) getDefault()?.connectFailed(uri, address, error)
+        }
+    }
 
     fun certSha256Hex(cert: X509Certificate): String =
         sha256Hex(cert.encoded)
@@ -104,6 +123,8 @@ object HttpClientFactory {
         readTimeoutMs: Long = 30_000L
     ): OkHttpClient {
         val builder = OkHttpClient.Builder()
+            // An HTTP proxy supplied by an external VPN must not intercept the local EasyTier forward.
+            .proxySelector(directLoopback)
             .connectTimeout(connectTimeoutMs, TimeUnit.MILLISECONDS)
             .readTimeout(readTimeoutMs, TimeUnit.MILLISECONDS)
             .writeTimeout(30_000L, TimeUnit.MILLISECONDS)

@@ -19,6 +19,8 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -26,13 +28,16 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -63,6 +68,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.synohub.core.dsm.bi
@@ -87,6 +93,7 @@ internal data class CoachStep(
     val requiresWorkspaceOpen: Boolean = false
 )
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun CoachMarkOverlay(
     steps: List<CoachStep>,
@@ -233,6 +240,7 @@ internal fun CoachMarkOverlay(
             modifier = Modifier
                 .offset { IntOffset(animOffsetX.roundToInt(), animOffsetY.roundToInt()) }
                 .widthIn(max = maxCardWidthDp)
+                .heightIn(max = (maxHeight * 0.52f).coerceAtLeast(220.dp))
                 .fillMaxWidth()
                 .onSizeChanged {
                     cardWidthPx = it.width
@@ -240,7 +248,9 @@ internal fun CoachMarkOverlay(
                 }
         ) {
             Column(
-                modifier = Modifier.padding(16.dp),
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 AnimatedContent(
@@ -267,6 +277,8 @@ internal fun CoachMarkOverlay(
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                 )
                             }
@@ -274,7 +286,7 @@ internal fun CoachMarkOverlay(
                                 onClick = onSkip,
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
                             ) {
-                                Text(bi("跳过", "Skip"))
+                                Text(bi("跳过", "Skip"), maxLines = 1, softWrap = false)
                             }
                         }
                         Text(
@@ -289,14 +301,14 @@ internal fun CoachMarkOverlay(
                         )
                     }
                 }
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     if (currentIndex > 0) {
                         TextButton(onClick = onPrev) {
-                            Text(bi("上一步", "Previous"))
+                            Text(bi("上一步", "Previous"), maxLines = 1, softWrap = false)
                         }
                         Spacer(Modifier.width(4.dp))
                     }
@@ -304,7 +316,7 @@ internal fun CoachMarkOverlay(
                         onClick = onNext,
                         shape = RoundedCornerShape(12.dp)
                     ) {
-                        Text(if (isLast) bi("完成教学", "Done") else bi("下一步", "Next"))
+                        Text(if (isLast) bi("完成教学", "Done") else bi("下一步", "Next"), maxLines = 1, softWrap = false)
                     }
                 }
             }

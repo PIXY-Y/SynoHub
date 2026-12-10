@@ -10,7 +10,7 @@ class BtRemoveDialogTest {
     @get:Rule val ui = createComposeRule()
 
     @Test fun opensWithKeepFilesAndOnlyDeletesAfterExplicitSelection() {
-        val task=BtTask("123","Example","paused",20,100,0,0,"/films/123","")
+        val task=BtTask("123","Example","completed",100,100,0,0,"/films/123","")
         val choices=mutableListOf<Boolean>()
         ui.setContent { BtRemoveDialog(task, {}, choices::add) }
         ui.onNodeWithTag("bt-keep-files").assertIsSelected()
@@ -19,5 +19,14 @@ class BtRemoveDialogTest {
         ui.onNodeWithTag("bt-delete-files").performClick().assertIsSelected()
         ui.onNodeWithTag("bt-confirm-remove").performClick()
         ui.runOnIdle { assertEquals(listOf(false,true),choices) }
+    }
+
+    @Test fun removingPausedTaskDiscardsItsIncompleteFiles() {
+        val task=BtTask("124","Example","paused",20,100,0,0,"/films/124","")
+        val choices=mutableListOf<Boolean>()
+        ui.setContent { BtRemoveDialog(task, {}, choices::add) }
+        ui.onNodeWithTag("bt-keep-files").assertDoesNotExist()
+        ui.onNodeWithTag("bt-confirm-remove").performClick()
+        ui.runOnIdle { assertEquals(listOf(true),choices) }
     }
 }

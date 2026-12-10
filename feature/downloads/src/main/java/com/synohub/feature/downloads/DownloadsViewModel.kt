@@ -20,9 +20,18 @@ class DownloadsViewModel(
     private val readLock=Mutex()
     init {
         center.bindRemoteControl("synohubbt:$account") { id, action ->
-            require(action=="delete_output")
             repository.worker() // This action can be invoked from Transfers before the BT screen was opened.
-            repository.awaitReceipt(repository.remove(id, true), requireAck=true)
+            val receipt = when (action) {
+                "delete_output" -> repository.remove(id, true)
+                "discard" -> {
+                    val current = repository.tasks().firstOrNull { it.id == id }
+                    check(current == null || current.state != "completed") { bi("任务已完成，请重新查看", "Task has completed; reopen the queue") }
+                    repository.remove(id, true)
+                }
+                "resume" -> repository.control(id, "resume")
+                else -> error("Unsupported BT task action")
+            }
+            repository.awaitReceipt(receipt, requireAck=true)
         }
     }
     override fun onCleared() {
@@ -91,5 +100,6 @@ internal fun publishBtSnapshot(center:OperationTaskCenter,account:String,task:Bt
     center.upsertRemote("synohubbt:$account:${task.id}",OperationSource.BT,task.name,
         btStage(task.state)+(if(task.error.isBlank()) "" else " · "+task.error),task.progress,task.bytes,task.total,status,
         downloadBytesPerSec = task.downRate, uploadBytesPerSec = task.upRate,
-        canDeleteNasOutput = task.state=="completed" || (task.state=="failed" && (task.bytes ?: 0)>0))
+        canDeleteNasOutput = task.state == "completed",
+        canResumeRemote = task.state == "paused", canDiscardRemote = task.state in setOf("failed", "paused"))
 }

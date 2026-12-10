@@ -23,7 +23,8 @@ data class EasyTierConfig(
     val nasPort: Int = 5000,
     val localForwardPort: Int = 15000,
     val ipv4: String = "",
-    val extraForwards: List<PortForwardRule> = emptyList()
+    val extraForwards: List<PortForwardRule> = emptyList(),
+    val directUplink: Boolean = false
 ) {
     fun isConfigured(): Boolean =
         enabled && networkName.isNotBlank() && nasVirtualIp.isNotBlank() && nasPort > 0
@@ -39,6 +40,15 @@ enum class RoutePreference {
 enum class RouteMode {
     LAN,
     EASYTIER
+}
+
+enum class EasyTierUplinkTransport {
+    WIFI, CELLULAR;
+
+    val label: String get() = when (this) {
+        WIFI -> "Wi-Fi"
+        CELLULAR -> networkText("移动数据", "Mobile data")
+    }
 }
 
 sealed interface EasyTierLinkStatus {
@@ -61,7 +71,8 @@ sealed interface ConnectionState {
     data class Connected(
         val mode: RouteMode,
         val baseUrl: String,
-        val latencyMs: Long
+        val latencyMs: Long,
+        val easyTierUplink: EasyTierUplinkTransport? = null
     ) : ConnectionState
     data class Error(val message: String) : ConnectionState
 }

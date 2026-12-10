@@ -8,7 +8,7 @@ TAG = "v4.2.10"
 ASSET = "openlist-linux-musl-amd64.tar.gz"
 ARCHIVE_SHA = "d862094de34f8cca4a57dcee8fb21e4f935fc4fcbd6a561b66ab2e07852e7e82"
 URL = "https://github.com/OpenListTeam/OpenList/releases/download/" + TAG + "/" + ASSET
-NAME = "SynoHubOpenList-4.2.10-7-x86_64.spk"
+NAME = "SynoHubOpenList-4.2.10-9-x86_64.spk"
 spec = importlib.util.spec_from_file_location("shared", ROOT.parent/"synology"/"build_spk.py")
 shared = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(shared)

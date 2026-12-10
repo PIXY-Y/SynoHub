@@ -1,10 +1,21 @@
 package com.synohub.feature.photos
 
+import com.synohub.core.player.GlassHudPill
+import com.synohub.core.player.GlassSelectionHeader
 import com.synohub.core.player.videoCoverPlaceholder
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -25,9 +36,11 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.PlayCircle
+import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,6 +64,7 @@ import com.synohub.core.dsm.*
 import dev.chrisbanes.haze.HazeDefaults
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.haze
 import dev.chrisbanes.haze.hazeChild
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.update
@@ -80,6 +94,7 @@ internal data class PhotoTag(val id: Long, val name: String)
 internal suspend fun PhotosRepository.nativeFavoritePage(space: PhotoSpace, offset: Int, limit: Int): List<PhotoItem> {
     val data = client.get("${space.apiPrefix}.Browse.Item", 7, "list", mapOf(
         "favorite_only" to "true", "offset" to offset.toString(), "limit" to limit.toString(),
+        "sort_by" to "takentime", "sort_direction" to "desc",
         "additional" to """["thumbnail","video_meta","folder"]"""
     ))
     return parsePhotoItems(data, space)
@@ -180,18 +195,27 @@ internal suspend inline fun photoRequest(onError: (String) -> Unit, action: () -
 @Composable
 internal fun PhotoFavoriteBrowser(
     viewModel: PhotosViewModel, space: PhotoSpace, baseUrl: String,
-    imageLoader: ImageLoader, onOpenItem: (List<PhotoItem>, Int) -> Unit
+    imageLoader: ImageLoader, onSelectionChange: (Boolean) -> Unit = {},
+    onOpenItem: (List<PhotoItem>, Int) -> Unit
 ) {
     val revision by viewModel.favoriteRevision.collectAsStateWithLifecycle()
-    key(space, baseUrl, revision) {
-        var items by remember { mutableStateOf(emptyList<PhotoItem>()) }
-        // A grid interval's count, keys, tiles and gestures must all see the same list.
-        val visibleItems = items.filterNot(LocalRemovedPhotoPaths.current::hides)
-        var pageRequest by remember { mutableIntStateOf(0) }
+    var grouping by rememberSaveable { mutableStateOf(FavoriteGrouping.DATE) }
+    key(space, baseUrl) {
+        val pages = remember { LibraryListing(PhotoItem::id) }
+        var loadedRevision by remember { mutableIntStateOf(revision) }
+        val items = pages.rows
+        val removedPaths = LocalRemovedPhotoPaths.current
+        val visibleItems = remember(items, removedPaths) { items.filterNot(removedPaths::hides) }
+        val rows = remember(visibleItems, grouping, AppLocale.isEnglish) { groupedFavoriteRows(visibleItems, grouping) }
+        val orderedItems = remember(rows) { rows.filterIsInstance<FavoriteGridRow.Tile>().map { it.photo } }
+        val orderedIds = remember(orderedItems) { orderedItems.map { it.id } }
         var selection by remember { mutableStateOf(emptySet<Long>()) }
+        LaunchedEffect(selection.isNotEmpty()) { onSelectionChange(selection.isNotEmpty()) }
+        DisposableEffect(Unit) { onDispose { onSelectionChange(false) } }
         var saving by remember { mutableStateOf(false) }
         var removalError by remember { mutableStateOf<String?>(null) }
-        val grid = photoReturnGrid { target -> photoReturnIndex(visibleItems, target) { it } }
+        var batchAction by remember { mutableStateOf<PhotoBatchActionRequest?>(null) }
+        val grid = photoReturnGrid { target -> photoReturnIndex(rows, target) { (it as? FavoriteGridRow.Tile)?.photo } }
         val scope = rememberCoroutineScope()
         fun toggle(id: Long) {
             selection = if (id in selection) selection - id else selection + id
@@ -202,19 +226,25 @@ internal fun PhotoFavoriteBrowser(
             removalError = null
         }
         BackHandler(enabled = selection.isNotEmpty()) { if (!saving) endSelection() }
-        var loading by remember { mutableStateOf(true) }
-        var more by remember { mutableStateOf(false) }
-        var error by remember { mutableStateOf<String?>(null) }
-        LaunchedEffect(pageRequest) {
-            loading = true
-            error = null
-            photoRequest({ error = it }) {
-                val page = viewModel.repository.favoritePage(space, items.size, 60)
-                items = items + page
-                more = page.size == 60
+        LaunchedEffect(revision) {
+            if (loadedRevision != revision) {
+                loadedRevision = revision
+                endSelection()
+                pages.restart()
             }
-            loading = false
         }
+        LaunchedEffect(pages.request) {
+            pages.load { offset -> viewModel.repository.favoritePage(space, offset, 60) }
+        }
+        val loading = pages.loading
+        val error = pages.error
+        val openPaged = LocalPagedPhotoViewer.current
+        val pageSource = rememberPhotoPageSource(
+            PhotoPageView(orderedItems, pages.more, loading || saving, error), pages::requestMore
+        )
+        PrefetchPhotoPage(orderedItems.size, pages.more, loading || saving, error, lastVisible = {
+            grid.layoutInfo.visibleItemsInfo.mapNotNull { (rows.getOrNull(it.index) as? FavoriteGridRow.Tile)?.index }.maxOrNull() ?: -1
+        }) { pages.requestMore() }
         when {
             loading && visibleItems.isEmpty() -> {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -223,7 +253,7 @@ internal fun PhotoFavoriteBrowser(
             }
             error != null && visibleItems.isEmpty() -> {
                 Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                    Text(error!!, color = MaterialTheme.colorScheme.error)
+                    ListStatus(error, false, false) { pages.requestMore(retry = true) }
                 }
             }
             visibleItems.isEmpty() -> {
@@ -246,121 +276,274 @@ internal fun PhotoFavoriteBrowser(
                     }
                 }
             }
-            else -> Box(Modifier.fillMaxSize()) {
-                val favVisualStyle by AppVisualState.style.collectAsStateWithLifecycle()
-                val favBaseBottom = if (favVisualStyle == VisualStyle.GLASS) 108.dp else 2.dp
-                LazyVerticalGrid(
-                    GridCells.Fixed(3),
-                    state = grid,
-                    modifier = Modifier.fillMaxSize().favoriteDragSelection(grid, !saving,
-                        { visibleItems.map { it.id } }, selection) { selection = it; removalError = null },
-                    contentPadding = PaddingValues(start = 2.dp, end = 2.dp, top = 2.dp,
-                        bottom = if (selection.isEmpty()) favBaseBottom else 88.dp),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    itemsIndexed(visibleItems, key = { _, item -> item.id }) { index, item ->
-                        Box(
-                            Modifier
-                                .aspectRatio(1f)
-                                .clip(RoundedCornerShape(3.dp))
-                                .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                                .semantics {
-                                    selected = item.id in selection
-                                    if (!saving) onLongClick(bi("多选", "Select")) { toggle(item.id); true }
-                                }
-                                .clickable(enabled = !saving) {
-                                    if (selection.isEmpty()) onOpenItem(visibleItems, index)
-                                    else toggle(item.id)
-                                }
-                        ) {
-                            AsyncImage(
-                                model = viewModel.thumbnailModel(item, false, baseUrl), error = videoCoverPlaceholder(item.isVideo), fallback = videoCoverPlaceholder(item.isVideo),
-                                imageLoader = imageLoader,
-                                contentDescription = item.filename,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                            if (item.isVideo) {
-                                Surface(
-                                    color = Color.Black.copy(alpha = 0.65f),
-                                    shape = RoundedCornerShape(999.dp),
-                                    modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Icon(Icons.Outlined.PlayCircle, null, tint = Color.White, modifier = Modifier.size(12.dp))
-                                        if (item.durationSec > 0) {
-                                            Spacer(Modifier.width(3.dp))
-                                            Text(DsmFormatters.formatDurationSeconds(item.durationSec), color = Color.White, style = MaterialTheme.typography.labelSmall)
-                                        }
-                                    }
-                                }
-                            }
-                            if (item.id in selection) {
-                                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.26f)))
-                                Icon(Icons.Filled.CheckCircle, null, tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).size(22.dp)
-                                        .background(Color.White, CircleShape))
-                            }
-                        }
-                    }
-                    if (error != null || loading || more) item(key = "favorites-footer", span = { GridItemSpan(maxLineSpan) }) {
-                        Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) {
-                            when {
-                                error != null -> Text(error!!, color = MaterialTheme.colorScheme.error)
-                                loading -> CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
-                                more -> OutlinedButton(enabled = !saving, onClick = { pageRequest++ }) { Text(bi("加载更多", "Load more")) }
+            else -> Column(Modifier.fillMaxSize()) {
+                AnimatedVisibility(visible = selection.isNotEmpty()) {
+                    GlassSelectionHeader(
+                        selectedCount = selection.size,
+                        closeDescription = bi("退出多选", "Exit selection"),
+                        onClose = { if (!saving) endSelection() }
+                    ) {
+                        if (visibleItems.isNotEmpty() && !saving) {
+                            val allSelected = visibleItems.all { it.id in selection }
+                            TextButton(onClick = {
+                                selection = if (allSelected) emptySet() else visibleItems.map { it.id }.toSet()
+                                removalError = null
+                            }) {
+                                Icon(Icons.Outlined.SelectAll, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (allSelected) bi("取消全选", "Clear all") else bi("全选", "Select all"), maxLines = 1, softWrap = false)
                             }
                         }
                     }
                 }
-                if (selection.isNotEmpty()) {
-                    Surface(Modifier.align(Alignment.BottomCenter).fillMaxWidth(), tonalElevation = 4.dp) {
-                        Column(Modifier.padding(horizontal = 8.dp)) {
-                            removalError?.let { reason -> Text(reason,
-                                color = MaterialTheme.colorScheme.error,
-                                style = MaterialTheme.typography.labelMedium) }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(onClick = ::endSelection, enabled = !saving) {
-                                    Icon(Icons.Outlined.Close, bi("退出多选", "Exit selection"))
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FavoriteGrouping.entries.forEach { mode ->
+                        FilterChip(
+                            selected = grouping == mode,
+                            onClick = {
+                                if (grouping != mode) {
+                                    grouping = mode
+                                    grid.requestScrollToItem(0)
                                 }
-                                Text(bi("已选 ${selection.size} 项", "${selection.size} selected"), Modifier.weight(1f))
-                                TextButton(enabled = !saving && !loading, onClick = {
-                                    saving = true
-                                    removalError = null
-                                    val batch = visibleItems.filter { it.id in selection }
-                                    scope.launch {
-                                        try {
-                                            val removed = viewModel.repository.removeFavorites(batch)
-                                            items = items.filterNot { it.id in removed }
-                                            selection = selection - removed
-                                            if (selection.isNotEmpty()) removalError = bi(
-                                                bi("${selection.size} 项未取消，仍保留选中", "${selection.size} items could not be removed from favorites and remain selected"),
-                                                "${selection.size} still selected; tap to retry")
-                                            if (items.isEmpty() && more) {
-                                                loading = true
-                                                pageRequest++
-                                            }
-                                        } catch (e: CancellationException) {
-                                            throw e
-                                        } catch (e: Exception) {
-                                            removalError = bi("未能取消收藏：", "Could not remove favorites: ") +
-                                                (e.localizedMessage ?: bi("群晖未确认更改", "DSM did not confirm the change"))
-                                        } finally { saving = false }
+                            },
+                            label = { Text(mode.label, maxLines = 1, softWrap = false) },
+                            enabled = !saving
+                        )
+                    }
+                }
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    val favVisualStyle by AppVisualState.style.collectAsStateWithLifecycle()
+                    val favBaseBottom = if (favVisualStyle.usesFloatingDock) 108.dp else 2.dp
+                    val (columns, zoom) = rememberPhotoGridDensity()
+                    var lastCols by remember { mutableIntStateOf(columns) }
+                    var showDensityHud by remember { mutableStateOf(false) }
+                    LaunchedEffect(columns) {
+                        if (columns != lastCols) {
+                            lastCols = columns
+                            showDensityHud = true
+                            kotlinx.coroutines.delay(1100)
+                            showDensityHud = false
+                        }
+                    }
+                    val favHaze = remember { HazeState() }
+                    val indexEntries = remember(rows) { buildFavoriteIndexEntries(rows) }
+                    val activeEntryIndex = remember(indexEntries, grid.firstVisibleItemIndex) {
+                        if (indexEntries.isEmpty()) 0
+                        else indexEntries.indexOfLast { (it.gridIndex ?: Int.MAX_VALUE) <= grid.firstVisibleItemIndex }
+                            .coerceAtLeast(0)
+                    }
+                    LazyVerticalGrid(
+                        GridCells.Fixed(columns),
+                        state = grid,
+                        modifier = Modifier.fillMaxSize().haze(state = favHaze).then(zoom).favoriteDragSelection(grid, !saving,
+                            { orderedIds }, selection, itemIndex = { (rows.getOrNull(it) as? FavoriteGridRow.Tile)?.index }) {
+                            selection = it
+                            removalError = null
+                        },
+                        contentPadding = PaddingValues(start = 2.dp, end = 2.dp, top = 2.dp,
+                            bottom = if (selection.isEmpty()) favBaseBottom else 96.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        items(
+                            items = rows,
+                            key = { row -> when (row) {
+                                is FavoriteGridRow.Heading -> row.key
+                                is FavoriteGridRow.Tile -> row.photo.id
+                            } },
+                            span = { row -> GridItemSpan(if (row is FavoriteGridRow.Heading) maxLineSpan else 1) }
+                        ) { row ->
+                            if (row is FavoriteGridRow.Heading) {
+                                Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 6.dp)) {
+                                    Text(row.label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                    row.parent?.let {
+                                        Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
-                                }) {
-                                    Text(if (saving) bi("正在取消…", "Removing…")
-                                        else bi("取消收藏", "Remove favorites"))
+                                }
+                                return@items
+                            }
+                            val (item, index) = row as FavoriteGridRow.Tile
+                            val isSelected = item.id in selection
+                            val tileBg by animateColorAsState(
+                                targetValue = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                                animationSpec = tween(160),
+                                label = "favTileBg"
+                            )
+                            val tileInset by animateDpAsState(
+                                targetValue = if (isSelected) 5.dp else 0.dp,
+                                animationSpec = tween(160),
+                                label = "favTileInset"
+                            )
+                            val tileCorner by animateDpAsState(
+                                targetValue = if (isSelected) 8.dp else 3.dp,
+                                animationSpec = tween(160),
+                                label = "favTileCorner"
+                            )
+                            Box(
+                                Modifier
+                                    .animateItem(
+                                        fadeInSpec = tween(160),
+                                        placementSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+                                        fadeOutSpec = tween(140)
+                                    )
+                                    .aspectRatio(1f)
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(tileBg)
+                                    .semantics {
+                                        selected = isSelected
+                                        if (!saving) onLongClick(bi("多选", "Select")) { toggle(item.id); true }
+                                    }
+                                    .clickable(enabled = !saving) {
+                                        if (selection.isEmpty()) {
+                                            if (openPaged != null) openPaged(pageSource, item) else onOpenItem(orderedItems, index)
+                                        }
+                                        else toggle(item.id)
+                                    }
+                            ) {
+                                AsyncImage(
+                                    model = viewModel.thumbnailModel(item, false, baseUrl), error = videoCoverPlaceholder(item.isVideo), fallback = videoCoverPlaceholder(item.isVideo),
+                                    imageLoader = imageLoader,
+                                    contentDescription = item.filename,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(tileInset.coerceAtLeast(0.dp))
+                                        .clip(RoundedCornerShape(tileCorner.coerceAtLeast(0.dp)))
+                                )
+                                if (item.isVideo) {
+                                    Surface(
+                                        color = Color.Black.copy(alpha = 0.65f),
+                                        shape = RoundedCornerShape(999.dp),
+                                        modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(Icons.Outlined.PlayCircle, null, tint = Color.White, modifier = Modifier.size(12.dp))
+                                            if (item.durationSec > 0) {
+                                                Spacer(Modifier.width(3.dp))
+                                                Text(DsmFormatters.formatDurationSeconds(item.durationSec), color = Color.White, style = MaterialTheme.typography.labelSmall)
+                                            }
+                                        }
+                                    }
+                                }
+                                FavoriteSelectionCheck(isSelected, Modifier.align(Alignment.TopEnd).padding(8.dp))
+                            }
+                        }
+                        if (error != null || loading) item(key = "favorites-footer", span = { GridItemSpan(maxLineSpan) }) {
+                            Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) {
+                                when {
+                                    error != null -> ListStatus(error, false, false) { pages.requestMore(retry = true) }
+                                    loading -> CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
                                 }
                             }
                         }
+                    }
+                    PhotoIndexScrubber(
+                        entries = indexEntries,
+                        activeEntryIndex = activeEntryIndex,
+                        visible = selection.isEmpty() && indexEntries.isNotEmpty() && (indexEntries.size >= 2 || visibleItems.size >= 12),
+                        bottomClearance = favBaseBottom + 6.dp,
+                        onScrubTo = { entry ->
+                            entry.gridIndex?.let { idx ->
+                                scope.launch { grid.scrollToItem(idx) }
+                            }
+                        },
+                        onReleaseOn = { entry ->
+                            if (pages.more && !loading && error == null && entry == indexEntries.lastOrNull()) {
+                                pages.requestMore()
+                            }
+                        }
+                    )
+                    GlassHudPill(
+                        visible = showDensityHud,
+                        text = bi("每行 $columns 张", "$columns per row"),
+                        modifier = Modifier.align(Alignment.TopCenter).padding(top = 10.dp)
+                    )
+                    val chosenFavorites = remember(visibleItems, selection) { visibleItems.filter { it.id in selection } }
+                    val removeFavoriteAction = PhotoBarAction(
+                        icon = Icons.Outlined.FavoriteBorder,
+                        label = if (saving) bi("移除中…", "Removing…") else bi("取消收藏", "Unfavorite"),
+                        enabled = !saving && !loading,
+                        onClick = {
+                            saving = true
+                            removalError = null
+                            val batch = chosenFavorites
+                            scope.launch {
+                                try {
+                                    val removed = viewModel.repository.removeFavorites(batch)
+                                    pages.removeAcknowledged(removed)
+                                    selection = selection - removed
+                                    if (selection.isNotEmpty()) removalError = bi(
+                                        "${selection.size} 项未取消，仍保留选中",
+                                        "${selection.size} items could not be removed from favorites and remain selected"
+                                    )
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    removalError = bi("未能取消收藏：", "Could not remove favorites: ") +
+                                        (e.localizedMessage ?: bi("群晖未确认更改", "DSM did not confirm the change"))
+                                } finally { saving = false }
+                            }
+                        }
+                    )
+                    val favActions = buildList {
+                        add(removeFavoriteAction)
+                        if (!saving) {
+                            addAll(photoOriginalActions(chosenFavorites) { batchAction = it })
+                        }
+                    }
+                    Column(
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        removalError?.let { reason ->
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.errorContainer,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    reason,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                        AdaptivePhotoSelectionBar(
+                            visible = selection.isNotEmpty(),
+                            hazeState = favHaze,
+                            actions = favActions,
+                            maxWidth = 420.dp
+                        )
                     }
                 }
             }
         }
+        PhotoBatchActionDialogs(viewModel, batchAction, { batchAction = null }) { items, action ->
+            if (action == PhotoBatchAction.DELETE) pages.removeAcknowledged(items.map(PhotoItem::id).toSet())
+            endSelection()
+        }
+    }
+}
+
+@Composable
+private fun FavoriteSelectionCheck(visible: Boolean, modifier: Modifier) {
+    AnimatedVisibility(
+        visible = visible,
+        modifier = modifier,
+        enter = fadeIn(tween(140)) + scaleIn(
+            initialScale = 0.6f,
+            animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium)
+        ),
+        exit = fadeOut(tween(110)) + scaleOut(targetScale = 0.6f)
+    ) {
+        Icon(Icons.Filled.CheckCircle, null, tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(22.dp).background(MaterialTheme.colorScheme.surface, CircleShape))
     }
 }
 

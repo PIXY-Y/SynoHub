@@ -18,7 +18,7 @@ class ShareRemovalTest {
         val client:DsmClient
         init{
             val profile=object:ProfileRepository{
-                override val profileFlow=MutableStateFlow<ServerProfile?>(ServerProfile(username="test",password="test"))
+                override val profileFlow=MutableStateFlow<ServerProfile?>(ServerProfile(username="test",password="fixture-profile-password"))
                 override fun load()=profileFlow.value
                 override fun save(profile:ServerProfile){profileFlow.value=profile}
                 override fun clear(){profileFlow.value=null}
@@ -41,7 +41,7 @@ class ShareRemovalTest {
                         success(if(protected)"""{"hard":{"Family":["occupied"]}}""" else "{}")}
                     "SYNO.Core.User.PasswordConfirm" to "auth" -> {
                         assertEquals(true,req.body?.isOneShot());assertEquals("POST",req.method)
-                        assertEquals("\"entered-password\"",p("password"));confirms++
+                        assertEquals("\"fixture-profile-password\"",p("password"));assertEquals("fixture",p("_sid"));confirms++
                         if(unauth)"""{"success":false,"error":{"code":105}}""" else success("""{"SynoConfirmPWToken":"fixture-confirmation"}""")}
                     "SYNO.Core.Share" to "delete"->{assertEquals("""["Family"]""",p("name"));assertEquals(true,req.body?.isOneShot())
                         removes++;if(ambiguous)throw java.io.IOException("lost acknowledgement");deleted=true;success("{}")}
@@ -51,11 +51,11 @@ class ShareRemovalTest {
             }.build()
             client=DsmClient(reg,DsmSessionManager(profile,reg,{origin},{http}),{origin},{http})
         }
-        suspend fun submit(plan:ShareRemoval,typed:String="Family")=client.deleteConfirmedShare(item,plan,typed,"entered-password"){}
+        suspend fun submit(plan:ShareRemoval)=client.deleteConfirmedShare(item,plan){}
     }
-    @Test fun ordinaryShareRequiresTypedNameRealDsmReauthAndSingleExactDelete():Unit=runBlocking{
+    @Test fun ordinaryShareUsesTheSignedInDsmProofAndSingleExactDelete():Unit=runBlocking{
         val f=Fixture();val p=f.client.prepareShareRemoval(f.item)
-        assertTrue(runCatching{f.submit(p,"family")}.isFailure);assertEquals(0,f.confirms);assertEquals(0,f.removes)
+        assertEquals(0,f.confirms);assertEquals(0,f.removes)
         f.submit(p);assertTrue(f.deleted);assertEquals(1,f.confirms);assertEquals(1,f.removes);assertEquals(2,f.validations)
     }
     @Test fun nestedAliasesNonAdminsAndPackageProtectedSharesNeverReachDelete():Unit=runBlocking{

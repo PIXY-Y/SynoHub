@@ -17,4 +17,10 @@ class FavoriteGridSelectionTest {
         assertEquals(setOf(8L), favoriteRange(setOf(1L, 2L, 4L, 8L), ids, 3, 0))
     }
 
+    @Test fun albumDragKeepsIdenticalNumericIdsFromDifferentSpacesSeparate() {
+        val photos = listOf("PERSONAL:7", "SHARED:7", "PERSONAL:8")
+        assertEquals(setOf("PERSONAL:7", "SHARED:7"), favoriteRange(emptySet(), photos, 0, 1))
+        assertEquals(setOf("PERSONAL:7"), favoriteRange(photos.take(2).toSet(), photos, 1, 1))
+    }
+
 }

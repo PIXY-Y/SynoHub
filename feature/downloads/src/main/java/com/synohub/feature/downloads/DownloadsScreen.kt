@@ -75,7 +75,7 @@ fun DownloadsScreen(
 ) {
     val context = LocalContext.current
     val visualStyle by AppVisualState.style.collectAsStateWithLifecycle()
-    val bottomClearance = if (visualStyle == VisualStyle.GLASS) 96.dp else 16.dp
+    val bottomClearance = if (visualStyle.usesFloatingDock) 96.dp else 16.dp
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var adding by rememberSaveable { mutableStateOf(false) }
     var removingId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -338,13 +338,15 @@ fun DownloadsScreen(
 @Composable
 internal fun BtRemoveDialog(task: BtTask, onClose: () -> Unit, onRemove: (Boolean) -> Unit) {
     var files by rememberSaveable(task.id) { mutableStateOf(false) }
+    val unfinished = task.state != "completed"
     AlertDialog(
         onDismissRequest = onClose,
         title = { Text(bi("移除 BT 任务？", "Remove BT task?")) },
         text = {
             Column {
                 Text(task.name)
-                Column(Modifier.selectableGroup()) {
+                if (unfinished) Text(bi("同时清除此任务留下的未完成文件。", "This also removes the task’s incomplete files."))
+                else Column(Modifier.selectableGroup()) {
                     for (delete in listOf(false, true)) {
                         Row(
                             Modifier
@@ -372,8 +374,8 @@ internal fun BtRemoveDialog(task: BtTask, onClose: () -> Unit, onRemove: (Boolea
         },
         dismissButton = { TextButton(onClose) { Text(bi("取消", "Cancel")) } },
         confirmButton = {
-            Button({ onRemove(files) }, modifier = Modifier.testTag("bt-confirm-remove")) {
-                Text(if (files) bi("移除并删除文件", "Remove and delete files") else bi("仅移除任务", "Remove task only"))
+            Button({ onRemove(files || unfinished) }, modifier = Modifier.testTag("bt-confirm-remove")) {
+                Text(if (unfinished) bi("移除任务", "Remove task") else if (files) bi("移除并删除文件", "Remove and delete files") else bi("仅移除任务", "Remove task only"))
             }
         }
     )

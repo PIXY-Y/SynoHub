@@ -31,6 +31,10 @@ type request struct {
 	ID, Page                                          int
 	Values                                            map[string]string
 	Names                                             []string
+	Size, Offset                                      int64
+	SHA256                                            string
+	ChunkSHA256                                       string `json:"chunk_sha256"`
+	Overwrite                                         *bool
 }
 type storage struct {
 	ID             int
@@ -53,6 +57,8 @@ type control struct {
 	directMu             sync.Mutex
 	direct               map[string]*dsmTransfer
 	directSlots          chan struct{}
+	phoneMu              sync.Mutex
+	phoneRunning         map[string]struct{}
 }
 
 var fields = map[string][]string{"Quark": {"cookie"}, "BaiduNetdisk": {"refresh_token"}, "AliyundriveOpen": {"refresh_token"}, "115 Open": {"access_token", "refresh_token"}, "Onedrive": {"refresh_token", "client_id", "client_secret"}, "GoogleDrive": {"refresh_token", "client_id", "client_secret"}, "WebDav": {"address", "username", "password"}}
@@ -144,6 +150,9 @@ func (s *control) initLocal(links string) error {
 	return s.call("admin/storage/create", obj{"driver": "Local", "mount_path": "/NAS", "addition": string(a), "cache_expiration": 0}, nil)
 }
 func (s *control) adminUID(sid string) (int, error) {
+	return s.sessionUID(sid, true)
+}
+func (s *control) sessionUID(sid string, requireAdmin bool) (int, error) {
 	if sid == "" || len(sid) > 1024 {
 		return 0, fail("401")
 	}
@@ -163,7 +172,7 @@ func (s *control) adminUID(sid string) (int, error) {
 	if json.NewDecoder(io.LimitReader(res.Body, 32768)).Decode(&r) != nil || !r.Success {
 		return 0, fail("401")
 	}
-	if !r.Data.Admin || r.Data.UID <= 0 {
+	if (requireAdmin && !r.Data.Admin) || r.Data.UID <= 0 {
 		return 0, fail("403")
 	}
 	return r.Data.UID, nil
@@ -329,9 +338,9 @@ func (s *control) handle(uid int, q request) (any, error) {
 		direct, e := s.directRows(uid)
 		if e != nil { return nil, e }
 		return append(upstream.([]obj), direct...), nil
-	case "delete_output", "cancel", "retry":
+	case "delete_output", "discard", "cancel", "retry":
 		if strings.HasPrefix(q.Task, "dsmx-") { return s.directAction(uid, q) }
-		if q.Action == "delete_output" { return nil, fail("此旧任务没有可核对的下载文件记录") }
+		if q.Action == "delete_output" || q.Action == "discard" { return nil, fail("此旧任务没有可操作的断点或下载记录") }
 		return s.ownedTasks(uid, q)
 	}
 	return nil, fail("不支持此操作")
@@ -385,33 +394,6 @@ func main() {
 	if e = os.Chmod(ctl, 0666); e != nil {
 		panic(e)
 	}
-	http.Serve(l, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		send := func(code int, data any, msg string) {
-			_ = json.NewEncoder(w).Encode(obj{"code": code, "data": data, "message": msg})
-		}
-		var q request
-		if r.Method != "POST" || r.URL.Path != "/control" || json.NewDecoder(http.MaxBytesReader(w, r.Body, 65536)).Decode(&q) != nil {
-			send(400, nil, "请求无效")
-			return
-		}
-		uid, e := s.adminUID(q.Sid)
-		if e != nil {
-			switch e.Error() {
-			case "401":
-				send(401, nil, "DSM 会话已过期")
-			case "403":
-				send(403, nil, "请使用 DSM 管理员账号")
-			default:
-				send(503, nil, e.Error())
-			}
-			return
-		}
-		data, e := s.handle(uid, q)
-		if e != nil {
-			send(400, nil, e.Error())
-			return
-		}
-		send(200, data, "")
-	}))
+	go s.reapAbandonedPhoneUploads()
+	http.Serve(l, http.HandlerFunc(s.serveControl))
 }

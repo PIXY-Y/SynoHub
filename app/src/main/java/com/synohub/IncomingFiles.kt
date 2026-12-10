@@ -8,13 +8,19 @@ import android.os.Process
 import android.provider.OpenableColumns
 import com.synohub.core.dsm.bi
 
-data class IncomingFile(val uri: Uri, val name: String, val mime: String, val size: Long)
+data class IncomingFile(val uri: Uri, val name: String, val mime: String, val size: Long, val persistableRead: Boolean = false)
 data class IncomingFiles(val items: List<IncomingFile>, val isTorrent: Boolean)
 
 internal fun IncomingFiles.uploadToNas(context: Context, transfers: com.synohub.core.dsm.TransferManager, folder: String) {
     val resolver = context.applicationContext.contentResolver
     items.forEach { f ->
+        if (f.persistableRead) try {
+            resolver.takePersistableUriPermission(f.uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        } catch (_: SecurityException) {
+            // A sender may grant only a temporary read despite allowing persistent grants for other items.
+        }
         transfers.enqueueUpload(folder, f.name, f.mime, f.size,
+            sourceUri = f.uri,
             openStream = { resolver.openInputStream(f.uri) ?: error(bi("读取分享文件失败","Could not open shared file")) })
     }
 }
@@ -61,7 +67,8 @@ internal fun readIncomingFiles(context: Context, intent: Intent): IncomingFiles 
         if(seed) require((filename.endsWith(".torrent",true) || torrentMime) && size <= 4L*1024*1024) {
             bi("请选择不超过 4 MiB 的 .torrent 种子", "Choose a .torrent file up to 4 MiB")
         }
-        IncomingFile(uri,if(seed && !filename.endsWith(".torrent",true)) "$filename.torrent" else filename,mime,size)
+        IncomingFile(uri,if(seed && !filename.endsWith(".torrent",true)) "$filename.torrent" else filename,mime,size,
+            persistableRead = !seed && intent.flags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION != 0)
     }
     return IncomingFiles(items,action==Intent.ACTION_VIEW)
 }

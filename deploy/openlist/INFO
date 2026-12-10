@@ -1,5 +1,5 @@
 package="SynoHubOpenList"
-version="4.2.10-7"
+version="4.2.10-9"
 displayname="SynoHub Drive"
 dsmuidir="ui"
 arch="x86_64"

@@ -25,6 +25,7 @@ enum class PhotoSpace(val apiPrefix: String, private val zh: String, private val
     SHARED("SYNO.FotoTeam", "共享空间", "Shared Space", "/photo");
 
     val label: String get() = bi(zh, en)
+    val defaultManualUploadFolder: String get() = "$uploadFolder/PhotoLibrary"
 }
 
 internal fun parsePhotoItems(data: JsonObject, space: PhotoSpace, albumId: Long? = null): List<PhotoItem> =
@@ -208,12 +209,13 @@ class PhotosRepository(
         require(items.all { it.space == space && it.albumId == null }) { bi("请从原始空间管理照片；相册仅支持移出项目", "Manage original photos in their source space. Inside an album, you can only remove them from the album.") }
         val idsJson = items.joinToString(",", prefix = "[", postfix = "]") { it.id.toString() }
         val bgApi = "${space.apiPrefix}.BackgroundTask.File"
-        val result = if (client.isApiAvailable(bgApi)) {
+        val background = client.isApiAvailable(bgApi)
+        val result = if (background) {
             client.post(
                 api = bgApi,
                 preferredVersion = 1,
                 method = "delete",
-                params = mapOf("item_id" to idsJson)
+                params = mapOf("item_id" to idsJson, "folder_id" to "[]")
             )
         } else {
             client.post(
@@ -224,6 +226,17 @@ class PhotosRepository(
             )
         }
         check(result.arr("error_list").isNullOrEmpty()) { bi("群晖未接受所有删除项，请刷新核对", "The NAS did not accept all items for deletion. Refresh to check.") }
+        if (background) {
+            val task = checkNotNull(result.obj("task_info")) { bi("群晖未返回照片删除任务", "The NAS did not return a photo deletion task") }
+            val finished = if (task.str("status") == "done") task else {
+                val id = task.longVal("id")
+                check(id > 0) { bi("群晖未返回任务编号", "The NAS did not return a task ID") }
+                libraryFinishedTask(id)
+            }
+            check(finished.intVal("error") == 0 && finished.intVal("skip") == 0) {
+                bi("部分照片未删除，请刷新后核对剩余项目", "Some photos were not deleted. Refresh to check the remaining items.")
+            }
+        }
     }
 
     fun thumbnailUrl(space: PhotoSpace, unitId: Long, cacheKey: String, size: String, baseUrl: String,

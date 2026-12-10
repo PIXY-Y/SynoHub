@@ -104,6 +104,11 @@ class IncomingFilesTest {
         val http=OkHttpClient.Builder().addInterceptor { chain ->
             val r=chain.request()
             check(r.url.host=="share-upload.invalid")
+            if (r.url.encodedPath.endsWith("/cloud.cgi")) {
+                // This fixture represents a NAS with no SynoHub upload-capable package.
+                return@addInterceptor Response.Builder().request(r).protocol(Protocol.HTTP_1_1)
+                    .code(404).message("Not found").body("".toResponseBody()).build()
+            }
             val data=if(r.url.encodedPath.endsWith("auth.cgi")) """{"sid":"fixture"}""" else {
                 val wire=Buffer().also { r.body!!.writeTo(it) }.readUtf8()
                 val file=listOf("a.bin","b.bin").single { wire.contains("filename=\"$it\"") }

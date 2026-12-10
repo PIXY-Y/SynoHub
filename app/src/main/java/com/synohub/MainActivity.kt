@@ -116,15 +116,16 @@ class MainActivity : ComponentActivity() {
                 ThemeMode.LIGHT -> false
                 ThemeMode.DARK -> true
             }
-            LaunchedEffect(useDarkTheme) {
-                val barStyle = if (useDarkTheme) {
+            val effectiveDarkTheme = useDarkTheme
+            LaunchedEffect(effectiveDarkTheme) {
+                val barStyle = if (effectiveDarkTheme) {
                     SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
                 } else {
                     SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
                 }
                 enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
             }
-            SynoHubTheme(darkTheme = useDarkTheme, visualStyle = visualStyle, glassOpacity = glassOpacity) {
+            SynoHubTheme(darkTheme = effectiveDarkTheme, visualStyle = visualStyle, glassOpacity = glassOpacity) {
                 var noticeAccepted by remember { mutableStateOf(ConnectionNotice.accepted(this@MainActivity)) }
                 if (!noticeAccepted) {
                     FirstConnectionNotice(onAgree = {
@@ -140,6 +141,9 @@ class MainActivity : ComponentActivity() {
                 val savedProfile by container.profileStore.profileFlow.collectAsStateWithLifecycle()
                 val accounts by container.profileStore.accounts.collectAsStateWithLifecycle()
                 val sid by container.sessionManager.sid.collectAsStateWithLifecycle()
+                LaunchedEffect(sid, savedProfile?.storageNamespace()) {
+                    if (sid != null) container.transferManager.restorePendingTransfers()
+                }
 
                 var forceEditConfig by remember { mutableStateOf(false) }
                 var loginDraft by remember { mutableStateOf<ServerProfile?>(null) }
@@ -162,9 +166,9 @@ class MainActivity : ComponentActivity() {
                     // Stop old UI/transfer work before changing the authenticated client and tunnel.
                     sessionGeneration++
                     viewModelStore.clear()
-                    container.transferManager.clearAll()
                     val http = container.currentHttpClient()
                     withContext(Dispatchers.IO) { http.dispatcher.cancelAll() }
+                    container.transferManager.clearAll()
                     container.sessionManager.logout()
                     container.router.disconnect()
                     closeSessionConnections(http)
@@ -453,7 +457,19 @@ class MainActivity : ComponentActivity() {
                                 },
                                 onChangeRoutePreference = { pref ->
                                     scope.launch {
-                                        val updated = activeProfile.copy(routePreference = pref)
+                                        val current = container.profileStore.load()
+                                            ?.takeIf { it.loginKey() == activeProfile.loginKey() } ?: return@launch
+                                        val updated = current.copy(routePreference = pref)
+                                        container.profileStore.save(updated)
+                                        container.router.configure(updated.toNetworkConfig())
+                                        container.router.refreshRoute()
+                                    }
+                                },
+                                onDirectUplinkChange = { direct ->
+                                    scope.launch {
+                                        val current = container.profileStore.load()
+                                            ?.takeIf { it.loginKey() == activeProfile.loginKey() } ?: return@launch
+                                        val updated = current.copy(easyTier = current.easyTier.copy(directUplink = direct))
                                         container.profileStore.save(updated)
                                         container.router.configure(updated.toNetworkConfig())
                                         container.router.refreshRoute()
@@ -490,7 +506,8 @@ class MainActivity : ComponentActivity() {
                                 scope.launch { connectAndLogin(profile, otp, rememberDevice) }
                             },
                             onDismissOtp = { requireOtp = false },
-                            onSavedAccounts = if (accounts.isEmpty()) null else ({ loginPicker = true })
+                            onSavedAccounts = if (accounts.isEmpty()) null else ({ loginPicker = true }),
+                            savedTotpProvider = { p -> container.totpStore.load(p.storageNamespace()) }
                         ) }
                     }
                 }

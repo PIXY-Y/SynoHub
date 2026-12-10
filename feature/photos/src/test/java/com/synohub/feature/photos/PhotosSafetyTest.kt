@@ -153,10 +153,10 @@ class PhotosSafetyTest {
             }
             server.start()
             withPhotosVm(server) { vm, _ ->
-                val photo = PickedMedia("fixture.jpg", "image/jpeg", 1) { byteArrayOf(7).inputStream() }
+                val photo = PickedMedia("fixture.jpg", "image/jpeg", 1, java.time.YearMonth.of(2025, 2)) { byteArrayOf(7).inputStream() }
 
                 // Shared is the captured picker destination, even though the VM currently shows Personal.
-                for ((space, folder) in listOf(PhotoSpace.SHARED to "/photo", PhotoSpace.PERSONAL to "/home/Photos")) {
+                for ((space, folder) in listOf(PhotoSpace.SHARED to "/photo/PhotoLibrary/2025/02", PhotoSpace.PERSONAL to "/home/Photos/PhotoLibrary/2025/02")) {
                     vm.enqueueMedia(space, listOf(photo))
                     val body = checkNotNull(uploads.poll(5, TimeUnit.SECONDS))
                     fun field(name: String) = body.substringAfter("name=\"$name\"")

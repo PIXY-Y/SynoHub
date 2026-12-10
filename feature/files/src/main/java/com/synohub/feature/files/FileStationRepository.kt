@@ -15,6 +15,7 @@ import com.synohub.core.dsm.longVal
 import com.synohub.core.dsm.obj
 import com.synohub.core.dsm.str
 import com.synohub.core.dsm.DsmException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -22,10 +23,23 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import java.io.File
 import java.io.InputStream
+
+data class PlannedFolderFile(
+    val item: NasFileItem,
+    val relativeSubfolder: String
+)
+
+data class FolderDownloadPlan(
+    val files: List<PlannedFolderFile>,
+    val emptyFolders: List<String> = emptyList(),
+    val skippedFolders: Int = 0
+)
 
 enum class FileCategory {
     FOLDER,
@@ -108,6 +122,59 @@ class FileStationRepository(
             .sortedWith(compareByDescending<NasFileItem> { it.isDir }.thenBy { it.name.lowercase() })
     }
 
+    suspend fun collectFilesForDownload(
+        selectedItems: List<NasFileItem>,
+        maxDepth: Int = 32,
+        maxFiles: Int = 5000
+    ): FolderDownloadPlan {
+        val files = mutableListOf<PlannedFolderFile>()
+        val emptyFolders = mutableListOf<String>()
+        var skippedFolders = 0
+        val visited = HashSet<String>()
+        val queue = ArrayDeque<Triple<String, String, Int>>()
+
+        for (item in selectedItems) {
+            if (item.isDir) {
+                if (visited.add(item.path)) {
+                    queue.addLast(Triple(item.path, item.name, 0))
+                }
+            } else if (files.size < maxFiles) {
+                files.add(PlannedFolderFile(item, ""))
+            }
+        }
+
+        while (queue.isNotEmpty() && files.size < maxFiles) {
+            currentCoroutineContext().ensureActive()
+            val (nasDir, relSubfolder, depth) = queue.removeFirst()
+            val children = try {
+                listFolder(nasDir)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                skippedFolders++
+                continue
+            }
+            if (children.isEmpty()) {
+                emptyFolders.add(relSubfolder)
+                continue
+            }
+            for (child in children) {
+                if (child.isDir) {
+                    if (depth + 1 <= maxDepth && visited.add(child.path)) {
+                        val childRel = if (relSubfolder.isEmpty()) child.name else "$relSubfolder/${child.name}"
+                        queue.addLast(Triple(child.path, childRel, depth + 1))
+                    } else if (depth + 1 > maxDepth) {
+                        skippedFolders++
+                    }
+                } else if (files.size < maxFiles) {
+                    files.add(PlannedFolderFile(child, relSubfolder))
+                }
+            }
+        }
+
+        return FolderDownloadPlan(files = files, emptyFolders = emptyFolders, skippedFolders = skippedFolders)
+    }
+
     // DSM Search.list can finish with an empty result for a file that List.list
     // already returns. For filename search, walk the same directories as Files.
     suspend fun search(folderPath: String, pattern: String,
@@ -180,8 +247,8 @@ class FileStationRepository(
             preferredVersion = 2,
             method = "create",
             params = mapOf(
-                "folder_path" to parentPath,
-                "name" to name
+                "folder_path" to JsonArray(listOf(JsonPrimitive(parentPath))).toString(),
+                "name" to JsonArray(listOf(JsonPrimitive(name))).toString()
             )
         )
     }

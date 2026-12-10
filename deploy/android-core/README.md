@@ -8,6 +8,8 @@ SynoHub uses two Android NDK builds of the EasyTier 2.6.4 CLI, for `arm64-v8a` a
 
 The Rust `tun` and `magic-dns` compile-time features are required by upstream v2.6.4’s Android types; SynoHub still explicitly sets `no_tun = true` at runtime. No root privileges or changes to Android’s sandbox or seccomp policy are required.
 
+The recipe applies the included SynoHub Android network patch. If the user enables direct EasyTier routing, the Android launcher passes the selected OS network handle to this native child. It requests binding before creating the runtime or opening any sockets, without changing the main App's network. The normal system route is used when the option is off; when Android denies a requested binding, the child reports the rejection and exits without silently using another route.
+
 ## Build and inspect
 
 Use Rust 1.95.0, Android NDK r28c, `protoc` 28.3 and the matching source tarball supplied alongside the SynoHub installers. On Linux:

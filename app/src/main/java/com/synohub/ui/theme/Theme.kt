@@ -45,12 +45,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.synohub.core.dsm.AppLanguage
 import com.synohub.core.dsm.AppVisualState
+import com.synohub.core.dsm.NeonTokens
 import com.synohub.core.dsm.VisualStyle
 import com.synohub.core.dsm.bi
 import dev.chrisbanes.haze.HazeDefaults
@@ -75,56 +78,64 @@ enum class ThemeMode(val label: String) {
     }
 }
 
-private val LightColors = lightColorScheme(
-    primary = Color(0xFF141414),
-    onPrimary = Color.White,
-    primaryContainer = Color(0xFFEAEAEA),
-    onPrimaryContainer = Color(0xFF141414),
-    secondary = Color(0xFF404040),
-    onSecondary = Color.White,
-    secondaryContainer = Color(0xFFEFEFEF),
-    onSecondaryContainer = Color(0xFF141414),
-    tertiary = Color(0xFF666666),
-    tertiaryContainer = Color(0xFFF3F3F3),
-    background = Color(0xFFFAFAFA),
-    onBackground = Color(0xFF111111),
-    surface = Color(0xFFFFFFFF),
-    onSurface = Color(0xFF111111),
-    surfaceVariant = Color(0xFFF2F2F2),
-    onSurfaceVariant = Color(0xFF666666),
-    surfaceContainerLowest = Color(0xFFFFFFFF),
-    surfaceContainerLow = Color(0xFFF4F4F4),
-    surfaceContainer = Color(0xFFEEEEEE),
-    surfaceContainerHigh = Color(0xFFE7E7E7),
-    surfaceContainerHighest = Color(0xFFDFDFDF),
-    outline = Color(0xFFCCCCCC),
-    outlineVariant = Color(0xFFE5E5E5)
+private val NeonNixieDarkColors = darkColorScheme(
+    primary = Color(NeonTokens.FILAMENT_ORANGE),
+    onPrimary = Color(0xFF120804),
+    primaryContainer = Color(NeonTokens.FILAMENT_CONTAINER),
+    onPrimaryContainer = Color(NeonTokens.FILAMENT_SOFT),
+    secondary = Color(NeonTokens.FILAMENT_AMBER),
+    onSecondary = Color(0xFF120804),
+    secondaryContainer = Color(0xFF1F1611),
+    onSecondaryContainer = Color(0xFFE6D9D0),
+    tertiary = Color(0xFFB8A99F),
+    tertiaryContainer = Color(0xFF1A1512),
+    background = Color(NeonTokens.BG_OBSIDIAN),
+    onBackground = Color(NeonTokens.TEXT_WARM_WHITE),
+    surface = Color(NeonTokens.SURFACE_SMOKED),
+    onSurface = Color(NeonTokens.TEXT_WARM_WHITE),
+    surfaceVariant = Color(NeonTokens.CARD_SMOKED_ELEVATED),
+    onSurfaceVariant = Color(NeonTokens.TEXT_MUTED_ASH),
+    surfaceContainerLowest = Color(0xFF090807),
+    surfaceContainerLow = Color(NeonTokens.CARD_SMOKED),
+    surfaceContainer = Color(NeonTokens.CARD_SMOKED_ELEVATED),
+    surfaceContainerHigh = Color(NeonTokens.CARD_SMOKED_HIGH),
+    surfaceContainerHighest = Color(NeonTokens.CARD_SMOKED_HIGHEST),
+    outline = Color(NeonTokens.BORDER_WARM),
+    outlineVariant = Color(NeonTokens.BORDER_HAIRLINE),
+    error = Color(0xFFFF4D3D),
+    onError = Color(0xFF160403),
+    errorContainer = Color(0xFF36100C),
+    onErrorContainer = Color(0xFFFFB4AB)
 )
 
-private val DarkColors = darkColorScheme(
-    primary = Color(0xFFF5F5F5),
-    onPrimary = Color(0xFF111111),
-    primaryContainer = Color(0xFF2B2B2B),
-    onPrimaryContainer = Color(0xFFF5F5F5),
-    secondary = Color(0xFFB3B3B3),
-    onSecondary = Color(0xFF111111),
-    secondaryContainer = Color(0xFF262626),
-    onSecondaryContainer = Color(0xFFEAEAEA),
-    tertiary = Color(0xFF999999),
-    tertiaryContainer = Color(0xFF202020),
-    background = Color(0xFF0E0E0E),
-    onBackground = Color(0xFFF5F5F5),
-    surface = Color(0xFF151515),
-    onSurface = Color(0xFFF5F5F5),
-    surfaceVariant = Color(0xFF222222),
-    onSurfaceVariant = Color(0xFF9E9E9E),
-    surfaceContainerLowest = Color(0xFF0A0A0A),
-    surfaceContainerLow = Color(0xFF1B1B1B),
-    surfaceContainer = Color(0xFF222222),
-    surfaceContainerHigh = Color(0xFF2A2A2A),
-    surfaceContainerHighest = Color(0xFF333333),
-    outline = Color(0xFF424242),
-    outlineVariant = Color(0xFF2C2C2C)
+private val NeonNixieLightColors = lightColorScheme(
+    primary = Color(NeonTokens.LIGHT_FILAMENT_ORANGE),
+    onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(NeonTokens.LIGHT_FILAMENT_CONTAINER),
+    onPrimaryContainer = Color(0xFFD93F00),
+    secondary = Color(NeonTokens.LIGHT_FILAMENT_AMBER),
+    onSecondary = Color(0xFFFFFFFF),
+    secondaryContainer = Color(0xFFF2F3F6),
+    onSecondaryContainer = Color(0xFF1E2026),
+    tertiary = Color(0xFF6B7280),
+    tertiaryContainer = Color(0xFFEDF0F4),
+    background = Color(NeonTokens.LIGHT_BG_CERAMIC),
+    onBackground = Color(NeonTokens.LIGHT_TEXT_ESPRESSO),
+    surface = Color(NeonTokens.LIGHT_SURFACE_IVORY),
+    onSurface = Color(NeonTokens.LIGHT_TEXT_ESPRESSO),
+    surfaceVariant = Color(NeonTokens.LIGHT_CARD_ELEVATED),
+    onSurfaceVariant = Color(NeonTokens.LIGHT_TEXT_STONE),
+    surfaceContainerLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(NeonTokens.LIGHT_CARD_IVORY),
+    surfaceContainer = Color(NeonTokens.LIGHT_CARD_ELEVATED),
+    surfaceContainerHigh = Color(NeonTokens.LIGHT_CARD_HIGH),
+    surfaceContainerHighest = Color(NeonTokens.LIGHT_CARD_HIGHEST),
+    outline = Color(NeonTokens.LIGHT_BORDER_SAND),
+    outlineVariant = Color(NeonTokens.LIGHT_BORDER_HAIRLINE),
+    error = Color(0xFFC93B2B),
+    onError = Color(0xFFFFFFFF),
+    errorContainer = Color(0xFFFCE2DE),
+    onErrorContainer = Color(0xFF5E160E)
 )
 
 private fun glassLightColors(opacity: Float) = lightColorScheme(
@@ -189,14 +200,15 @@ fun SynoHubTheme(
 ) {
     val clampedOpacity = AppVisualState.clampOpacity(glassOpacity)
     val colors = when {
+        visualStyle.isNeon && darkTheme -> NeonNixieDarkColors
+        visualStyle.isNeon -> NeonNixieLightColors
         visualStyle == VisualStyle.GLASS && darkTheme -> glassDarkColors(clampedOpacity)
         visualStyle == VisualStyle.GLASS -> glassLightColors(clampedOpacity)
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
             val context = LocalContext.current
             if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
-        darkTheme -> DarkColors
-        else -> LightColors
+        else -> NeonNixieDarkColors
     }
 
     CompositionLocalProvider(
@@ -377,6 +389,86 @@ internal fun LiveGlassOpacityPreview(
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
             )
+        }
+    }
+}
+
+@Composable
+internal fun LiveNeonNixiePreview(modifier: Modifier = Modifier) {
+    val isDark = MaterialTheme.colorScheme.background.red < 0.2f
+    val orange = Color(if (isDark) NeonTokens.FILAMENT_ORANGE else NeonTokens.LIGHT_FILAMENT_ORANGE)
+    val amber = Color(if (isDark) NeonTokens.FILAMENT_AMBER else NeonTokens.LIGHT_FILAMENT_AMBER)
+    val bgColor = Color(if (isDark) NeonTokens.BG_OBSIDIAN else NeonTokens.LIGHT_SURFACE_IVORY)
+    val circleBg = Color(if (isDark) NeonTokens.CARD_SMOKED else NeonTokens.LIGHT_CARD_IVORY)
+    val titleColor = Color(if (isDark) NeonTokens.TEXT_WARM_WHITE else NeonTokens.LIGHT_TEXT_ESPRESSO)
+    val subColor = Color(if (isDark) NeonTokens.TEXT_MUTED_ASH else NeonTokens.LIGHT_TEXT_STONE)
+    val rimColor = if (isDark) Color.White.copy(alpha = 0.14f) else Color(NeonTokens.LIGHT_BORDER_SAND)
+    val shape = RoundedCornerShape(14.dp)
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(74.dp)
+            .clip(shape)
+            .background(bgColor)
+            .border(1.dp, rimColor, shape)
+            .drawBehind {
+                drawLine(
+                    color = orange.copy(alpha = if (isDark) 0.42f else 0.30f),
+                    start = Offset(size.width * 0.20f, 1.5f),
+                    end = Offset(size.width * 0.80f, 1.5f),
+                    strokeWidth = 2f
+                )
+            }
+            .padding(horizontal = 14.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxSize(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(
+                    Modifier
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .background(circleBg)
+                        .border(2.dp, orange, CircleShape)
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = if (isDark) bi("氖气单色辉光 · 暗夜", "Neon Nixie · Dark") else bi("氖气单色辉光 · 白昼", "Neon Nixie · Light"),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = titleColor
+                    )
+                    Text(
+                        text = if (isDark) bi("黑曜石深色画布 · 单色灯丝高光", "Obsidian smoked glass · single-hue glow")
+                        else bi("冷白钛金画布 · 高亮氖橙灯丝", "Alabaster titanium · signal Nixie glow"),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = subColor
+                    )
+                }
+            }
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = orange.copy(alpha = if (isDark) 0.14f else 0.10f),
+                border = BorderStroke(1.dp, orange.copy(alpha = 0.45f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Box(Modifier.size(6.dp).clip(CircleShape).background(amber))
+                    Text(
+                        text = if (isDark) "NIXIE DARK" else "NIXIE LIGHT",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = amber
+                    )
+                }
+            }
         }
     }
 }

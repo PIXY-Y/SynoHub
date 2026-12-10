@@ -18,7 +18,10 @@ def main():
                      "build-maplibre.sh", "cargo-vendored.toml", "make-kit.py"]:
             z.write(HERE / name, name)
         recipe = HERE.parent / "android-core/build.sh"
-        z.write(recipe if recipe.is_file() else HERE / "build-easytier.sh", "build-easytier.sh")
+        recipe = recipe if recipe.is_file() else HERE / "build-easytier.sh"
+        z.write(recipe, "build-easytier.sh")
+        for name in ("synohub-direct-network.patch", "synohub_android_network.rs"):
+            z.write(recipe.with_name(name), name)
         for name, h in manifest.items():
             file = args.source_dir / name
             with file.open("rb") as f:

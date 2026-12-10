@@ -20,19 +20,62 @@ class FavoriteGridGestureTest {
     private var picked by mutableStateOf(emptySet<Long>())
     private var opened = emptyList<Long>()
     private lateinit var grid: LazyGridState
+    private var renderedColumns = 0
 
-    private fun display() = rule.setContent {
+    private fun display(withHeading: Boolean = false) = rule.setContent {
         grid = rememberLazyGridState()
-        LazyVerticalGrid(GridCells.Fixed(3), state = grid,
+        val (columns, zoom) = rememberPhotoGridDensity()
+        SideEffect { renderedColumns = columns }
+        LazyVerticalGrid(GridCells.Fixed(columns), state = grid,
             modifier = Modifier.size(240.dp).testTag("grid")
-                .favoriteDragSelection(grid, true, { ids }, picked) { picked = it }
+                .then(zoom).favoriteDragSelection(grid, true, { ids }, picked,
+                    itemIndex = { it - if (withHeading) 1 else 0 }) { picked = it }
         ) {
+            if (withHeading) item(span = { GridItemSpan(maxLineSpan) }) { Box(Modifier.height(24.dp)) }
             items(ids, key = { it }) { id ->
                 Box(Modifier.height(80.dp).clickable {
                     if (picked.isEmpty()) opened = opened + id
                     else picked = if (id in picked) picked - id else picked + id
                 })
             }
+        }
+    }
+
+    @Test fun twoFingerPinchChangesColumnsInBothDirectionsWithoutOpeningPhotos() {
+        display()
+        val node = rule.onNodeWithTag("grid")
+        val original = rule.runOnIdle { renderedColumns }
+        node.performTouchInput {
+            fun at(x: Float) = Offset(width * x, height * .47f)
+            pinch(at(.32f), at(.08f), at(.68f), at(.92f), durationMillis = 320)
+        }
+        val enlarged = rule.runOnIdle {
+            assertTrue("Spread gesture should enlarge tiles", renderedColumns < original)
+            assertTrue(picked.isEmpty() && opened.isEmpty())
+            renderedColumns
+        }
+        node.performTouchInput {
+            fun at(x: Float) = Offset(width * x, height * .47f)
+            pinch(at(.08f), at(.39f), at(.92f), at(.61f), durationMillis = 320)
+        }
+        rule.runOnIdle {
+            assertTrue("Pinch should fit more photos per row", renderedColumns > enlarged)
+            assertTrue(picked.isEmpty() && opened.isEmpty())
+        }
+    }
+
+    @Test fun timelineHeadingIsExcludedFromTheDragRange() {
+        display(withHeading = true)
+        val node = rule.onNodeWithTag("grid")
+        node.performTouchInput { down(Offset(width / 2f, height * .24f)) }
+        rule.mainClock.advanceTimeBy(750)
+        node.performTouchInput {
+            moveTo(Offset(width / 2f, height * .56f))
+            up()
+        }
+        rule.runOnIdle {
+            assertEquals(setOf(2L, 3L, 4L, 5L), picked)
+            assertTrue(opened.isEmpty())
         }
     }
 

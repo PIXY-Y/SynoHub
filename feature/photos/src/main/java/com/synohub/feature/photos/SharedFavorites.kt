@@ -32,7 +32,8 @@ internal suspend fun PhotosRepository.favoritePage(space: PhotoSpace, offset: In
     if (space == PhotoSpace.PERSONAL) return nativeFavoritePage(space, offset, limit)
     val marker = sharedMarker() ?: return emptyList()
     val request = discoveryRequest(space, DiscoveryCategory.TAGS, marker, offset, limit)
-    return parsePhotoItems(client.get(request.api, request.version, "list", request.params), space)
+    return parsePhotoItems(client.get(request.api, request.version, "list",
+        request.params + mapOf("sort_by" to "takentime", "sort_direction" to "desc")), space)
 }
 
 /** DSM returns unsuccessful IDs in error_list. Keep acknowledged chunks if a later request fails. */

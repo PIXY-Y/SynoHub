@@ -38,7 +38,7 @@ private fun mergePairing(current:ServerProfile, found:EasyTierConfig, source:Str
         else if(old.hasUsablePairing()) old.copy(nasPort=found.nasPort) else found.copy(
         ipv4=old.ipv4.ifBlank { found.ipv4 },localForwardPort=old.localForwardPort,
         extraForwards=old.extraForwards.ifEmpty { found.extraForwards })
-    return ConnectPairRead.Found(current.copy(easyTier=config),source)
+    return ConnectPairRead.Found(current.copy(easyTier=config.copy(directUplink=old.directUplink)),source)
 }
 
 internal fun connectProfile(text:String,current:ServerProfile):ServerProfile =
