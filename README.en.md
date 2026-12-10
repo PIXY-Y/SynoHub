@@ -20,7 +20,7 @@ Latest release: **v0.1.36** · [Release notes](docs/releases/0.1.36.en.md) · [V
 ### 0.1.36: Transfer & Photo Upgrades, 2FA Authenticator & HomeLink
 
 - **Transfers & Downloads**: Fixed downloads stalling at 100% in Active without writing files; split Transfer Center into Active/Completed tabs with concurrency limit, Pause All / Cancel All, swipe multi-select, whole-folder downloads, custom local save directory, optional NAS file cleanup on removal, and resumable mobile uploads (`SynoHubOpenList 4.2.10-9`).
-- **Photos & Themes**: Unified long-press swipe multi-select, pinch-to-zoom grid density, 2×2 nested folder covers, per-space upload directories, immersive photo viewer, and thumbnail Recycle Bin grid; added **Nixie Glow** light/dark themes and a built-in **Authenticator (2FA)** at the bottom of Workspace (keeps DSM WebView alive with an inline OTP bar during 2FA setup).
+- **Photos & Themes**: Unified long-press swipe multi-select, pinch-to-zoom grid density, 2×2 nested folder covers, per-space upload directories, immersive photo viewer, and thumbnail Recycle Bin grid; added **Nixie Glow** light/dark themes and a built-in **Authenticator (2FA)** at the bottom of Workspace (keeps DSM WebView alive with an inline OTP bar during 2FA setup; **please back up your 2FA secret key elsewhere, as uninstalling or clearing app data erases local secrets and can lock you out of DSM**).
 - **HomeLink Windows Connector**: Published `HomeLink-Windows-x64.zip` (sources in [desktop/HomeLink](desktop/HomeLink/)) to connect via share links or LAN addresses and open DSM Web automatically.
 
 [0.1.36 release notes](docs/releases/0.1.36.en.md) · [Verification](docs/releases/0.1.36.verification.md)
