@@ -1,6 +1,9 @@
 package com.synohub.core.network
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class EasyTierLogTrackerTest {
@@ -18,5 +21,38 @@ class EasyTierLogTrackerTest {
 
         val removedUdp6 = udp6Line.replace("new peer connection added", "peer connection removed")
         assertEquals(EasyTierLinkStatus.Relay("wss"), tracker.onLogLine(removedUdp6))
+    }
+
+    @Test
+    fun `extracts diagnostic hint only when relay follows punch or stun failure`() {
+        NetworkLanguage.english = true
+        try {
+            assertNull(
+                EasyTierLogTracker.extractDiagnosticHint(
+                    listOf("INFO CORE: hole punching failed, no punch tunnel"),
+                    EasyTierLinkStatus.P2P("udp")
+                )
+            )
+            val punchHint = EasyTierLogTracker.extractDiagnosticHint(
+                listOf(
+                    "INFO easytier::connector::udp_hole_punch: found peer to do hole punching peer_id=1314 peer_nat_type=Cone(PortRestricted) my_nat_type=HardSymmetric(Symmetric)",
+                    "INFO easytier::connector::udp_hole_punch: hole punching failed, err: timeout"
+                ),
+                EasyTierLinkStatus.Relay("tcp")
+            )
+            assertNotNull(punchHint)
+            assertTrue(punchHint!!.contains("hole punching failed"))
+            assertTrue(punchHint.contains("HardSymmetric"))
+            assertTrue(punchHint.contains("PortRestricted"))
+
+            val stunHint = EasyTierLogTracker.extractDiagnosticHint(
+                listOf("WARN CORE::STUN: stun bind request failed"),
+                EasyTierLinkStatus.Relay("wss")
+            )
+            assertNotNull(stunHint)
+            assertTrue(stunHint!!.contains("STUN"))
+        } finally {
+            NetworkLanguage.english = false
+        }
     }
 }

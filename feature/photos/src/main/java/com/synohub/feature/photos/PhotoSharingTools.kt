@@ -600,6 +600,7 @@ private fun SharedAlbumContents(vm: PhotosViewModel, album: SharedAlbumInfo, rec
             }
         }
         val visible = pages.rows.filterNot(LocalRemovedPhotoPaths.current::hides)
+        val highlightedPhotoId = rememberPhotoReturnHighlight()
         val grid = photoReturnGrid { target -> photoReturnIndex(visible, target) { it } }
         val source = rememberPhotoPageSource(PhotoPageView(visible, pages.more, pages.loading, pages.error), pages::requestMore)
         val openPaged = LocalPagedPhotoViewer.current
@@ -614,9 +615,15 @@ private fun SharedAlbumContents(vm: PhotosViewModel, album: SharedAlbumInfo, rec
                 contentPadding = PaddingValues(start = 2.dp, top = 2.dp, end = 2.dp, bottom = if (selection.active) 96.dp else listBottomPadding),
                 horizontalArrangement = Arrangement.spacedBy(2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 itemsIndexed(visible, key = { _, item -> item.viewerIdentity() }) { index, item ->
-                    Box(Modifier.aspectRatio(1f).photoResultClick(selection, item) {
-                        if (openPaged != null) openPaged(source, item) else onOpen(visible, index)
-                    }) {
+                    Box(
+                        Modifier
+                            .aspectRatio(1f)
+                            .clip(RoundedCornerShape(3.dp))
+                            .photoReturnHighlightRing(item.viewerIdentity() == highlightedPhotoId, cornerRadius = 3.dp)
+                            .photoResultClick(selection, item) {
+                                if (openPaged != null) openPaged(source, item) else onOpen(visible, index)
+                            }
+                    ) {
                         AsyncImage(model = vm.thumbnailModel(item, false, baseUrl), error = videoCoverPlaceholder(item.isVideo), fallback = videoCoverPlaceholder(item.isVideo), contentDescription = item.filename,
                             imageLoader = imageLoader, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                         PhotoResultSelectionBadge(selection.contains(item), Modifier.align(Alignment.TopEnd))

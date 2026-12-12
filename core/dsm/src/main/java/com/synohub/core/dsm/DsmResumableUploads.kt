@@ -4,6 +4,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.security.MessageDigest
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
@@ -14,8 +15,10 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
@@ -57,26 +60,45 @@ data class DsmUploadStatus(
 
 private const val UPLOAD_CGI = "/webman/3rdparty/SynoHubOpenList/cloud.cgi"
 private const val CHUNK_BYTES = 4 * 1024 * 1024
+internal const val MIN_ADAPTIVE_CHUNK_BYTES = 512 * 1024
 private val jsonType = "application/json".toMediaType()
 private val binaryType = "application/octet-stream".toMediaType()
 private val shaPattern = Regex("[0-9a-f]{64}")
 private val loopbackHosts = setOf("127.0.0.1", "::1")
 
+data class DsmUploadCapabilities(val chunkBytes: Int, val flexibleChunk: Boolean)
+
+internal fun nextAdaptiveChunkSize(chunkBytesSent: Int, elapsedMs: Long): Int {
+    if (elapsedMs <= 0L) return CHUNK_BYTES
+    val bps = chunkBytesSent.toDouble() * 1000.0 / elapsedMs.toDouble()
+    val targetBytes = (bps * 0.6).toLong()
+    return when {
+        targetBytes >= 3L * 1024L * 1024L -> CHUNK_BYTES
+        targetBytes >= 1536L * 1024L -> 2 * 1024 * 1024
+        targetBytes >= 768L * 1024L -> 1024 * 1024
+        else -> MIN_ADAPTIVE_CHUNK_BYTES
+    }
+}
+
 /** Same authenticated DSM route as File Station; upload sessions never leave the NAS. */
 class DsmResumableUploads(private val client: DsmClient, private val account: String) {
-    suspend fun available(): Boolean {
+    suspend fun capabilities(): DsmUploadCapabilities? {
         val reply = try {
             exchange("upload_capabilities")
         } catch (e: UploadHttpException) {
-            if (e.code == 404 || e.code == 501) return false
+            if (e.code == 404 || e.code == 501) return null
             throw e
         }
         if (reply.code == 404 || reply.code == 501 ||
             reply.code == 400 && reply.message == "不支持此操作" ||
-            reply.code == 403 && reply.message == "请使用 DSM 管理员账号") return false
+            reply.code == 403 && reply.message == "请使用 DSM 管理员账号") return null
         val caps = reply.requireSuccess()
-        return caps.int("version") == 1 && caps.int("chunk_bytes") == CHUNK_BYTES
+        if (caps.int("version") != 1 || caps.int("chunk_bytes") != CHUNK_BYTES) return null
+        val flexible = (caps["flexible_chunk"] as? JsonPrimitive)?.booleanOrNull == true
+        return DsmUploadCapabilities(CHUNK_BYTES, flexible)
     }
+
+    suspend fun available(): Boolean = capabilities() != null
 
     suspend fun start(spec: DsmUploadSpec): DsmUploadStatus {
         require(validTaskId(spec.id) && spec.totalBytes >= 0 && shaPattern.matches(spec.sha256))
@@ -97,21 +119,42 @@ class DsmResumableUploads(private val client: DsmClient, private val account: St
         return if (reply.code == 404) null else reply.requireSuccess().toUploadStatus()
     }
 
-    suspend fun write(id: String, offset: Long, chunk: ByteArray, count: Int = chunk.size): DsmUploadStatus {
+    suspend fun write(
+        id: String,
+        offset: Long,
+        chunk: ByteArray,
+        count: Int = chunk.size,
+        onSending: (Long) -> Unit = {},
+        flexibleChunk: Boolean = false
+    ): DsmUploadStatus {
         require(offset >= 0 && count in 1..minOf(CHUNK_BYTES, chunk.size))
         val hash = MessageDigest.getInstance("SHA-256").apply { update(chunk, 0, count) }.digest()
             .joinToString("") { "%02x".format(it.toInt() and 0xff) }
-        return exchange("upload_chunk", JsonObject(taskFields(id) + mapOf(
-            "offset" to JsonPrimitive(offset),
-            "chunk_sha256" to JsonPrimitive(hash)
-        )), chunk, count).requireSuccess().toUploadStatus()
+        val fields = buildMap<String, JsonElement> {
+            putAll(taskFields(id))
+            put("offset", JsonPrimitive(offset))
+            put("chunk_sha256", JsonPrimitive(hash))
+            if (flexibleChunk) put("flexible", JsonPrimitive(true))
+        }
+        return exchange("upload_chunk", JsonObject(fields), chunk, count) { sent -> onSending(offset + sent) }
+            .requireSuccess().toUploadStatus()
     }
 
-    suspend fun finish(spec: DsmUploadSpec): DsmUploadStatus =
-        exchange("upload_commit", JsonObject(taskFields(spec.id) + buildJsonObject {
+    suspend fun finish(spec: DsmUploadSpec): DsmUploadStatus {
+        val fields = JsonObject(taskFields(spec.id) + buildJsonObject {
             put("name", spec.name)
             spec.overwrite?.let { put("overwrite", it) }
-        })).requireSuccess().toUploadStatus()
+        })
+        repeat(30) { attempt ->
+            val reply = exchange("upload_commit", fields)
+            if (reply.code == 503 && attempt < 29) {
+                delay(1_000)
+                return@repeat
+            }
+            return reply.requireSuccess().toUploadStatus()
+        }
+        error(bi("NAS 保存上传超时", "Timed out waiting for NAS to commit upload"))
+    }
 
     suspend fun discard(id: String) {
         val reply = exchange("upload_discard", taskFields(id))
@@ -123,7 +166,14 @@ class DsmResumableUploads(private val client: DsmClient, private val account: St
      * bytes are progress; a dropped request is not replayed. Invoke again with the same ID to
      * recover the authoritative offset, including when the last acknowledgement was lost.
      */
-    suspend fun transfer(spec: DsmUploadSpec, openStream: () -> InputStream, onAcknowledged: (Long) -> Unit = {}) {
+    suspend fun transfer(
+        spec: DsmUploadSpec,
+        openStream: () -> InputStream,
+        onAcknowledged: (Long) -> Unit = {},
+        onSending: (Long) -> Unit = {},
+        flexibleChunk: Boolean = false,
+        shouldPauseAfterChunk: () -> Boolean = { false }
+    ) {
         var received = start(spec).checked(spec)
         onAcknowledged(received.offset)
         if (received.state == DsmUploadState.RECEIVING && received.offset < spec.totalBytes) {
@@ -131,21 +181,31 @@ class DsmResumableUploads(private val client: DsmClient, private val account: St
                 openStream().use { input ->
                     val buffer = ByteArray(CHUNK_BYTES)
                     input.advanceUploadOffset(received.offset, buffer)
+                    var chunkSize = if (flexibleChunk) MIN_ADAPTIVE_CHUNK_BYTES else CHUNK_BYTES
                     while (received.offset < spec.totalBytes) {
                         currentCoroutineContext().ensureActive()
-                        val count = minOf(CHUNK_BYTES.toLong(), spec.totalBytes - received.offset).toInt()
+                        if (shouldPauseAfterChunk()) throw CancellationException("Paused before chunk")
+                        val count = minOf(chunkSize.toLong(), spec.totalBytes - received.offset).toInt()
                         input.readUploadBytes(buffer, count)
                         val expected = received.offset + count
-                        val next = write(spec.id, received.offset, buffer, count).checked(spec)
+                        val t0Ns = System.nanoTime()
+                        val next = write(spec.id, received.offset, buffer, count, onSending, flexibleChunk).checked(spec)
+                        val elapsedMs = (System.nanoTime() - t0Ns) / 1_000_000L
                         if (next.state == DsmUploadState.FAILED) throw next.failure()
                         if (next.state != DsmUploadState.RECEIVING || next.offset != expected) {
                             throw badUploadResponse()
                         }
                         received = next
                         onAcknowledged(received.offset)
+                        if (flexibleChunk) {
+                            chunkSize = nextAdaptiveChunkSize(count, elapsedMs)
+                        }
+                        if (received.offset < spec.totalBytes && shouldPauseAfterChunk()) {
+                            throw CancellationException("Paused after chunk")
+                        }
                     }
                     if (input.read() >= 0) {
-                        throw IOException(bi("上传源文件长度已变化", "The upload source length changed"))
+                        throw UploadSourceChangedException()
                     }
                 }
             }
@@ -168,7 +228,8 @@ class DsmResumableUploads(private val client: DsmClient, private val account: St
         action: String,
         fields: JsonObject = JsonObject(emptyMap()),
         chunk: ByteArray? = null,
-        size: Int = 0
+        size: Int = 0,
+        onSending: (Int) -> Unit = {}
     ): UploadReply {
         val active = client.activeBaseUrl()
         fun checkRoute() {
@@ -186,7 +247,7 @@ class DsmResumableUploads(private val client: DsmClient, private val account: St
         val wire = DsmUploadWire(secured, client.packageControlCalls())
         suspend fun request(sid: String): UploadReply {
             checkRoute()
-            return wire.request(sid, action, fields, chunk, size).also { checkRoute() }
+            return wire.request(sid, action, fields, chunk, size, onSending).also { checkRoute() }
         }
         var reply = request(client.sessionManager.sid.value ?: client.sessionManager.refreshSession())
         // This code is returned by the CGI before it dispatches any upload action.
@@ -209,9 +270,25 @@ internal data class UploadReply(val code: Int, val data: JsonObject?, val messag
 
 private class UploadHttpException(val code: Int) : IOException(bi("NAS 上传服务 HTTP $code", "NAS upload service HTTP $code"))
 
+private class UploadSourceChangedException : IOException(bi("上传源文件长度已变化", "The upload source length changed"))
+
+internal fun isRetryableUploadIoError(error: IOException): Boolean = when {
+    error is UploadHttpException && error.code in 400..499 -> false
+    error is UploadSourceChangedException -> false
+    error is java.io.FileNotFoundException -> false
+    else -> true
+}
+
 /** JSON for commands, a newline-delimited JSON header plus raw bytes for a chunk. */
 internal class DsmUploadWire(private val origin: HttpUrl, private val calls: Call.Factory) {
-    suspend fun request(sid: String, action: String, fields: JsonObject, chunk: ByteArray?, size: Int): UploadReply =
+    suspend fun request(
+        sid: String,
+        action: String,
+        fields: JsonObject,
+        chunk: ByteArray?,
+        size: Int,
+        onSending: (Int) -> Unit = {}
+    ): UploadReply =
         withContext(Dispatchers.IO) {
             require(origin.isHttps || origin.host in loopbackHosts)
             require(origin.username.isEmpty() && origin.password.isEmpty())
@@ -224,7 +301,17 @@ internal class DsmUploadWire(private val origin: HttpUrl, private val calls: Cal
                 override fun isOneShot(): Boolean = true
                 override fun writeTo(sink: BufferedSink) {
                     sink.write(header)
-                    if (chunk != null) sink.write(chunk, 0, size)
+                    if (chunk != null) {
+                        var written = 0
+                        val slice = 16 * 1024
+                        while (written < size) {
+                            val n = minOf(slice, size - written)
+                            sink.write(chunk, written, n)
+                            sink.flush()
+                            written += n
+                            onSending(written)
+                        }
+                    }
                 }
             }
             val request = Request.Builder().url(url)

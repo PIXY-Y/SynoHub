@@ -4,7 +4,7 @@ from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent
 REPO=ROOT.parents[1]
-NAME="SynoHubRecycle-0.1.0-7-x86_64.spk"
+NAME="SynoHubRecycle-0.1.0-8-x86_64.spk"
 spec=importlib.util.spec_from_file_location("spk",ROOT.parent/"synology"/"build_spk.py")
 spk=importlib.util.module_from_spec(spec); spec.loader.exec_module(spk)
 def txt(p): return p.read_bytes().replace(b"\r\n", b"\n")
@@ -12,15 +12,19 @@ def txt(p): return p.read_bytes().replace(b"\r\n", b"\n")
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--go", default="go")
+    parser.add_argument("--worker", type=Path, default=None)
     parser.add_argument("--out",type=Path,default=REPO/"releases"/"recycle")
     args=parser.parse_args()
-    with tempfile.TemporaryDirectory() as tmp:
-        exe=Path(tmp)/"recycle-worker"
-        src=[f.name for f in sorted((ROOT/"worker").glob("*.go")) if not f.name.endswith("_test.go")]
-        subprocess.run([args.go,"build","-trimpath","-buildvcs=false","-ldflags=-s -w -buildid=","-o",str(exe),*src],
-                      cwd=ROOT/"worker",check=True,env={**os.environ,"GOOS":"linux","GOARCH":"amd64","GOAMD64":"v1","CGO_ENABLED":"0","GOTOOLCHAIN":"local"})
-        binary=exe.read_bytes()
-        if binary[:6]!=b"\x7fELF\x02\x01" or binary[18:20]!=b"\x3e\x00": raise ValueError("Not a Linux x86_64 worker")
+    if args.worker is not None:
+        binary=args.worker.read_bytes()
+    else:
+        with tempfile.TemporaryDirectory() as tmp:
+            exe=Path(tmp)/"recycle-worker"
+            src=[f.name for f in sorted((ROOT/"worker").glob("*.go")) if not f.name.endswith("_test.go")]
+            subprocess.run([args.go,"build","-trimpath","-buildvcs=false","-ldflags=-s -w -buildid=","-o",str(exe),*src],
+                          cwd=ROOT/"worker",check=True,env={**os.environ,"GOOS":"linux","GOARCH":"amd64","GOAMD64":"v1","CGO_ENABLED":"0","GOTOOLCHAIN":"local"})
+            binary=exe.read_bytes()
+    if binary[:6]!=b"\x7fELF\x02\x01" or binary[18:20]!=b"\x3e\x00": raise ValueError("Not a Linux x86_64 worker")
     payload={"bin/recycle-worker":(binary,0o755),"ui/recycle.cgi":(txt(ROOT/"ui"/"recycle.cgi"),0o755),
              "ui/config":(txt(ROOT/"ui"/"config"),0o644),"README.md":(txt(ROOT/"README.md"),0o644),
              "licenses/SynoHub-LICENSE":(txt(REPO/"LICENSE"),0o644)}

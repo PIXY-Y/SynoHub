@@ -33,4 +33,20 @@ class TransferSpeedLabelTest {
         }
         assertNull(task.copy(source = OperationSource.ARCHIVE).liveSpeedLabel())
     }
+
+    @Test fun preUploadHashingAndCachingUseLocalDiskLabelsInsteadOfUpload() {
+        val rate = 118L * 1024L * 1024L
+        assertEquals(
+            bi("本地读盘 118.0 MB/s", "Reading 118.0 MB/s"),
+            task.copy(direction = TransferDirection.UPLOAD, stage = "夸克网盘 · 本地校验中（上传前准备）", rateBytesPerSec = rate).liveSpeedLabel()
+        )
+        assertEquals(
+            bi("本地缓存 118.0 MB/s", "Caching 118.0 MB/s"),
+            task.copy(direction = TransferDirection.UPLOAD, stage = "夸克网盘 · 本地缓存中（上传前准备）", rateBytesPerSec = rate).liveSpeedLabel()
+        )
+        assertEquals(
+            bi("上传 118.0 MB/s", "Upload 118.0 MB/s"),
+            task.copy(direction = TransferDirection.UPLOAD, stage = "夸克网盘 · 正在上传", rateBytesPerSec = rate).liveSpeedLabel()
+        )
+    }
 }

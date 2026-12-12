@@ -25,7 +25,7 @@ ET = "v2.6.4"
 REV = "8428a89d2dabc94c97d370ec607c6ca142473626"
 ZIP = "easytier-linux-x86_64-v2.6.4.zip"
 SOURCE = "EasyTier-v2.6.4-source.tar.gz"
-SPK = "SynoHubConnect-0.1.0-4-x86_64.spk"
+SPK = "SynoHubConnect-0.1.0-7-x86_64.spk"
 INPUTS = {
     ZIP: ("https://github.com/EasyTier/EasyTier/releases/download/" + ET + "/" + ZIP,
           "61b659eaedba658fa66fe47d17e1426cdd77e5d02fa15fed447bb4357c09dfd6"),
@@ -93,16 +93,26 @@ def main():
     parser.add_argument("--cache",type=Path,default=Path.home()/".cache"/"synohub-spk")
     parser.add_argument("--out",type=Path,default=ROOT.parents[1]/"releases"/"synology")
     parser.add_argument("--go",default="go")
+    parser.add_argument("--reuse-pair-service",type=Path,help="reuse verified bin/pair-service ELF from an existing SynoHubConnect SPK")
     parser.add_argument("--apk",type=Path,help="also stage this Android APK and include it in SHA256SUMS")
     args=parser.parse_args()
     args.cache.mkdir(parents=True,exist_ok=True)
     args.out.mkdir(parents=True,exist_ok=True)
     source=fetch(args.cache,SOURCE)
     payload={}
-    with tempfile.TemporaryDirectory() as tmp:
-        exe=Path(tmp)/"pair-service"
-        subprocess.run([args.go,"build","-trimpath","-buildvcs=false","-ldflags=-s -w -buildid=","-o",str(exe),"pair.go"],cwd=ROOT/"control",env={**os.environ, "GOOS":"linux", "GOARCH":"amd64", "CGO_ENABLED":"0"},check=True)
-        payload["bin/pair-service"]=(exe.read_bytes(),0o755)
+    if args.reuse_pair_service:
+        with tarfile.open(args.reuse_pair_service,"r:*") as outer_tf:
+            pkg_raw=outer_tf.extractfile("package.tgz").read()
+        with tarfile.open(fileobj=io.BytesIO(pkg_raw),mode="r:gz") as inner_tf:
+            pair_blob=inner_tf.extractfile("bin/pair-service").read()
+        if pair_blob[:6] != b"\x7fELF\x02\x01" or pair_blob[18:20] != b"\x3e\x00":
+            raise ValueError("Expected Linux x86_64 ELF: bin/pair-service")
+        payload["bin/pair-service"]=(pair_blob,0o755)
+    else:
+        with tempfile.TemporaryDirectory() as tmp:
+            exe=Path(tmp)/"pair-service"
+            subprocess.run([args.go,"build","-trimpath","-buildvcs=false","-ldflags=-s -w -buildid=","-o",str(exe),"pair.go"],cwd=ROOT/"control",env={**os.environ, "GOOS":"linux", "GOARCH":"amd64", "CGO_ENABLED":"0"},check=True)
+            payload["bin/pair-service"]=(exe.read_bytes(),0o755)
     with zipfile.ZipFile(fetch(args.cache,ZIP)) as z:
         for bin_name in ("easytier-core","easytier-cli"):
             blob=z.read("easytier-linux-x86_64/"+bin_name)

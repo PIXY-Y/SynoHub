@@ -11,10 +11,10 @@ internal const val CLOUD_PACKAGE_ASSET = "SynoHubCloud-x86_64.spk"
 
 internal interface NasPackageSpec { val id:String; val asset:String; val title:String; val version:String }
 internal enum class NasInstallPackage(override val id: String, override val asset: String, private val packageTitle: String, override val version:String):NasPackageSpec {
-    CONNECT("SynoHubConnect", "SynoHubConnect-x86_64.spk", "SynoHub Connect", "0.1.0-4"),
-    CLOUD(CLOUD_PACKAGE_ID, CLOUD_PACKAGE_ASSET, "SynoHub Drive","4.2.10-9"),
-    BT("SynoHubBT", "SynoHubBT-x86_64.spk", "SynoHub BT","0.1.3-3"),
-    RECYCLE("SynoHubRecycle", "SynoHubRecycle-x86_64.spk", "SynoHub 回收站","0.1.0-7");
+    CONNECT("SynoHubConnect", "SynoHubConnect-x86_64.spk", "SynoHub Connect", "0.1.0-7"),
+    CLOUD(CLOUD_PACKAGE_ID, CLOUD_PACKAGE_ASSET, "SynoHub Drive","4.2.10-14"),
+    BT("SynoHubBT", "SynoHubBT-x86_64.spk", "SynoHub BT","0.2.0-1"),
+    RECYCLE("SynoHubRecycle", "SynoHubRecycle-x86_64.spk", "SynoHub 回收站","0.1.0-8");
     override val title: String get() = if(this == RECYCLE) bi(packageTitle,"SynoHub Recycle Bin") else packageTitle
 }
 

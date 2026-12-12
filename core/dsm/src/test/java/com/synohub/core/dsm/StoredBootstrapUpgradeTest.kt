@@ -12,6 +12,7 @@ import org.junit.Test
 class StoredBootstrapUpgradeTest {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val retired = "tcp://public.easytier.top:11010"
+    private val retiredV4 = listOf("tcp://dreamlife.indevs.in:11010", "wss://easytier-us.slarker.me:11011")
     private val tunnel = EasyTierConfig(
         enabled = true, networkName = "test-network", networkSecret = "test-secret", peers = listOf(retired),
         nasVirtualIp = "10.99.0.8", nasPort = 5043, localForwardPort = 15443, ipv4 = "10.99.0.9/24",
@@ -25,15 +26,17 @@ class StoredBootstrapUpgradeTest {
     @Test fun coldRestoreMigratesActiveAndEverySavedPairAndWritesOnlyOnce() {
         val second = phone.copy(lanHost = "second.test", username = "other", password = "other-password",
             easyTier = tunnel.copy(enabled = false, networkName = "another", networkSecret = "another-secret"))
+        val thirdV4 = phone.copy(lanHost = "third.test", username = "v4user", password = "pw",
+            easyTier = tunnel.copy(peers = retiredV4))
         val custom = phone.copy(easyTier = tunnel.copy(peers = listOf("tcp://self.example:4000")))
         var activeRaw = json.encodeToString(phone)
-        var savedRaw = json.encodeToString(listOf(second, custom, phone))
+        var savedRaw = json.encodeToString(listOf(second, thirdV4, custom, phone))
         var writes = 0
         val restored = restoreStoredProfiles(json, activeRaw, savedRaw) { changed, saved ->
             writes++; activeRaw = requireNotNull(changed); savedRaw = requireNotNull(saved)
         }
         assertEquals(updated(phone), restored.first)
-        assertEquals(listOf(updated(second), custom, updated(phone)), restored.second)
+        assertEquals(listOf(updated(second), updated(thirdV4), custom, updated(phone)), restored.second)
         assertEquals(1, writes)
         val secondBoot = restoreStoredProfiles(json, activeRaw, savedRaw) { _, _ -> fail("wrote again") }
         assertEquals(restored, secondBoot)

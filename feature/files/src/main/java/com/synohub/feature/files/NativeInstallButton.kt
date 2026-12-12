@@ -8,7 +8,7 @@ import com.synohub.core.dsm.*
 import kotlinx.coroutines.*
 
 @Composable
-internal fun NativeInstallButton(client:DsmClient, base:String, pkg:NasInstallPackage, stopped:Boolean, upgradeFrom:String?=null, installed:()->Unit) {
+internal fun NativeInstallButton(client:DsmClient, base:String, pkg:NasInstallPackage, stopped:Boolean, upgradeFrom:String?=null, retryStart:Boolean=false, installed:()->Unit) {
     val context=LocalContext.current
     if (!stopped && !context.resources.getBoolean(com.synohub.core.dsm.R.bool.synohub_bundles_nas_packages)) {
         ManualPackageDownload(pkg)
@@ -56,7 +56,7 @@ internal fun NativeInstallButton(client:DsmClient, base:String, pkg:NasInstallPa
             finally { busy=false }
         }
     }) {
-        Text(if(stopped) bi("启动套件","Start package") else if(upgradeFrom!=null)
+        Text(if(stopped) (if(retryStart) bi("重试启动","Retry start") else bi("启动套件","Start package")) else if(upgradeFrom!=null)
             bi("同意并更新到 NAS","Agree and update on NAS") else when(pkg) {
                 NasInstallPackage.CLOUD -> bi("一键安装网盘套件","Install drive package")
                 NasInstallPackage.CONNECT -> bi("一键安装并配对","Install and pair")

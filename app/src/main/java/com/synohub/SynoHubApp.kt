@@ -31,7 +31,6 @@ class AppContainer(context: Context) {
     val themeStore = ThemePreferenceStore(appContext)
     val languageStore = AppLanguageStore(appContext)
     val profileStore = EncryptedServerProfileStore(appContext)
-    val totpStore by lazy { com.synohub.core.dsm.EncryptedTotpStore(appContext) }
     val lanDiscovery = LanNasDiscovery(appContext)
     val easyTierEngine = EasyTierEngine(appContext)
     val router = ConnectionRouter(easyTierEngine, onPinCertificate = { network,pin ->

@@ -475,6 +475,18 @@ class MainActivity : ComponentActivity() {
                                         container.router.refreshRoute()
                                     }
                                 },
+                                onUpdateEasyTierPeers = { peers ->
+                                    scope.launch {
+                                        val current = container.profileStore.load()
+                                            ?.takeIf { it.loginKey() == activeProfile.loginKey() } ?: return@launch
+                                        val cleaned = peers.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+                                        if (cleaned.isEmpty()) return@launch
+                                        val updated = current.copy(easyTier = current.easyTier.copy(peers = cleaned))
+                                        container.profileStore.save(updated)
+                                        container.router.configure(updated.toNetworkConfig())
+                                        container.router.refreshRoute()
+                                    }
+                                },
                                 onRedetectRoute = {
                                     scope.launch { container.router.refreshRoute() }
                                 },
@@ -506,8 +518,7 @@ class MainActivity : ComponentActivity() {
                                 scope.launch { connectAndLogin(profile, otp, rememberDevice) }
                             },
                             onDismissOtp = { requireOtp = false },
-                            onSavedAccounts = if (accounts.isEmpty()) null else ({ loginPicker = true }),
-                            savedTotpProvider = { p -> container.totpStore.load(p.storageNamespace()) }
+                            onSavedAccounts = if (accounts.isEmpty()) null else ({ loginPicker = true })
                         ) }
                     }
                 }

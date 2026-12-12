@@ -51,7 +51,7 @@ func TestDSMUploadAuthUsesCookieNotMultipartOrURL(t *testing.T) {
 		t.Fatal(e)
 	}
 }
-func TestTrashNeverTakesOwnershipIfNewFileWouldWidenPermissions(t *testing.T) {
+func TestTrashAndRestoreAcceptsDifferentPosixModeAndPreservesData(t *testing.T) {
 	r, f := fixture(t)
 	v := "/home/docs/private"
 	p := filepath.Join(f.base, v)
@@ -60,15 +60,30 @@ func TestTrashNeverTakesOwnershipIfNewFileWouldWidenPermissions(t *testing.T) {
 		t.Fatal(e)
 	}
 	a := row(t, r, 1001, input{Action: "trash", Paths: []string{v}})
-	if a.OK {
-		t.Fatal("accepted non-restorable permissions")
+	if !a.OK {
+		t.Fatalf("expected trash to accept 0400 legacy file: %+v", a)
+	}
+	if !missingFile(p) {
+		t.Fatal("original still present after trash")
+	}
+	j, e := r.read(a.ID)
+	if e != nil || !j.Central {
+		t.Fatal("missing central record", j, e)
+	}
+	pocket, _, _ := r.centralPaths(j)
+	if b, e := os.ReadFile(filepath.Join(pocket, j.Item.Name)); e != nil || string(b) != "only-copy" {
+		t.Fatal("central copy content mismatch", e)
+	}
+	restored := row(t, r, 1001, input{Action: "restore", IDs: []string{a.ID}})
+	if !restored.OK {
+		t.Fatalf("expected restore to succeed: %+v", restored)
 	}
 	b, e := os.ReadFile(p)
 	if e != nil || string(b) != "only-copy" {
-		t.Fatal("changed original", e)
+		t.Fatal("restored data mismatch", e)
 	}
 	entries, e := os.ReadDir(filepath.Dir(p))
 	if e != nil || len(entries) != 1 {
-		t.Fatal("left a temporary sibling after refusal", e)
+		t.Fatal("left a temporary sibling after restore", e)
 	}
 }

@@ -35,6 +35,7 @@ type request struct {
 	SHA256                                            string
 	ChunkSHA256                                       string `json:"chunk_sha256"`
 	Overwrite                                         *bool
+	Flexible                                          bool `json:"flexible"`
 }
 type storage struct {
 	ID             int
@@ -54,6 +55,8 @@ type control struct {
 	shares               map[string]string
 	writes               sync.Mutex
 	identityTransport    http.RoundTripper
+	quarkAPIBase         string
+	quarkOSSBase         string
 	directMu             sync.Mutex
 	direct               map[string]*dsmTransfer
 	directSlots          chan struct{}

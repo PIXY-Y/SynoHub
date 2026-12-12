@@ -1,0 +1,52 @@
+--- a/easytier/src/tunnel/quic.rs
++++ b/easytier/src/tunnel/quic.rs
+@@ -30,6 +30,9 @@
+         .max_concurrent_bidi_streams(u8::MAX.into())
+         .max_concurrent_uni_streams(0u8.into())
+         .keep_alive_interval(Some(Duration::from_secs(5)))
++        .stream_receive_window(quinn::VarInt::from_u32(16 * 1024 * 1024))
++        .receive_window(quinn::VarInt::from_u32(32 * 1024 * 1024))
++        .send_window(16 * 1024 * 1024)
+         .initial_mtu(1200)
+         .min_mtu(1200)
+         .enable_segmentation_offload(true)
+--- a/easytier/src/gateway/quic_proxy.rs
++++ b/easytier/src/gateway/quic_proxy.rs
+@@ -844,8 +844,8 @@
+ 
+         let margins = (header.len(), TAIL_RESERVED_SIZE).into();
+ 
+-        let (in_tx, in_rx) = channel(1024);
+-        let (out_tx, out_rx) = channel(1024);
++        let (in_tx, in_rx) = channel(4096);
++        let (out_tx, out_rx) = channel(4096);
+ 
+         let socket = QuicSocket {
+             addr: SocketAddr::new(Ipv4Addr::from(self.peer_mgr.my_peer_id()).into(), 0),
+--- a/easytier/src/gateway/socks5.rs
++++ b/easytier/src/gateway/socks5.rs
+@@ -807,8 +807,9 @@
+             }
+         };
+ 
++        let _ = incoming_socket.set_nodelay(true);
+         let mut outgoing_socket = outgoing_socket;
+-        match tokio::io::copy_bidirectional(&mut incoming_socket, &mut outgoing_socket).await {
++        match tokio::io::copy_bidirectional_with_sizes(&mut incoming_socket, &mut outgoing_socket, 128 * 1024, 128 * 1024).await {
+             Ok((from_client, from_server)) => {
+                 tracing::info!(
+                     "port forward connection finished: client->server: {} bytes, server->client: {} bytes",
+--- a/easytier/build.rs
++++ b/easytier/build.rs
+@@ -146,7 +146,10 @@
+     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+     let target_arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
+     // enable thunk-rs when target os is windows and arch is x86_64 or i686
+-    if target_os == "windows" && (target_arch == "x86" || target_arch == "x86_64") {
++    if target_os == "windows"
++        && env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default() == "msvc"
++        && (target_arch == "x86" || target_arch == "x86_64")
++    {
+         thunk::thunk();
+     }
+ 

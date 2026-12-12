@@ -281,6 +281,63 @@ class DsmClient(
         offset: Long,
         validator: String?,
         read: suspend (okhttp3.Response) -> T
+    ): T = executeDownloadRequest(
+        source = source,
+        rangeHeader = if (offset > 0) "bytes=$offset-" else null,
+        ifRangeHeader = if (offset > 0) requireNotNull(validator) else null,
+        forceHttp1 = false,
+        read = read
+    )
+
+    /** Fetch a bounded HTTP byte range, optionally pinning HTTP/1.1 for parallel tunnel sockets. */
+    internal suspend fun <T> downloadRangeResponse(
+        source: DownloadSource,
+        start: Long,
+        endInclusive: Long,
+        validator: String?,
+        forceHttp1: Boolean = true,
+        read: suspend (okhttp3.Response) -> T
+    ): T = executeDownloadRequest(
+        source = source,
+        rangeHeader = "bytes=$start-$endInclusive",
+        ifRangeHeader = validator,
+        forceHttp1 = forceHttp1,
+        read = read
+    )
+
+    private val http1Lock = Any()
+    @Volatile
+    private var cachedHttp1Clients: Pair<OkHttpClient, OkHttpClient>? = null
+
+    private fun parallelHttp1Client(): OkHttpClient {
+        val base = httpClientProvider()
+        val cached = cachedHttp1Clients
+        if (cached != null && cached.first === base) return cached.second
+        return synchronized(http1Lock) {
+            val again = cachedHttp1Clients
+            if (again != null && again.first === base) {
+                again.second
+            } else {
+                val derived = base.newBuilder()
+                    .protocols(listOf(okhttp3.Protocol.HTTP_1_1))
+                    .connectionPool(okhttp3.ConnectionPool(8, 5, java.util.concurrent.TimeUnit.MINUTES))
+                    .dispatcher(okhttp3.Dispatcher().apply {
+                        maxRequests = 32
+                        maxRequestsPerHost = 16
+                    })
+                    .build()
+                cachedHttp1Clients = base to derived
+                derived
+            }
+        }
+    }
+
+    private suspend fun <T> executeDownloadRequest(
+        source: DownloadSource,
+        rangeHeader: String?,
+        ifRangeHeader: String?,
+        forceHttp1: Boolean,
+        read: suspend (okhttp3.Response) -> T
     ): T {
         sessionManager.ensureApiRegistry()
         suspend fun request(): T {
@@ -289,13 +346,16 @@ class DsmClient(
             val builder = Request.Builder()
                 .url(buildDirectUrl(source.api, source.version, source.method, source.params))
                 .header("Accept-Encoding", "identity")
-            if (offset > 0) {
-                builder.header("Range", "bytes=$offset-")
-                builder.header("If-Range", requireNotNull(validator))
+            if (rangeHeader != null) {
+                builder.header("Range", rangeHeader)
             }
+            if (ifRangeHeader != null) {
+                builder.header("If-Range", ifRangeHeader)
+            }
+            val callClient = if (forceHttp1) parallelHttp1Client() else httpClientProvider()
             return withContext(Dispatchers.IO) {
                 coroutineScope {
-                    val call = httpClientProvider().newCall(builder.build())
+                    val call = callClient.newCall(builder.build())
                     val cancellation = launch(start = CoroutineStart.UNDISPATCHED) {
                         try { awaitCancellation() } finally { call.cancel() }
                     }

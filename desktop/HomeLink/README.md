@@ -10,12 +10,12 @@ Companion Windows desktop connector for **SynoHub**. Paste a family share link (
 - **三种连接策略**：
   - **自动切换（推荐）**：优先探测局域网直连秒开 DSM，不在同一局域网时自动切到 EasyTier P2P 打洞；
   - **仅局域网直连**：仅探测局域网地址并打开 DSM；
-  - **强制 EasyTier 远程打洞**：默认使用免管理员本地端口转发；勾选「虚拟网卡模式」可请求一次管理员权限用于 `\\虚拟IP` 访问 SMB 共享盘。
+  - **强制 EasyTier 远程打洞**：内置 SynoHub 定制版 EasyTier v2.6.4 核心，默认免提权端口转发已原生启用 QUIC+BBR 双向加速以跑满上下行带宽；勾选「虚拟网卡模式」可请求一次管理员权限用于 `\\虚拟IP` 访问 SMB 共享盘。
 - **界面风格**：Nixie 辉光钟深/浅双主题与英文/中文切换。
 
 ## 使用预编译压缩包 / Using the Release Zip
 
-从 [SynoHub Releases](https://github.com/PIXY-Y/SynoHub/releases/latest) 下载 **`HomeLink-Windows-x64.zip`**，**完整解压**到本地目录（需保留 `engine\` 目录中的官方 EasyTier 运行时组件），双击 `SynoHubConnect.exe` 即可运行。
+从 [SynoHub Releases](https://github.com/PIXY-Y/SynoHub/releases/latest) 下载 **`HomeLink-Windows-x64.zip`**，**完整解压**到本地目录（需保留 `engine\` 目录中的 SynoHub 定制 EasyTier QUIC+BBR 加速运行时组件），双击 `SynoHubConnect.exe` 即可运行。
 
 > 若未携带内置 EasyTier 二进制，请下载官方 [EasyTier v2.6.4 Windows x64](https://github.com/EasyTier/EasyTier/releases/tag/v2.6.4) 放入同级 `engine\` 目录。
 

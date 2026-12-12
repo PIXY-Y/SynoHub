@@ -12,6 +12,10 @@ fun TransferTask.liveSpeedLabel(): String? {
         return btTransferSpeedLabel(downloadBytesPerSec, uploadBytesPerSec)
     }
     return when {
+        stage.contains("校验") || stage.contains("Verifying", ignoreCase = true) ->
+            bi("本地读盘", "Reading") + " " + speedText(rateBytesPerSec)
+        stage.contains("缓存") || stage.contains("Preparing cache", ignoreCase = true) ->
+            bi("本地缓存", "Caching") + " " + speedText(rateBytesPerSec)
         downloadBytesPerSec != null || direction == TransferDirection.DOWNLOAD || source == OperationSource.CLOUD_DOWNLOAD ->
             bi("下载", "Download") + " " + speedText(downloadBytesPerSec ?: rateBytesPerSec)
         uploadBytesPerSec != null || direction == TransferDirection.UPLOAD || source == OperationSource.CLOUD_UPLOAD ->

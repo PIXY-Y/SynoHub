@@ -8,6 +8,7 @@ build/
 .cxx/
 .externalNativeBuild/
 __pycache__/
+.build-tools/
 
 # Upload installers as Release assets, not as source.
 /releases/

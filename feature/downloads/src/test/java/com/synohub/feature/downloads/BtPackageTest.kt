@@ -1,8 +1,13 @@
 package com.synohub.feature.downloads
 
 import com.synohub.core.dsm.*
+import java.util.Base64
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
@@ -190,6 +195,105 @@ class BtPackageTest {
             assertTrue(runCatching{repo.addTorrent("huge.torrent",-1,BT_DOWNLOADS){ByteArray(MAX_TORRENT_BYTES+1).inputStream()}}.isFailure)
             assertTrue(runCatching{repo.control(uuid,"delete")}.isFailure)
             assertEquals(0,server.requestCount)
+        }
+    }
+    private fun loopbackFixture(server: MockWebServer): BtPackageRepository {
+        val profiles = object : ProfileRepository {
+            override val profileFlow = MutableStateFlow<ServerProfile?>(ServerProfile())
+            override fun load() = profileFlow.value
+            override fun save(profile: ServerProfile) { profileFlow.value = profile }
+            override fun clear() { profileFlow.value = null }
+        }
+        val registry = DsmApiRegistry().apply { loadFromJson("""{"success":true,"data":{
+          "SYNO.FileStation.Download":{"path":"entry.cgi","minVersion":1,"maxVersion":2},
+          "SYNO.FileStation.List":{"path":"entry.cgi","minVersion":1,"maxVersion":2},
+          "SYNO.FileStation.Upload":{"path":"entry.cgi","minVersion":1,"maxVersion":2},
+          "SYNO.FileStation.Rename":{"path":"entry.cgi","minVersion":1,"maxVersion":2}
+        }}""") }
+        val base = { server.url("/").newBuilder().host("127.0.0.1").build().toString().trimEnd('/') }
+        val http = OkHttpClient()
+        return BtPackageRepository(DsmClient(registry, DsmSessionManager(profiles, registry, base, { http }), base, { http }))
+    }
+
+    private fun MockWebServer.cgi(data: String) =
+        enqueue(MockResponse().addHeader("Content-Type", "application/json").setBody(data))
+
+    @Test fun cgiControlHandlesStatusAddControlRemoveAndSidRefreshWithoutFileQueue() = runBlocking {
+        MockWebServer().use { server ->
+            val repo = loopbackFixture(server)
+            server.login()
+            server.cgi("""{"code":401,"message":"expired"}""")
+            server.body("""{"success":true,"data":{"sid":"fresh-sid"}}""")
+            server.cgi("""{"code":200,"data":{"version":1,"state":"ready","engine":"libtorrent 2.0.11","removeTask":true,"shareDestinations":true,"cgiControl":true,"tasks":[{"id":"$uuid","name":"demo","state":"downloading","bytes":10,"total":100,"downloadRate":128,"uploadRate":0,"path":"/DownloadsA","error":""}]}}""")
+            val worker = repo.worker()
+            assertTrue(worker.cgiControl)
+            assertTrue(worker.shareDestinations)
+            val tasks = repo.tasks()
+            assertEquals(1, tasks.size)
+            assertEquals("demo", tasks.single().name)
+
+            server.takeRequest() // initial login
+            val cgiReq1 = server.takeRequest()
+            assertEquals("/webman/3rdparty/SynoHubBT/bt.cgi", cgiReq1.path)
+            assertEquals("1", cgiReq1.getHeader("X-SynoHub-BT"))
+            server.takeRequest() // refreshed login
+            val cgiReq2 = server.takeRequest()
+            assertTrue(cgiReq2.body.readUtf8().contains(""""sid":"fresh-sid""""))
+
+            // Add magnet via CGI + instant receipt (no 15s polling)
+            server.body("""{"success":true,"data":{"files":[{"path":"/DownloadsA","isdir":true,"additional":{"real_path":"/volume1/DownloadsA","perm":{"acl":{"write":true,"append":true}}}}]}}""")
+            server.cgi("""{"code":200,"data":{"version":1,"id":"$uuid","state":"accepted"}}""")
+            val addId = repo.addMagnet(magnet, "/DownloadsA", allShares = true)
+            assertTrue(repo.awaitReceipt(addId, addedTask = true, requireAck = true).isNotBlank())
+            server.takeRequest() // getinfo
+            val addBody = server.takeRequest().body.readUtf8()
+            assertTrue(addBody.contains(""""action":"add"""") && addBody.contains(""""destination":"/DownloadsA""""))
+
+            // Add torrent via CGI sends base64 payload
+            val torrentData = "d4:infod4:name4:demoee".toByteArray()
+            server.body("""{"success":true,"data":{"files":[{"path":"/DownloadsA","isdir":true,"additional":{"real_path":"/volume1/DownloadsA","perm":{"acl":{"write":true,"append":true}}}}]}}""")
+            server.cgi("""{"code":200,"data":{"version":1,"id":"$uuid","state":"accepted"}}""")
+            val torId = repo.addTorrent("demo.torrent", -1, "/DownloadsA", allShares = true) { torrentData.inputStream() }
+            assertTrue(repo.awaitReceipt(torId, addedTask = true, requireAck = true).isNotBlank())
+            server.takeRequest() // getinfo
+            val torBody = server.takeRequest().body.readUtf8()
+            assertTrue(torBody.contains(Base64.getEncoder().encodeToString(torrentData)))
+
+            // Pause & remove via CGI
+            server.cgi("""{"code":200,"data":{"version":1,"id":"$uuid","state":"accepted"}}""")
+            val pId = repo.control(uuid, "pause")
+            assertTrue(repo.awaitReceipt(pId, requireAck = true).isNotBlank())
+            server.cgi("""{"code":200,"data":{"version":1,"id":"$uuid","state":"accepted","retainedPath":"/DownloadsA/part"}}""")
+            val rId = repo.remove(uuid, false)
+            assertTrue(repo.awaitReceipt(rId, requireAck = true).contains("/DownloadsA/part"))
+        }
+    }
+
+    @Test fun fallsBackToLegacyQueueWhenCgiEndpointMissing() = runBlocking {
+        MockWebServer().use { server ->
+            val repo = loopbackFixture(server)
+            server.login()
+            server.enqueue(MockResponse().setResponseCode(404))
+            server.body("""{"version":1,"state":"ready","updatedAt":${System.currentTimeMillis()/1000},"removeTask":true,"shareDestinations":true}""")
+            val worker = repo.worker()
+            assertFalse(worker.cgiControl)
+            assertEquals(BT_CONTROL, worker.controlRoot)
+        }
+    }
+
+    @Test fun startFailedInventoryReportsPackageFailureInsteadOfHeartbeatExpired() = runBlocking {
+        MockWebServer().use { server ->
+            val repo = fixture(server)
+            server.login()
+            server.body("""{"version":1,"state":"ready","updatedAt":1,"engine":"stale"}""")
+            server.enqueue(MockResponse().setResponseCode(404))
+            val vm = DownloadsViewModel(repo, OperationTaskCenter(), "fixture") { "start_failed" }
+            val job = launch { vm.observeWhileVisible() }
+            val ui = withTimeout(5_000L) { vm.uiState.first { !it.checking } }
+            job.cancelAndJoin()
+            assertNull(ui.worker)
+            assertTrue(ui.error.orEmpty().contains("start_failed"))
+            assertEquals(0, server.requestCount)
         }
     }
 }

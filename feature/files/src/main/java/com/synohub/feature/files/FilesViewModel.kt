@@ -3,6 +3,7 @@ package com.synohub.feature.files
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -13,8 +14,11 @@ import com.synohub.core.dsm.ensureSafFolderPath
 import com.synohub.core.dsm.formatTreeUriDisplayName
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -22,9 +26,46 @@ import kotlinx.coroutines.withContext
 
 enum class PickerMode(private val zh: String, private val en: String) {
     MOVE("移动", "Move"),
-    COPY("复制", "Copy");
+    COPY("复制", "Copy"),
+    UPLOAD_DEST("上传", "Upload");
     val label get() = bi(zh, en)
 }
+
+internal fun sanitizeUploadSegment(raw: String): String {
+    val clean = raw.substringAfterLast('/').substringAfterLast('\\')
+        .filter { it.code >= 32 && it.code != 127 }
+        .trim()
+    return if (clean.isEmpty() || clean == "." || clean == "..") "" else clean
+}
+
+internal fun sanitizeUploadRelativePath(raw: String): List<String> =
+    raw.split('/', '\\')
+        .map { sanitizeUploadSegment(it) }
+        .filter { it.isNotEmpty() }
+
+internal fun joinNasFolderPath(basePath: String, segments: List<String>): String {
+    val cleanBase = "/" + basePath.trim('/')
+    if (cleanBase == "/") return ""
+    val cleanSegs = segments.flatMap { sanitizeUploadRelativePath(it) }
+    return if (cleanSegs.isEmpty()) cleanBase else "$cleanBase/${cleanSegs.joinToString("/")}"
+}
+
+internal fun resolveUploadDestination(overridePath: String?, currentPath: String): String =
+    overridePath?.trim()?.takeIf { it.isNotBlank() } ?: currentPath.trim()
+
+private data class LocalTreeFile(
+    val uri: Uri,
+    val name: String,
+    val mimeType: String,
+    val size: Long,
+    val relativeFolders: List<String>
+)
+
+private data class LocalTreeScan(
+    val rootFolderName: String,
+    val files: List<LocalTreeFile>,
+    val emptyFolders: List<List<String>>
+)
 
 data class PendingCopyMoveConflict(
     val mode: PickerMode,
@@ -52,8 +93,12 @@ data class FilesUiState(
     val previewTextContent: String? = null,
     val isLoadingPreview: Boolean = false,
     val archiveBusy: Boolean = false,
+    val archiveName: String? = null,
+    val archiveProgress: Float? = null,
+    val archiveDetail: String = "",
     val deleteBusy: Boolean = false,
     val isPreparingFolderDownload: Boolean = false,
+    val isPreparingFolderUpload: Boolean = false,
     val message: String? = null,
     val error: String? = null
 ) {
@@ -67,6 +112,8 @@ class FilesViewModel(
 
     private val _uiState = MutableStateFlow(FilesUiState())
     val uiState: StateFlow<FilesUiState> = _uiState.asStateFlow()
+    private val _recycleEvents = MutableSharedFlow<Int>(extraBufferCapacity = 8)
+    val recycleEvents: SharedFlow<Int> = _recycleEvents.asSharedFlow()
     val dsmClient: DsmClient get() = repository.client
 
     private var listingJob: kotlinx.coroutines.Job? = null
@@ -233,6 +280,10 @@ class FilesViewModel(
     fun confirmCopyOrMove() {
         val state = _uiState.value
         val mode = state.pickerMode ?: return
+        if (mode == PickerMode.UPLOAD_DEST) {
+            closeFolderPicker()
+            return
+        }
         val destPath = state.pickerPath
         val paths = state.selectedPaths.toList()
         if (destPath.isBlank() || paths.isEmpty()) return
@@ -330,8 +381,9 @@ class FilesViewModel(
         val result = recycle.trash(paths) { forgetRemoved(it) }
         val moved = result.moved.size
         val remaining = result.remaining.size
-        if (remaining == 0) bi("已移入回收站 $moved 项","Moved $moved items to the recycle bin")
-        else bi("已移入 $moved 项，$remaining 项未移入","Moved $moved items; $remaining not moved") +
+        if (moved > 0) _recycleEvents.tryEmit(moved)
+        if (remaining == 0) null
+        else bi("$remaining 项未移入回收站", "$remaining item(s) not moved to Recycle Bin") +
             result.firstError?.let { "：$it" }.orEmpty()
     }
 
@@ -355,13 +407,15 @@ class FilesViewModel(
             selectedPaths = state.selectedPaths.filterNot(::removedPath).toSet())
     }
 
-    private fun removeFiles(paths: List<String>, action: suspend () -> String) {
+    private fun removeFiles(paths: List<String>, action: suspend () -> String?) {
         if (_uiState.value.deleteBusy || paths.isEmpty() || paths.any { it.trim('/').indexOf('/') < 0 }) return
         _uiState.value = _uiState.value.copy(deleteBusy = true, error = null, message = null)
         viewModelScope.launch {
             try {
                 val result = action()
-                _uiState.value = _uiState.value.copy(message = result)
+                if (result != null) {
+                    _uiState.value = _uiState.value.copy(message = result)
+                }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { _uiState.value = _uiState.value.copy(error = e.message ?: bi("删除失败","Delete failed")) }
             finally { _uiState.value = _uiState.value.copy(deleteBusy = false) }
@@ -373,9 +427,17 @@ class FilesViewModel(
         if (state.archiveBusy || state.currentPath.isBlank() || state.selectedPaths.isEmpty()) return
         val parent = state.currentPath
         val filename = archiveName(stem, format) ?: return
+        val destFilePath = "${parent.trimEnd('/')}/$filename"
         val center = transferManager.operations
         val op = center.begin(com.synohub.core.dsm.OperationSource.ARCHIVE, filename, com.synohub.core.dsm.bi("正在提交到群晖", "Submitting to NAS"))
-        _uiState.value = state.copy(archiveBusy = true, error = null, message = null)
+        _uiState.value = state.copy(
+            archiveBusy = true,
+            archiveName = filename,
+            archiveProgress = null,
+            archiveDetail = "",
+            error = null,
+            message = null
+        )
         viewModelScope.launch {
             var submitted = false
             try {
@@ -384,9 +446,25 @@ class FilesViewModel(
                 val compressing = com.synohub.core.dsm.bi("群晖后台压缩中", "Compressing on NAS")
                 center.report(op, compressing)
                 if (_uiState.value.currentPath == parent && _uiState.value.selectedPaths == state.selectedPaths) clearSelection()
-                repository.awaitArchive(task) { progress -> center.report(op, compressing, progress) }
+                repository.awaitArchiveProgress(task, destFilePath) { update ->
+                    val stage = listOfNotNull(compressing, update.currentFile).joinToString(" · ")
+                    center.report(op, stage, update.progress, update.doneBytes, update.totalBytes)
+                    val pctText = update.progress?.let { "${(it * 100).toInt().coerceIn(0, 100)}%" }
+                    val bytesText = when {
+                        update.doneBytes != null && update.totalBytes != null ->
+                            "${com.synohub.core.dsm.DsmFormatters.formatBytes(update.doneBytes)} / ${com.synohub.core.dsm.DsmFormatters.formatBytes(update.totalBytes)}"
+                        update.doneBytes != null && update.doneBytes > 0L ->
+                            com.synohub.core.dsm.bi("已生成 ${com.synohub.core.dsm.DsmFormatters.formatBytes(update.doneBytes)}", "${com.synohub.core.dsm.DsmFormatters.formatBytes(update.doneBytes)} written")
+                        else -> null
+                    }
+                    val detail = listOfNotNull(pctText, bytesText, update.currentFile).joinToString(" · ")
+                    _uiState.value = _uiState.value.copy(
+                        archiveProgress = update.progress,
+                        archiveDetail = detail
+                    )
+                }
                 center.complete(op, com.synohub.core.dsm.bi("已创建", "Created") + " " + filename)
-                _uiState.value = _uiState.value.copy(message = bi("已创建 ${archiveName(stem, format)}", "Created ${archiveName(stem, format)}"))
+                _uiState.value = _uiState.value.copy(message = bi("已创建 $filename", "Created $filename"))
                 if (_uiState.value.currentPath == parent && !_uiState.value.isSelectionMode) refresh()
             } catch (e: CancellationException) {
                 if (submitted) center.unconfirmed(op, com.synohub.core.dsm.bi("已停止查询，请在群晖查看任务结果", "Monitoring stopped; check the NAS for the result"))
@@ -398,7 +476,12 @@ class FilesViewModel(
                 if (pollingInterrupted) center.unconfirmed(op, reason) else center.fail(op, reason)
                 _uiState.value = _uiState.value.copy(error = reason)
             } finally {
-                _uiState.value = _uiState.value.copy(archiveBusy = false)
+                _uiState.value = _uiState.value.copy(
+                    archiveBusy = false,
+                    archiveName = null,
+                    archiveProgress = null,
+                    archiveDetail = ""
+                )
             }
         }
     }
@@ -411,7 +494,6 @@ class FilesViewModel(
             expectedSize = item.sizeBytes,
             subfolder = "SynoHub"
         )
-        _uiState.value = _uiState.value.copy(message = bi("已加入传输队列: ${item.name}", "Queued: ${item.name}"))
     }
 
     fun downloadSelected(baseUrl: String) {
@@ -429,8 +511,7 @@ class FilesViewModel(
             )
         }
         _uiState.value = _uiState.value.copy(
-            selectedPaths = emptySet(),
-            message = bi("已加入传输队列（共 ${files.size} 项）", "${files.size} items queued")
+            selectedPaths = emptySet()
         )
     }
 
@@ -473,19 +554,17 @@ class FilesViewModel(
                         targetDisplayRoot = displayRoot
                     )
                 }
-                val skippedNote = if (plan.skippedFolders > 0) {
-                    bi("（跳过 ${plan.skippedFolders} 个无权限子目录）", " (${plan.skippedFolders} skipped)")
-                } else ""
                 val msg = when {
                     plan.files.isEmpty() && plan.emptyFolders.isNotEmpty() -> bi(
                         "已在 $displayRoot 创建空文件夹",
                         "Created empty folder(s) in $displayRoot"
                     )
                     plan.files.isEmpty() -> bi("所选目录没有可下载的文件", "No files found in the selected folder")
-                    else -> bi(
-                        "已加入传输队列（共 ${plan.files.size} 个文件 → $displayRoot）$skippedNote",
-                        "Queued ${plan.files.size} file(s) → $displayRoot$skippedNote"
+                    plan.skippedFolders > 0 -> bi(
+                        "已跳过 ${plan.skippedFolders} 个无权限子目录",
+                        "Skipped ${plan.skippedFolders} restricted folder(s)"
                     )
+                    else -> null
                 }
                 _uiState.value = _uiState.value.copy(
                     isPreparingFolderDownload = false,
@@ -562,44 +641,175 @@ class FilesViewModel(
         }
     }
 
-    fun uploadUri(context: Context, uri: Uri) {
-        val destPath = _uiState.value.currentPath
+    fun uploadUri(context: Context, uri: Uri, targetDestPath: String? = null) {
+        uploadUris(context, listOf(uri), targetDestPath)
+    }
+
+    fun uploadUris(context: Context, uris: List<Uri>, targetDestPath: String? = null) {
+        if (uris.isEmpty()) return
+        val destPath = resolveUploadDestination(targetDestPath, _uiState.value.currentPath)
         if (destPath.isBlank()) {
-            _uiState.value = _uiState.value.copy(error = bi("请先进入一个共享文件夹再上传", "Open a shared folder before uploading"))
+            _uiState.value = _uiState.value.copy(error = bi("请先选择要上传到的 NAS 文件夹", "Choose a destination NAS folder before uploading"))
             return
         }
         val resolver = context.contentResolver
-        var fileName = "upload_${System.currentTimeMillis()}"
-        var size = -1L
-        resolver.query(uri, null, null, null, null)?.use { cursor ->
-            if (cursor.moveToFirst()) {
-                val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
-                if (nameIdx >= 0 && !cursor.isNull(nameIdx)) fileName = cursor.getString(nameIdx) ?: fileName
-                if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) size = cursor.getLong(sizeIdx)
+        val appContext = context.applicationContext
+        uris.forEach { uri ->
+            var fileName = "upload_${System.currentTimeMillis()}"
+            var size = -1L
+            resolver.query(uri, null, null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    if (nameIdx >= 0 && !cursor.isNull(nameIdx)) fileName = cursor.getString(nameIdx) ?: fileName
+                    if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) size = cursor.getLong(sizeIdx)
+                }
+            }
+            if (size <= 0L) {
+                size = runCatching {
+                    resolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
+                }.getOrDefault(-1L)
+            }
+            val mime = resolver.getType(uri) ?: "application/octet-stream"
+            try {
+                resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (_: SecurityException) {
+                // Some document providers only grant access for the current session.
+            }
+            transferManager.enqueueUpload(
+                destFolderPath = destPath,
+                fileName = fileName,
+                mimeType = mime,
+                contentLength = size,
+                sourceUri = uri,
+                openStream = { appContext.contentResolver.openInputStream(uri) ?: error(bi("无法读取选中的文件", "Could not read the selected file")) }
+            )
+        }
+    }
+
+    fun uploadTreeUri(context: Context, treeUri: Uri, targetDestPath: String? = null) {
+        val destBase = resolveUploadDestination(targetDestPath, _uiState.value.currentPath)
+        if (destBase.isBlank()) {
+            _uiState.value = _uiState.value.copy(error = bi("请先选择要上传到的 NAS 文件夹", "Choose a destination NAS folder before uploading"))
+            return
+        }
+        val appContext = context.applicationContext ?: context
+        runCatching {
+            appContext.contentResolver.takePersistableUriPermission(treeUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isPreparingFolderUpload = true, error = null)
+            try {
+                val scan = withContext(Dispatchers.IO) { scanLocalDocumentTree(appContext, treeUri) }
+                val rootSegment = sanitizeUploadSegment(scan.rootFolderName).ifEmpty { "upload_${System.currentTimeMillis()}" }
+                val createdFolders = mutableSetOf<String>()
+                repository.ensureFolderPath(destBase, listOf(rootSegment), createdFolders)
+                for (emptySub in scan.emptyFolders) {
+                    repository.ensureFolderPath(destBase, listOf(rootSegment) + emptySub, createdFolders)
+                }
+                val folderPathByRel = mutableMapOf<List<String>, String>()
+                scan.files.forEach { file ->
+                    val nasFolder = folderPathByRel.getOrPut(file.relativeFolders) {
+                        repository.ensureFolderPath(destBase, listOf(rootSegment) + file.relativeFolders, createdFolders)
+                    }
+                    val docUri = file.uri
+                    transferManager.enqueueUpload(
+                        destFolderPath = nasFolder,
+                        fileName = file.name,
+                        mimeType = file.mimeType,
+                        contentLength = file.size,
+                        sourceUri = docUri,
+                        openStream = { appContext.contentResolver.openInputStream(docUri) ?: error(bi("无法读取选中的文件", "Could not read the selected file")) }
+                    )
+                }
+                if (_uiState.value.currentPath == destBase) {
+                    refresh()
+                }
+                val emptyMsg = if (scan.files.isEmpty()) {
+                    bi("已在 $destBase 创建空文件夹「$rootSegment」", "Created empty folder \"$rootSegment\" in $destBase")
+                } else null
+                _uiState.value = _uiState.value.copy(isPreparingFolderUpload = false, message = emptyMsg)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.value = _uiState.value.copy(
+                    isPreparingFolderUpload = false,
+                    error = e.message ?: bi("读取或创建上传文件夹失败", "Could not prepare folder upload")
+                )
             }
         }
-        if (size <= 0L) {
-            size = runCatching {
-                resolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
-            }.getOrDefault(-1L)
+    }
+
+    private fun scanLocalDocumentTree(context: Context, treeUri: Uri): LocalTreeScan {
+        val resolver = context.contentResolver
+        val treeDocId = DocumentsContract.getTreeDocumentId(treeUri)
+        val rootUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDocId)
+        val rootNameRaw = resolver.query(
+            rootUri,
+            arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+            null,
+            null,
+            null
+        )?.use { c ->
+            if (c.moveToFirst() && !c.isNull(0)) c.getString(0) else null
+        } ?: treeDocId.substringAfterLast(':', "folder").substringAfterLast('/', "folder")
+        val rootName = sanitizeUploadSegment(rootNameRaw).ifEmpty { "folder_${System.currentTimeMillis()}" }
+
+        val collectedFiles = mutableListOf<LocalTreeFile>()
+        val emptyDirs = mutableListOf<List<String>>()
+        val visitedIds = mutableSetOf(treeDocId)
+
+        fun walk(parentDocId: String, relFolders: List<String>, depth: Int) {
+            if (depth > 32) return
+            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
+            val projection = arrayOf(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE,
+                DocumentsContract.Document.COLUMN_SIZE
+            )
+            val subDirs = mutableListOf<Pair<String, String>>()
+            var hasAnyChild = false
+            resolver.query(childrenUri, projection, null, null, null)?.use { c ->
+                val idIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                val nameIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                val mimeIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                val sizeIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
+                while (c.moveToNext()) {
+                    val childId = if (idIdx >= 0 && !c.isNull(idIdx)) c.getString(idIdx) else continue
+                    val rawName = if (nameIdx >= 0 && !c.isNull(nameIdx)) c.getString(nameIdx) else continue
+                    val name = sanitizeUploadSegment(rawName)
+                    if (name.isEmpty()) continue
+                    val mime = (if (mimeIdx >= 0 && !c.isNull(mimeIdx)) c.getString(mimeIdx) else null)
+                        ?: "application/octet-stream"
+                    hasAnyChild = true
+                    if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                        if (visitedIds.add(childId)) {
+                            subDirs += childId to name
+                        }
+                    } else {
+                        val size = if (sizeIdx >= 0 && !c.isNull(sizeIdx)) c.getLong(sizeIdx) else -1L
+                        val childDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childId)
+                        collectedFiles += LocalTreeFile(
+                            uri = childDocUri,
+                            name = name,
+                            mimeType = mime,
+                            size = size,
+                            relativeFolders = relFolders
+                        )
+                    }
+                }
+            }
+            if (!hasAnyChild && relFolders.isNotEmpty()) {
+                emptyDirs += relFolders
+            }
+            for ((dirId, dirName) in subDirs) {
+                walk(dirId, relFolders + dirName, depth + 1)
+            }
         }
-        val mime = resolver.getType(uri) ?: "application/octet-stream"
-        val appContext = context.applicationContext
-        try {
-            resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        } catch (_: SecurityException) {
-            // Some document providers only grant access for the current session.
-        }
-        transferManager.enqueueUpload(
-            destFolderPath = destPath,
-            fileName = fileName,
-            mimeType = mime,
-            contentLength = size,
-            sourceUri = uri,
-            openStream = { appContext.contentResolver.openInputStream(uri) ?: error(bi("无法读取选中的文件", "Could not read the selected file")) }
-        )
-        _uiState.value = _uiState.value.copy(message = bi("已加入上传队列: $fileName", "Upload queued: $fileName"))
+
+        walk(treeDocId, emptyList(), 0)
+        return LocalTreeScan(rootFolderName = rootName, files = collectedFiles, emptyFolders = emptyDirs)
     }
 
     fun streamUrl(item: NasFileItem, baseUrl: String): String = repository.buildStreamUrl(item.path, baseUrl)

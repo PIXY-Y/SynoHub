@@ -220,7 +220,7 @@ class NativePackageInstallTest {
             assertTrue(assertThrows(IllegalStateException::class.java){f.run(f.version)}.message.orEmpty().contains("start_failed"))
             assertEquals(1,f.calls.count{it=="start"})
         }
-        for((p,state) in listOf(NasInstallPackage.BT to "start_failed", NasInstallPackage.RECYCLE to "volume_unmounted",
+        for((p,state) in listOf(NasInstallPackage.CLOUD to "start_failed", NasInstallPackage.RECYCLE to "volume_unmounted",
                                 NasInstallPackage.RECYCLE to "broken")) Fixture(p).use { f->
             f.status=state;f.version="0.1.0-1"
             assertThrows(IllegalStateException::class.java){f.run(f.version)}
@@ -301,6 +301,32 @@ class NativePackageInstallTest {
             val err=assertThrows(IllegalStateException::class.java){f.run("0.1.0-1")}
             assertTrue(err.message.orEmpty().contains("502"));assertTrue(err.message.orEmpty().contains("upgrade"))
             assertEquals(listOf("request","list"),f.calls.dropWhile { it!="request" })
+        }
+    }
+    @Test fun brokenBtWorkerUpdatesInPlaceAndRetriesStartFromStartFailed(){
+        Fixture(NasInstallPackage.BT,4532).use { f->
+            f.status="start_failed";f.version="0.1.3-3";f.after="start_failed";f.stalePollsAfterUpgrade=1
+            f.run("0.1.3-3"){it==4532}
+            val command=f.apply()
+            assertEquals(JsonPrimitive("upgrade"),command["method"])
+            assertEquals(listOf("request","list","list","start","list"),f.calls.dropWhile{it!="request"})
+            assertEquals(NasInstallPackage.BT.version,f.version)
+            assertEquals("running",f.status)
+        }
+        Fixture(NasInstallPackage.BT).use { f->
+            f.status="start_failed";f.version="0.1.3-4"
+            runBlocking {
+                f.client.installNativePackage(f.pkg,f.base,3,{"spk".byteInputStream()},{true},{it.first()},{},{},startOnly=true)
+            }
+            assertEquals(listOf("login","get","list","start","list"),f.calls)
+            assertEquals("running",f.status)
+        }
+        Fixture(NasInstallPackage.BT).use { f->
+            f.status="start_failed";f.version="0.1.3-4";f.afterStart="start_failed"
+            assertTrue(assertThrows(IllegalStateException::class.java){runBlocking {
+                f.client.installNativePackage(f.pkg,f.base,3,{"spk".byteInputStream()},{true},{it.first()},{},{},startOnly=true)
+            }}.message.orEmpty().contains("start_failed"))
+            assertEquals(1,f.calls.count{it=="start"})
         }
     }
     @Test fun failedDependencyStopsTheCompoundAndReportsTheExactMemberError(){

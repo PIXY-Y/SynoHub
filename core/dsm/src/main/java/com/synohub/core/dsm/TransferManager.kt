@@ -2,6 +2,7 @@ package com.synohub.core.dsm
 
 import android.content.ContentValues
 import android.content.Context
+import android.content.SharedPreferences
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -20,10 +21,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.UUID
@@ -106,8 +109,10 @@ class TransferManager(
     val operations: OperationTaskCenter = OperationTaskCenter.onDevice(context)
 ) {
     private val appContext: Context = context.applicationContext ?: context
-    private val prefs by lazy {
-        appContext.getSharedPreferences("synohub_transfer_prefs", Context.MODE_PRIVATE)
+    private val prefs: SharedPreferences? by lazy {
+        runCatching {
+            appContext.getSharedPreferences("synohub_transfer_prefs", Context.MODE_PRIVATE)
+        }.getOrNull()
     }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val jobs = ConcurrentHashMap<String, Job>()
@@ -115,16 +120,20 @@ class TransferManager(
     private val queuedDownloadIds = ArrayDeque<String>()
     private val pendingDownloadSpecs = ConcurrentHashMap<String, PendingDownload>()
     private val fallbackDownloadRunners = ConcurrentHashMap<String, suspend () -> Unit>()
+    private val activeUploadIds = LinkedHashSet<String>()
+    private val queuedUploadIds = ArrayDeque<String>()
+    private val uploadRunners = ConcurrentHashMap<String, suspend () -> Unit>()
+    private val gracefulPauseUploadIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
     private val _maxConcurrentDownloads = MutableStateFlow(
-        clampMaxConcurrentDownloads(prefs.getInt("max_concurrent_downloads", 3))
+        clampMaxConcurrentDownloads(prefs?.getInt("max_concurrent_downloads", 3) ?: 3)
     )
     val maxConcurrentDownloads: StateFlow<Int> = _maxConcurrentDownloads.asStateFlow()
 
     private val _defaultDownloadLocation = MutableStateFlow(
         DefaultDownloadLocation(
-            treeUri = prefs.getString("default_download_tree_uri", null),
-            displayName = prefs.getString("default_download_tree_label", null)
+            treeUri = prefs?.getString("default_download_tree_uri", null),
+            displayName = prefs?.getString("default_download_tree_label", null)
         )
     )
     val defaultDownloadLocation: StateFlow<DefaultDownloadLocation> = _defaultDownloadLocation.asStateFlow()
@@ -141,24 +150,25 @@ class TransferManager(
 
     fun setMaxConcurrentDownloads(limit: Int) {
         val clamped = clampMaxConcurrentDownloads(limit)
-        prefs.edit().putInt("max_concurrent_downloads", clamped).apply()
+        prefs?.edit()?.putInt("max_concurrent_downloads", clamped)?.apply()
         _maxConcurrentDownloads.value = clamped
         pumpDownloadQueue()
+        pumpUploadQueue()
     }
 
     fun setDefaultDownloadTree(treeUri: Uri?) {
         if (treeUri == null) {
-            prefs.edit()
-                .remove("default_download_tree_uri")
-                .remove("default_download_tree_label")
-                .apply()
+            prefs?.edit()
+                ?.remove("default_download_tree_uri")
+                ?.remove("default_download_tree_label")
+                ?.apply()
             _defaultDownloadLocation.value = DefaultDownloadLocation()
         } else {
             val label = formatTreeUriDisplayName(treeUri)
-            prefs.edit()
-                .putString("default_download_tree_uri", treeUri.toString())
-                .putString("default_download_tree_label", label)
-                .apply()
+            prefs?.edit()
+                ?.putString("default_download_tree_uri", treeUri.toString())
+                ?.putString("default_download_tree_label", label)
+                ?.apply()
             _defaultDownloadLocation.value = DefaultDownloadLocation(treeUri.toString(), label)
         }
     }
@@ -313,6 +323,63 @@ class TransferManager(
         starterList.forEach { it() }
     }
 
+    @Synchronized
+    private fun enqueueUploadSlot(id: String) {
+        if (id !in activeUploadIds && id !in queuedUploadIds) {
+            queuedUploadIds.addLast(id)
+        }
+        pumpUploadQueue()
+    }
+
+    @Synchronized
+    private fun releaseUploadSlot(id: String) {
+        activeUploadIds.remove(id)
+        queuedUploadIds.remove(id)
+        pumpUploadQueue()
+    }
+
+    @Synchronized
+    private fun pumpUploadQueue() {
+        val limit = _maxConcurrentDownloads.value
+        val starterList = mutableListOf<() -> Unit>()
+        while (activeUploadIds.size < limit && queuedUploadIds.isNotEmpty()) {
+            val nextId = queuedUploadIds.removeFirst()
+            val task = tasks.value.firstOrNull { it.id == nextId }
+            if (task == null || task.status != TransferStatus.QUEUED) {
+                uploadRunners.remove(nextId)
+                continue
+            }
+            val runner = uploadRunners[nextId] ?: continue
+            activeUploadIds.add(nextId)
+            starterList += {
+                if (jobs.containsKey(nextId)) {
+                    releaseUploadSlot(nextId)
+                } else {
+                    val job = scope.launch(start = CoroutineStart.LAZY) {
+                        runner()
+                    }
+                    jobs[nextId] = job
+                    job.invokeOnCompletion {
+                        jobs.remove(nextId, job)
+                        uploadRunners.remove(nextId)
+                        if (job.isCancelled) {
+                            updateTask(nextId) {
+                                it.copy(
+                                    status = if (it.hasUploadCheckpoint) TransferStatus.PAUSED else TransferStatus.CANCELLED,
+                                    rateBytesPerSec = null,
+                                    stage = ""
+                                )
+                            }
+                        }
+                        releaseUploadSlot(nextId)
+                    }
+                    job.start()
+                }
+            }
+        }
+        starterList.forEach { it() }
+    }
+
     fun enqueueUpload(
         destFolderPath: String,
         fileName: String,
@@ -338,8 +405,8 @@ class TransferManager(
         )
         _tasks.update { listOf(initial) + it }
 
-        val job = scope.launch(start = CoroutineStart.LAZY) {
-            updateTask(id) { it.copy(status = TransferStatus.RUNNING) }
+        uploadRunners[id] = {
+            updateTask(id) { it.copy(status = TransferStatus.RUNNING, errorMessage = null) }
             var stagedTemp: File? = null
             var pending: PendingUpload? = null
             try {
@@ -357,73 +424,79 @@ class TransferManager(
                     updateTask(id) { it.copy(hasUploadCheckpoint = true, totalBytes = prepared.size, stage = "") }
                     availability?.getOrThrow()
                     sendPendingUpload(prepared, transport)
-                    return@launch
-                }
-                val uploadLength: Long
-                val uploadStreamProvider: () -> InputStream
-                if (contentLength >= 0L) {
-                    uploadLength = contentLength
-                    uploadStreamProvider = openStream
                 } else {
-                    val uploadDir = File(appContext.cacheDir, "synohub_uploads").apply { mkdirs() }
-                    val tempFile = File.createTempFile("upload_", ".tmp", uploadDir)
-                    stagedTemp = tempFile
-                    openStream().use { input ->
-                        tempFile.outputStream().use { out -> input.copyTo(out) }
+                    val uploadLength: Long
+                    val uploadStreamProvider: () -> InputStream
+                    if (contentLength >= 0L) {
+                        uploadLength = contentLength
+                        uploadStreamProvider = openStream
+                    } else {
+                        val uploadDir = File(appContext.cacheDir, "synohub_uploads").apply { mkdirs() }
+                        val tempFile = File.createTempFile("upload_", ".tmp", uploadDir)
+                        stagedTemp = tempFile
+                        openStream().use { input ->
+                            tempFile.outputStream().use { out -> input.copyTo(out) }
+                        }
+                        uploadLength = tempFile.length()
+                        updateTask(id) { it.copy(totalBytes = uploadLength) }
+                        uploadStreamProvider = { tempFile.inputStream() }
                     }
-                    uploadLength = tempFile.length()
-                    updateTask(id) { it.copy(totalBytes = uploadLength) }
-                    uploadStreamProvider = { tempFile.inputStream() }
-                }
-                val storedName = resolveUploadName(fileName, ask = { existing ->
-                    updateTask(id) { it.copy(rateBytesPerSec = null, stage = bi("等待处理同名文件", "Waiting for a filename decision")) }
-                    uploadNamePrompts.ask(checkNotNull(account), destFolderPath, existing)
-                }) { candidate, overwrite -> uploadPaths.withPath(account, "$destFolderPath/$candidate") {
-                    check(account == client.sessionManager.gatewayAccountScope()) { bi("NAS 账号已切换，请重新上传。", "NAS account changed. Start the upload again.") }
-                    updateTask(id) { it.copy(name = candidate, savedLocation = "$destFolderPath/$candidate",
-                        stage = if (availability?.getOrNull() == false)
-                            bi("当前套件不支持续传", "The installed package does not support resume") else "",
-                        transferredBytes = 0, rateBytesPerSec = null) }
-                    // Check metadata before sending large files. The exclusive upload below also handles a race after the check.
-                    if (overwrite == null && client.isApiAvailable("SYNO.FileStation.CheckPermission")) {
-                        try {
-                            client.get("SYNO.FileStation.CheckPermission", 3, "write", mapOf(
-                                "path" to destFolderPath, "filename" to candidate, "create_only" to "true"))
-                        } catch (e: DsmException) {
-                            if (e.code != 408) throw e // Upload with create_parents can create a missing photo folder.
+                    val storedName = resolveUploadName(fileName, ask = { existing ->
+                        updateTask(id) { it.copy(rateBytesPerSec = null, stage = bi("等待处理同名文件", "Waiting for a filename decision")) }
+                        uploadNamePrompts.ask(checkNotNull(account), destFolderPath, existing)
+                    }) { candidate, overwrite -> uploadPaths.withPath(account, "$destFolderPath/$candidate") {
+                        check(account == client.sessionManager.gatewayAccountScope()) { bi("NAS 账号已切换，请重新上传。", "NAS account changed. Start the upload again.") }
+                        updateTask(id) { it.copy(name = candidate, savedLocation = "$destFolderPath/$candidate",
+                            stage = if (availability?.getOrNull() == false)
+                                bi("当前套件不支持续传", "The installed package does not support resume") else "",
+                            transferredBytes = 0, rateBytesPerSec = null) }
+                        // Check metadata before sending large files. The exclusive upload below also handles a race after the check.
+                        if (overwrite == null && client.isApiAvailable("SYNO.FileStation.CheckPermission")) {
+                            try {
+                                client.get("SYNO.FileStation.CheckPermission", 3, "write", mapOf(
+                                    "path" to destFolderPath, "filename" to candidate, "create_only" to "true"))
+                            } catch (e: DsmException) {
+                                if (e.code != 408) throw e // Upload with create_parents can create a missing photo folder.
+                            }
+                        }
+                        client.uploadFile(destFolderPath, candidate, mimeType, uploadLength, overwrite) {
+                            progressInputStream(uploadStreamProvider()) { done, speed ->
+                                updateTask(id) { it.copy(transferredBytes = done, rateBytesPerSec = speed.takeUnless { done == uploadLength },
+                                    stage = if (done == uploadLength) bi("等待群晖确认", "Waiting for NAS confirmation") else it.stage) }
+                            }
+                        }
+                    } }
+                    if (storedName == null) {
+                        updateTask(id) { it.copy(status = TransferStatus.CANCELLED, stage = bi("已跳过", "Skipped"), rateBytesPerSec = null) }
+                    } else {
+                        // The file is already stored. Dispatch visibility events before publishing
+                        // COMPLETED, and never report a successful upload as failed due to a UI callback.
+                        if (account != null) _confirmedUploads.emit(ConfirmedNasUpload(account, destFolderPath))
+                        val uploadedNasPath = destFolderPath.trimEnd('/') + "/" + storedName
+                        client.notifyLibraryFilesChanged(account, setOf(uploadedNasPath), restored = true)
+                        try { onCompleted(storedName) } catch (_: Exception) { /* NAS result is authoritative */ }
+                        updateTask(id) { task ->
+                            task.copy(
+                                status = TransferStatus.COMPLETED,
+                                transferredBytes = task.totalBytes,
+                                rateBytesPerSec = null,
+                                stage = "",
+                                savedLocation = uploadedNasPath,
+                                canDeleteNasOutput = true,
+                                nasOutputPaths = listOf(uploadedNasPath)
+                            )
                         }
                     }
-                    client.uploadFile(destFolderPath, candidate, mimeType, uploadLength, overwrite) {
-                        progressInputStream(uploadStreamProvider()) { done, speed ->
-                            updateTask(id) { it.copy(transferredBytes = done, rateBytesPerSec = speed.takeUnless { done == uploadLength },
-                                stage = if (done == uploadLength) bi("等待群晖确认", "Waiting for NAS confirmation") else it.stage) }
-                        }
-                    }
-                } }
-                if (storedName == null) {
-                    updateTask(id) { it.copy(status = TransferStatus.CANCELLED, stage = bi("已跳过", "Skipped"), rateBytesPerSec = null) }
-                    return@launch
-                }
-                // The file is already stored. Dispatch visibility events before publishing
-                // COMPLETED, and never report a successful upload as failed due to a UI callback.
-                if (account != null) _confirmedUploads.emit(ConfirmedNasUpload(account, destFolderPath))
-                val uploadedNasPath = destFolderPath.trimEnd('/') + "/" + storedName
-                client.notifyLibraryFilesChanged(account, setOf(uploadedNasPath), restored = true)
-                try { onCompleted(storedName) } catch (_: Exception) { /* NAS result is authoritative */ }
-                updateTask(id) { task ->
-                    task.copy(
-                        status = TransferStatus.COMPLETED,
-                        transferredBytes = task.totalBytes,
-                        rateBytesPerSec = null,
-                        stage = "",
-                        savedLocation = uploadedNasPath,
-                        canDeleteNasOutput = true,
-                        nasOutputPaths = listOf(uploadedNasPath)
-                    )
                 }
             } catch (_: CancellationException) {
                 if (pending != null) pausePendingUpload(id, null)
-                else updateTask(id) { it.copy(status = TransferStatus.CANCELLED, rateBytesPerSec = null, stage = "") }
+                else updateTask(id) {
+                    it.copy(
+                        status = if (it.hasUploadCheckpoint) TransferStatus.PAUSED else TransferStatus.CANCELLED,
+                        rateBytesPerSec = null,
+                        stage = ""
+                    )
+                }
             } catch (e: Exception) {
                 if (pending != null) pausePendingUpload(id, e)
                 else updateTask(id) {
@@ -436,17 +509,10 @@ class TransferManager(
                 }
             } finally {
                 stagedTemp?.let { runCatching { it.delete() } }
+                uploadRunners.remove(id)
             }
         }
-        jobs[id] = job
-        job.invokeOnCompletion {
-            jobs.remove(id, job)
-            if (job.isCancelled) updateTask(id) {
-                it.copy(status = if (it.hasUploadCheckpoint) TransferStatus.PAUSED else TransferStatus.CANCELLED,
-                    rateBytesPerSec = null, stage = "")
-            }
-        }
-        job.start()
+        enqueueUploadSlot(id)
         return id
     }
 
@@ -455,6 +521,7 @@ class TransferManager(
         val id = pending.id
         // Keep the same NAS task and fully received chunks when the user approves another name.
         var storedName: String? = null
+        var transientRetries = 0
         while (true) {
             try {
                 uploadPaths.withPath(pending.account, "${pending.folder}/${pending.name}") {
@@ -469,21 +536,76 @@ class TransferManager(
                         pending = pending.copy(remoteAttempted = true)
                         uploads.save(pending)
                     }
-                    var lastBytes = pending.confirmed
-                    var lastTime = android.os.SystemClock.elapsedRealtime()
-                    transport.transfer(pending.specification(), { uploads.open(pending) }) { ack ->
-                        if (ack != pending.confirmed) {
-                            pending = pending.copy(confirmed = ack)
-                            uploads.save(pending)
-                        }
-                        val now = android.os.SystemClock.elapsedRealtime()
-                        val elapsed = now - lastTime
-                        val rate = if (elapsed >= 350L && ack > lastBytes) (ack - lastBytes) * 1000L / elapsed else null
-                        if (elapsed >= 350L || ack < lastBytes) { lastBytes = ack; lastTime = now }
-                        updateTask(id) { it.copy(transferredBytes = ack,
-                            rateBytesPerSec = if (ack == pending.size) null else rate ?: it.rateBytesPerSec,
-                            stage = if (ack == pending.size) bi("等待群晖确认", "Waiting for NAS confirmation") else "") }
-                    }
+                    var chunkStartOffset = pending.confirmed
+                    var chunkStartMs = android.os.SystemClock.elapsedRealtime()
+                    var confirmedRateBps: Double? = null
+                    var lastUiUpdate = 0L
+                    val flexible = runCatching { transport.capabilities()?.flexibleChunk == true }.getOrDefault(false)
+                    transport.transfer(
+                        pending.specification(),
+                        { uploads.open(pending) },
+                        onAcknowledged = { ack ->
+                            if (ack != pending.confirmed) {
+                                pending = pending.copy(confirmed = ack)
+                                uploads.save(pending)
+                            }
+                            val now = android.os.SystemClock.elapsedRealtime()
+                            if (ack > chunkStartOffset) {
+                                val elapsed = (now - chunkStartMs).coerceAtLeast(1L)
+                                val chunkRate = (ack - chunkStartOffset) * 1000.0 / elapsed.toDouble()
+                                confirmedRateBps = confirmedRateBps?.let { it * 0.35 + chunkRate * 0.65 } ?: chunkRate
+                                chunkStartOffset = ack
+                                chunkStartMs = now
+                            }
+                            lastUiUpdate = now
+                            val pausingStage = if (id in gracefulPauseUploadIds) {
+                                bi("正在保存当前分片后暂停…", "Saving current chunk before pausing…")
+                            } else ""
+                            updateTask(id) {
+                                it.copy(
+                                    transferredBytes = ack,
+                                    rateBytesPerSec = if (ack == pending.size) null else confirmedRateBps?.toLong()?.coerceAtLeast(1L) ?: it.rateBytesPerSec,
+                                    stage = if (ack == pending.size) bi("等待群晖确认", "Waiting for NAS confirmation") else pausingStage
+                                )
+                            }
+                        },
+                        onSending = { sent ->
+                            val now = android.os.SystemClock.elapsedRealtime()
+                            if (lastUiUpdate == 0L || now - lastUiUpdate >= 150L) {
+                                lastUiUpdate = now
+                                val chunkElapsed = (now - chunkStartMs).coerceAtLeast(1L)
+                                val sentInChunk = (sent - chunkStartOffset).coerceAtLeast(0L)
+                                val ema = confirmedRateBps
+                                val displayRate: Long?
+                                val displayBytes: Long
+                                if (ema != null) {
+                                    val rawCumRate = sentInChunk * 1000.0 / chunkElapsed.toDouble()
+                                    val effective = if (chunkElapsed > 1500L && rawCumRate < ema) rawCumRate else ema
+                                    displayRate = effective.toLong().coerceAtLeast(1L)
+                                    val paced = chunkStartOffset + ((effective * chunkElapsed.toDouble()) / 1000.0).toLong()
+                                        .coerceAtMost(sentInChunk)
+                                    displayBytes = paced.coerceIn(pending.confirmed, (pending.size - 1L).coerceAtLeast(pending.confirmed))
+                                } else {
+                                    displayRate = if (chunkElapsed >= 400L && sentInChunk > 0L) {
+                                        (sentInChunk * 1000L / chunkElapsed).coerceAtLeast(1L)
+                                    } else null
+                                    displayBytes = sent.coerceIn(pending.confirmed, (pending.size - 1L).coerceAtLeast(pending.confirmed))
+                                }
+                                val pausingStage = if (id in gracefulPauseUploadIds) {
+                                    bi("正在保存当前分片后暂停…", "Saving current chunk before pausing…")
+                                } else ""
+                                updateTask(id) { cur ->
+                                    cur.copy(
+                                        transferredBytes = maxOf(cur.transferredBytes, displayBytes),
+                                        rateBytesPerSec = displayRate ?: cur.rateBytesPerSec,
+                                        stage = pausingStage
+                                    )
+                                }
+                            }
+                        },
+                        flexibleChunk = flexible,
+                        shouldPauseAfterChunk = { id in gracefulPauseUploadIds }
+                    )
                 }
                 storedName = pending.name
                 break
@@ -500,9 +622,27 @@ class TransferManager(
                 }
                 uploads.save(pending)
                 updateTask(id) { it.copy(name = pending.name, savedLocation = "${pending.folder}/${pending.name}", stage = "") }
+            } catch (e: IOException) {
+                coroutineContext.ensureActive()
+                if (id in gracefulPauseUploadIds) throw CancellationException("Paused during upload retry")
+                if (!isRetryableUploadIoError(e) ||
+                    pending.account != client.sessionManager.gatewayAccountScope() ||
+                    transientRetries >= 3
+                ) {
+                    throw e
+                }
+                transientRetries++
+                updateTask(id) {
+                    it.copy(
+                        rateBytesPerSec = null,
+                        stage = bi("网络波动，正在自动续传…", "Network hiccup, auto-resuming…")
+                    )
+                }
+                delay(1_000)
             }
         }
         withContext(NonCancellable) {
+            gracefulPauseUploadIds.remove(id)
             uploads.remove(id)
             val completed = uploadCallbacks.remove(id)
             if (storedName != null) {
@@ -526,25 +666,33 @@ class TransferManager(
     }
 
     private fun pausePendingUpload(id: String, error: Exception?) {
-        updateTask(id) { it.copy(status = TransferStatus.PAUSED, rateBytesPerSec = null, stage = "",
-            errorMessage = error?.message) }
+        gracefulPauseUploadIds.remove(id)
+        val confirmed = uploads.get(id)?.confirmed
+        updateTask(id) {
+            it.copy(
+                status = TransferStatus.PAUSED,
+                transferredBytes = confirmed ?: it.transferredBytes,
+                rateBytesPerSec = null,
+                stage = "",
+                errorMessage = error?.message
+            )
+        }
     }
 
     @Synchronized
     fun resumeUpload(id: String) {
         val row = tasks.value.firstOrNull { it.id == id && it.status == TransferStatus.PAUSED && it.hasUploadCheckpoint } ?: return
         val pending = uploads.get(id) ?: return
-        if (jobs.containsKey(id) || pending.account != client.sessionManager.gatewayAccountScope()) return
-        _tasks.update { list -> list.map { if (it == row) it.copy(status = TransferStatus.QUEUED, errorMessage = null) else it } }
-        val job = scope.launch(start = CoroutineStart.LAZY) {
+        if (jobs.containsKey(id) || id in activeUploadIds || id in queuedUploadIds || pending.account != client.sessionManager.gatewayAccountScope()) return
+        _tasks.update { list -> list.map { if (it.id == row.id) it.copy(status = TransferStatus.QUEUED, errorMessage = null, stage = "") else it } }
+        uploadRunners[id] = {
             updateTask(id) { it.copy(status = TransferStatus.RUNNING) }
             try { sendPendingUpload(pending, DsmResumableUploads(client, pending.account)) }
             catch (_: CancellationException) { pausePendingUpload(id, null) }
             catch (e: Exception) { pausePendingUpload(id, e) }
+            finally { uploadRunners.remove(id) }
         }
-        jobs[id] = job
-        job.invokeOnCompletion { jobs.remove(id, job); if (job.isCancelled) pausePendingUpload(id, null) }
-        job.start()
+        enqueueUploadSlot(id)
     }
 
     private fun downloadRow(item: PendingDownload, status: TransferStatus): TransferTask = TransferTask(
@@ -553,7 +701,7 @@ class TransferManager(
         direction = TransferDirection.DOWNLOAD,
         source = item.operation,
         totalBytes = item.checkpoint.total ?: item.expected.coerceAtLeast(0L),
-        transferredBytes = downloads.part(item.id).length(),
+        transferredBytes = persistedDownloadBytes(downloads.part(item.id), item.checkpoint),
         rateBytesPerSec = null,
         status = status,
         savedLocation = formatDownloadDisplayPath(item.targetDisplayRoot, item.subfolder, item.name),
@@ -577,7 +725,9 @@ class TransferManager(
     }
 
     private fun pendingStage(pending: PendingDownload): String {
-        val stored = downloads.part(pending.id).length()
+        val part = downloads.part(pending.id)
+        if (loadParallelChunkMap(part, pending.checkpoint) != null) return ""
+        val stored = part.length()
         return if (!pending.readyToPublish && stored > 0 && resumableOffset(pending.checkpoint, stored) == 0L)
             bi("连接未确认原文件版本，下次从头下载", "Source version not verified; next attempt starts again")
         else ""
@@ -598,7 +748,8 @@ class TransferManager(
                 setTaskState(id) { it.copy(status = TransferStatus.RUNNING, stage = "", errorMessage = null) }
                 val finalBytes = if (entry.readyToPublish && part.isFile && (entry.checkpoint.total == null || entry.checkpoint.total == size)) size else {
                     val offset = resumableOffset(entry.checkpoint, size)
-                    suspend fun fetch(start: Long): Long {
+                    val expectedTotal = entry.checkpoint.total ?: entry.expected
+                    suspend fun fetchSingle(start: Long): Long {
                         check(entry.account == client.sessionManager.gatewayAccountScope())
                         return client.downloadResponse(entry.source, start, entry.checkpoint.validator) { response ->
                             receiveDownload(response, start, entry.checkpoint, part, { checkpoint ->
@@ -628,12 +779,81 @@ class TransferManager(
                             }
                         }
                     }
+                    suspend fun fetchParallel(start: Long): Long {
+                        var lastBytes = start
+                        var tick = android.os.SystemClock.elapsedRealtime()
+                        return executeParallelRangeDownload(
+                            part = part,
+                            startOffset = start,
+                            previous = entry.checkpoint,
+                            fetchRange = { rStart, rEnd, validator, read ->
+                                check(entry.account == client.sessionManager.gatewayAccountScope())
+                                client.downloadRangeResponse(entry.source, rStart, rEnd, validator, forceHttp1 = true, read = read)
+                            },
+                            saveCheckpoint = { checkpoint ->
+                                entry = entry.copy(checkpoint = checkpoint, readyToPublish = false)
+                                downloads.save(entry)
+                                setTaskState(id) {
+                                    it.copy(
+                                        totalBytes = checkpoint.total ?: it.totalBytes,
+                                        transferredBytes = maxOf(it.transferredBytes, start)
+                                    )
+                                }
+                            },
+                            copyFullStream = { input, out, initial, expected ->
+                                lastBytes = initial
+                                tick = android.os.SystemClock.elapsedRealtime()
+                                copyTransferBytes(input, out, initial, expected) { count ->
+                                    val now = android.os.SystemClock.elapsedRealtime()
+                                    if (now - tick >= 350) {
+                                        val rate = (count - lastBytes) * 1000L / (now - tick)
+                                        setTaskState(id) { it.copy(transferredBytes = count, rateBytesPerSec = rate) }
+                                        tick = now
+                                        lastBytes = count
+                                    }
+                                }
+                            },
+                            onFallback200 = {
+                                if (start > 0L) {
+                                    setTaskState(id) {
+                                        it.copy(
+                                            transferredBytes = 0L,
+                                            stage = bi("服务器未接受续传，正在从头下载", "The server declined the range; restarting the download")
+                                        )
+                                    }
+                                }
+                            },
+                            onProgress = { downloaded, total ->
+                                val now = android.os.SystemClock.elapsedRealtime()
+                                if (now - tick >= 350) {
+                                    val rate = ((downloaded - lastBytes).coerceAtLeast(0L)) * 1000L / (now - tick)
+                                    setTaskState(id) {
+                                        it.copy(
+                                            totalBytes = total,
+                                            transferredBytes = downloaded.coerceAtMost(total),
+                                            rateBytesPerSec = rate
+                                        )
+                                    }
+                                    tick = now
+                                    lastBytes = downloaded
+                                }
+                            }
+                        )
+                    }
+                    val hasMap = loadParallelChunkMap(part, entry.checkpoint) != null
+                    val useParallel = hasMap || (isLoopbackTunnelUrl(client.activeBaseUrl()) &&
+                        expectedTotal - offset >= PARALLEL_DOWNLOAD_THRESHOLD_BYTES)
                     val done = try {
-                        fetch(offset)
+                        if (useParallel) fetchParallel(offset) else fetchSingle(offset)
                     } catch (e: DsmDownloadHttpException) {
                         if (offset <= 0L || e.status != 416) throw e
+                        deleteParallelChunkMap(part)
                         setTaskState(id) { it.copy(stage = bi("原断点已失效，正在从头下载", "The saved offset is stale; restarting the download")) }
-                        fetch(0)
+                        if (isLoopbackTunnelUrl(client.activeBaseUrl()) && expectedTotal >= PARALLEL_DOWNLOAD_THRESHOLD_BYTES) {
+                            fetchParallel(0L)
+                        } else {
+                            fetchSingle(0L)
+                        }
                     }
                     entry = entry.copy(checkpoint = entry.checkpoint.copy(total = done), readyToPublish = true)
                     downloads.save(entry)
@@ -685,7 +905,7 @@ class TransferManager(
             } catch (e: Exception) {
                 val cancelled = e is CancellationException || coroutineContext[Job]?.isCancelled == true
                 val message = if (cancelled) null else (e.message ?: bi("保存失败", "Save failed"))
-                val stored = downloads.part(id).length()
+                val stored = persistedDownloadBytes(downloads.part(id), entry.checkpoint)
                 val stage = if (cancelled) ""
                 else if (entry.readyToPublish) bi("下载完成但写入手机失败，可点继续重试", "Downloaded, failed writing locally; tap Resume")
                 else pendingStage(entry)
@@ -731,15 +951,32 @@ class TransferManager(
     }
 
     fun cancel(id: String) {
-        val removedFromQueue = synchronized(this) { queuedDownloadIds.remove(id) }
+        val removedFromDownloadQueue: Boolean
+        val removedFromUploadQueue: Boolean
+        synchronized(this) {
+            removedFromDownloadQueue = queuedDownloadIds.remove(id)
+            removedFromUploadQueue = queuedUploadIds.remove(id)
+            if (removedFromUploadQueue) uploadRunners.remove(id)
+        }
         val job = jobs[id]
-        if (job == null && removedFromQueue) {
+        if (job == null && (removedFromDownloadQueue || removedFromUploadQueue)) {
             setTaskState(id) {
                 if (it.hasLocalCheckpoint) it.copy(status = TransferStatus.PAUSED, rateBytesPerSec = null, stage = "")
                 else it.copy(status = TransferStatus.CANCELLED, rateBytesPerSec = null, stage = "")
             }
-            pumpDownloadQueue()
+            if (removedFromDownloadQueue) pumpDownloadQueue()
+            if (removedFromUploadQueue) pumpUploadQueue()
             return
+        }
+        val current = tasks.value.firstOrNull { it.id == id }
+        if (job != null && current != null && current.isActive && current.direction == TransferDirection.UPLOAD && current.hasUploadCheckpoint) {
+            if (gracefulPauseUploadIds.add(id)) {
+                updateTask(id) {
+                    if (it.isActive) it.copy(stage = bi("正在保存当前分片后暂停…", "Saving current chunk before pausing…")) else it
+                }
+                return
+            }
+            gracefulPauseUploadIds.remove(id)
         }
         job?.cancel()
         updateTask(id) {
@@ -776,10 +1013,14 @@ class TransferManager(
             synchronized(this) {
                 queuedDownloadIds.remove(row.id)
                 activeDownloadIds.remove(row.id)
+                queuedUploadIds.remove(row.id)
+                activeUploadIds.remove(row.id)
             }
             pendingDownloadSpecs.remove(row.id)
             fallbackDownloadRunners.remove(row.id)
+            uploadRunners.remove(row.id)
             val job = jobs.remove(row.id)
+            gracefulPauseUploadIds.remove(row.id)
             job?.cancel()
             job?.join()
             withContext(Dispatchers.IO) {
@@ -807,6 +1048,7 @@ class TransferManager(
             }
         }
         pumpDownloadQueue()
+        pumpUploadQueue()
     }
 
     suspend fun cancelAllActive(sources: Set<OperationSource>) {
@@ -867,6 +1109,51 @@ class TransferManager(
 
     suspend fun discardDownload(id: String) = discardCheckpoint(id)
 
+    suspend fun deleteInProgressTask(id: String, deleteLocalFiles: Boolean) {
+        val row = tasks.value.firstOrNull { it.id == id }
+        if (row?.isRemote == true) {
+            if (row.isActive || row.status == TransferStatus.PAUSED) {
+                operations.controlRemote(row.id, if (row.canDiscardRemote) "discard" else "cancel")
+            }
+            operations.removeRemoteTask(row.id)
+            return
+        }
+        synchronized(this) {
+            queuedDownloadIds.remove(id)
+            activeDownloadIds.remove(id)
+            queuedUploadIds.remove(id)
+            activeUploadIds.remove(id)
+        }
+        gracefulPauseUploadIds.remove(id)
+        pendingDownloadSpecs.remove(id)
+        fallbackDownloadRunners.remove(id)
+        uploadRunners.remove(id)
+        val job = jobs.remove(id)
+        job?.cancel()
+        job?.join()
+        withContext(Dispatchers.IO) {
+            val upload = uploads.get(id)
+            if (upload != null) {
+                if (deleteLocalFiles && upload.remoteAttempted) {
+                    runCatching { DsmResumableUploads(client, upload.account).discard(id) }
+                }
+                runCatching { uploads.remove(id) }
+                uploadCallbacks.remove(id)
+            }
+            if (downloads.get(id) != null || downloads.part(id).exists()) {
+                if (deleteLocalFiles) {
+                    runCatching { downloads.remove(id) }
+                } else {
+                    runCatching { downloads.removeRecordOnly(id) }
+                }
+            }
+        }
+        _tasks.update { list -> list.filterNot { it.id == id } }
+        remove(id)
+        pumpDownloadQueue()
+        pumpUploadQueue()
+    }
+
     fun remove(id: String) {
         operations.dismissFinished { it.id == id }
     }
@@ -910,9 +1197,12 @@ class TransferManager(
         synchronized(this) {
             queuedDownloadIds.clear()
             activeDownloadIds.clear()
+            queuedUploadIds.clear()
+            activeUploadIds.clear()
         }
         pendingDownloadSpecs.clear()
         fallbackDownloadRunners.clear()
+        uploadRunners.clear()
         val outstanding = jobs.values.toList()
         outstanding.forEach { it.cancel() }
         outstanding.forEach { it.join() }

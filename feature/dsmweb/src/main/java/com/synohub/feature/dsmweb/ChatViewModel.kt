@@ -444,7 +444,6 @@ class ChatViewModel(
             expectedSize = post.fileSize,
             subfolder = "SynoHub/Chat", source = com.synohub.core.dsm.OperationSource.CHAT
         )
-        _uiState.value = _uiState.value.copy(infoMessage = bi("已加入「传输」队列：$name", "Added to Transfers: $name"))
     }
 
     fun fileThumbUrl(postId: Long, baseUrl: String, expanded: Boolean = false): String =

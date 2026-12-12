@@ -1,5 +1,6 @@
 package com.synohub.feature.photos
 
+import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
@@ -14,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -58,6 +60,7 @@ private fun <K> Modifier.photoDragSelection(
     val current by rememberUpdatedState(selection)
     val onSelect by rememberUpdatedState(select)
     val onActive by rememberUpdatedState(onDragActive)
+    val view = LocalView.current
     return pointerInput(scroll, enabled) {
         if (!enabled) return@pointerInput
         val edge = 44.dp.toPx()
@@ -72,12 +75,18 @@ private fun <K> Modifier.photoDragSelection(
                 val before = current
                 var last = anchor
                 onActive(true)
-                onSelect(favoriteRange(before, ids, anchor, anchor))
+                var lastSelection = favoriteRange(before, ids, anchor, anchor)
+                onSelect(lastSelection)
                 fun extend() {
                     val next = indexAt(finger)?.takeIf { it in ids.indices } ?: return
                     if (next != last) {
                         last = next
-                        onSelect(favoriteRange(before, ids, anchor, next))
+                        val updated = favoriteRange(before, ids, anchor, next)
+                        if (updated != lastSelection) {
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            lastSelection = updated
+                        }
+                        onSelect(updated)
                     }
                 }
                 val edgeScroll = launch {

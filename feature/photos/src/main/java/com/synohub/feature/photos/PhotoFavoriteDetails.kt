@@ -326,6 +326,7 @@ internal fun PhotoFavoriteBrowser(
                         }
                     }
                     val favHaze = remember { HazeState() }
+                    val highlightedPhotoId = rememberPhotoReturnHighlight()
                     val indexEntries = remember(rows) { buildFavoriteIndexEntries(rows) }
                     val activeEntryIndex = remember(indexEntries, grid.firstVisibleItemIndex) {
                         if (indexEntries.isEmpty()) 0
@@ -389,6 +390,7 @@ internal fun PhotoFavoriteBrowser(
                                     .aspectRatio(1f)
                                     .clip(RoundedCornerShape(3.dp))
                                     .background(tileBg)
+                                    .photoReturnHighlightRing(item.viewerIdentity() == highlightedPhotoId, cornerRadius = 3.dp)
                                     .semantics {
                                         selected = isSelected
                                         if (!saving) onLongClick(bi("多选", "Select")) { toggle(item.id); true }

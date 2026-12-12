@@ -29,7 +29,7 @@ class TransferSortingAndTabsTest {
     )
 
     @Test
-    fun filterAndSortTransferTasksPinsRunningDownloadsAndUploadsAtTopAndSeparatesCompleted() {
+    fun filterAndSortTransferTasksPreservesInProgressOrderAndSeparatesCompleted() {
         val input = listOf(
             task("done", TransferStatus.COMPLETED),
             task("paused", TransferStatus.PAUSED),
@@ -44,7 +44,7 @@ class TransferSortingAndTabsTest {
 
         val inProgress = filterAndSortTransferTasks(input, TransferStatusTab.IN_PROGRESS)
         assertEquals(
-            listOf("dl_running", "ul_running", "op_running", "queued", "unconfirmed", "paused"),
+            listOf("paused", "queued", "op_running", "dl_running", "ul_running", "unconfirmed"),
             inProgress.map { it.id }
         )
 
@@ -61,5 +61,23 @@ class TransferSortingAndTabsTest {
         assertTrue(dragTransferSegmentTouches(box, Offset(50f, 50f), Offset(350f, 250f)))
         assertTrue(dragTransferSegmentTouches(box, Offset(150f, 150f), Offset(150f, 150f)))
         assertFalse(dragTransferSegmentTouches(box, Offset(0f, 50f), Offset(50f, 250f)))
+    }
+
+    @Test
+    fun uploadOnlyInProgressRemovalDoesNotPromptToDeleteDownloadedLocalFiles() {
+        val uploadTask = task("ul", TransferStatus.RUNNING, TransferDirection.UPLOAD)
+            .copy(hasUploadCheckpoint = true)
+        val spec = buildTransferRemovalDialogSpec(listOf(uploadTask), recycleOn = true)
+        assertTrue(spec.isUploadOnlyInProgress)
+        assertFalse(spec.showDeleteCopiesCheckbox)
+        assertFalse(spec.description.contains("本地"))
+        assertFalse(spec.description.contains("downloaded"))
+
+        val downloadTask = task("dl", TransferStatus.RUNNING, TransferDirection.DOWNLOAD)
+            .copy(hasDownloadCheckpoint = true)
+        val dlSpec = buildTransferRemovalDialogSpec(listOf(downloadTask), recycleOn = true)
+        assertFalse(dlSpec.isUploadOnlyInProgress)
+        assertTrue(dlSpec.showDeleteCopiesCheckbox)
+        assertTrue(dlSpec.checkboxLabel!!.contains("本地") || dlSpec.checkboxLabel!!.contains("downloaded"))
     }
 }

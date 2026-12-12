@@ -201,7 +201,7 @@ func (s *control) phoneTarget(ctx context.Context, sid, folder, filename string,
 
 func (s *control) phoneUpload(ctx context.Context, uid int, q request, chunk []byte) phoneReply {
 	if q.Action == "upload_capabilities" {
-		return phoneReply{200, obj{"version": 1, "chunk_bytes": phoneChunkBytes}, ""}
+		return phoneReply{200, obj{"version": 1, "chunk_bytes": phoneChunkBytes, "flexible_chunk": true}, ""}
 	}
 	if !phoneTaskID.MatchString(q.Task) {
 		return phoneFail(400, "上传任务编号无效")
@@ -299,7 +299,7 @@ func (s *control) phoneUpload(ctx context.Context, uid int, q request, chunk []b
 				j.Overwrite = phoneOverwrite(q)
 			}
 		}
-		if len(s.phoneRunning) >= 2 {
+		if len(s.phoneRunning) >= 4 {
 			return phoneFail(503, "NAS 正在保存其他上传，请稍后继续")
 		}
 		j.State, j.Message, j.DSMCode = phoneCommitting, "", 0
@@ -318,8 +318,11 @@ func (s *control) phoneUpload(ctx context.Context, uid int, q request, chunk []b
 
 func savePhoneChunk(dir string, j phoneJob, q request, chunk []byte) phoneReply {
 	sum := sha256.Sum256(chunk)
+	maxAllowed := min(int64(phoneChunkBytes), j.Total-q.Offset)
 	if q.Offset < 0 || q.Offset >= j.Total || len(chunk) == 0 || len(chunk) > phoneChunkBytes ||
-		int64(len(chunk)) != min(int64(phoneChunkBytes), j.Total-q.Offset) || hex.EncodeToString(sum[:]) != q.ChunkSHA256 {
+		(!q.Flexible && int64(len(chunk)) != maxAllowed) ||
+		(q.Flexible && int64(len(chunk)) > maxAllowed) ||
+		hex.EncodeToString(sum[:]) != q.ChunkSHA256 {
 		return phoneFail(400, "分片长度或 SHA-256 不匹配")
 	}
 	if q.Offset > j.Offset || (q.Offset < j.Offset && j.Offset-q.Offset < int64(len(chunk))) {

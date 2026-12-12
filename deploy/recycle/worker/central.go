@@ -51,9 +51,10 @@ func (r *recycle) digestTree(sid, virtual, real string) ([]centralNode, error) {
 		}
 		acl := "posix"
 		if f.Additional.Perm.IsACL {
-			acl, e = r.fs.accessProof(sid, phys)
-			if e != nil {
-				return e
+			if proof, err := r.fs.accessProof(sid, phys); err == nil && proof != "" {
+				acl = proof
+			} else {
+				acl = "acl-unverified"
 			}
 		}
 		n := centralNode{ACL: acl, Mode: f.Additional.Perm.Posix, Rel: rel, Dir: f.IsDir, UID: f.Additional.Owner.UID, GID: f.Additional.Owner.GID, Mtime: f.Additional.Time.Mtime}
@@ -208,9 +209,6 @@ func (r *recycle) trash(sid string, uid int, v string) (item, error) {
 	if !r.absent(sid, held) {
 		return item{}, errors.New("暂存名称已被占用")
 	}
-	if e = r.restoreTree(sid, j, "", held, filepath.Join(filepath.Dir(j.Real), path.Base(held))); e != nil {
-		return item{}, e
-	}
 	if e = os.Mkdir(pocket, 0700); e != nil {
 		return item{}, e
 	}
@@ -289,7 +287,7 @@ func (r *recycle) centralRecover(sid string, j record) error {
 		stageReal := filepath.Join(filepath.Dir(j.Real), path.Base(held))
 		if r.absent(sid, j.Item.Path) {
 			got, e := r.digestTree(sid, held, stageReal)
-			if e != nil || !sameAccess(j.Manifest, got) || !sameData(j.Manifest, got) {
+			if e != nil || !sameStructure(j.Manifest, got) || !sameData(j.Manifest, got) {
 				return nil
 			}
 			if e = r.fs.rename(sid, held, j.Item.Name); e != nil {
@@ -297,7 +295,7 @@ func (r *recycle) centralRecover(sid string, j record) error {
 			}
 		}
 		got, e := r.digestTree(sid, j.Item.Path, j.Real)
-		if e == nil && r.absent(sid, held) && sameAccess(j.Manifest, got) && sameData(j.Manifest, got) {
+		if e == nil && r.absent(sid, held) && sameStructure(j.Manifest, got) && sameData(j.Manifest, got) {
 			return r.centralPurge(sid, j)
 		}
 	}

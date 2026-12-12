@@ -1,17 +1,20 @@
 package com.synohub.feature.files
 
+import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
@@ -21,30 +24,50 @@ internal fun isFileSelectionPath(path: String): Boolean = path.count { it == '/'
 
 private data class VisibleFile(val path: String, val bounds: Rect)
 
+@Composable
 internal fun Modifier.dragFileSelection(
     state: LazyListState,
     scope: Any,
     onSelect: (Set<String>) -> Unit
-): Modifier = dragFileSelection(state, scope, state::scrollBy, onSelect) { width ->
-    val layout = state.layoutInfo
-    layout.visibleItemsInfo.mapNotNull { row ->
-        val path = row.key as? String ?: return@mapNotNull null
-        val top = (row.offset - layout.viewportStartOffset).toFloat()
-        VisibleFile(path, Rect(0f, top, width, top + row.size))
+): Modifier {
+    val view = LocalView.current
+    return dragFileSelection(
+        state,
+        scope,
+        state::scrollBy,
+        onSelect,
+        { view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) }
+    ) { width ->
+        val layout = state.layoutInfo
+        layout.visibleItemsInfo.mapNotNull { row ->
+            val path = row.key as? String ?: return@mapNotNull null
+            val top = (row.offset - layout.viewportStartOffset).toFloat()
+            VisibleFile(path, Rect(0f, top, width, top + row.size))
+        }
     }
 }
 
+@Composable
 internal fun Modifier.dragFileSelection(
     state: LazyGridState,
     scope: Any,
     onSelect: (Set<String>) -> Unit
-): Modifier = dragFileSelection(state, scope, state::scrollBy, onSelect) { _ ->
-    val layout = state.layoutInfo
-    layout.visibleItemsInfo.mapNotNull { tile ->
-        val path = tile.key as? String ?: return@mapNotNull null
-        val x = tile.offset.x.toFloat()
-        val y = (tile.offset.y - layout.viewportStartOffset).toFloat()
-        VisibleFile(path, Rect(x, y, x + tile.size.width, y + tile.size.height))
+): Modifier {
+    val view = LocalView.current
+    return dragFileSelection(
+        state,
+        scope,
+        state::scrollBy,
+        onSelect,
+        { view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) }
+    ) { _ ->
+        val layout = state.layoutInfo
+        layout.visibleItemsInfo.mapNotNull { tile ->
+            val path = tile.key as? String ?: return@mapNotNull null
+            val x = tile.offset.x.toFloat()
+            val y = (tile.offset.y - layout.viewportStartOffset).toFloat()
+            VisibleFile(path, Rect(x, y, x + tile.size.width, y + tile.size.height))
+        }
     }
 }
 
@@ -53,18 +76,27 @@ private fun Modifier.dragFileSelection(
     scope: Any,
     scrollBy: suspend (Float) -> Float,
     onSelect: (Set<String>) -> Unit,
+    onTick: () -> Unit,
     visibleFiles: (Float) -> List<VisibleFile>
 ): Modifier = pointerInput(list, scope) {
     coroutineScope {
         var position: Offset? = null
         var scroller: Job? = null
+        var swept = emptySet<String>()
         val edge = 44.dp.toPx()
         val step = 11.dp.toPx()
         fun visit(from: Offset, to: Offset) {
             val paths = visibleFiles(size.width.toFloat()).mapNotNullTo(mutableSetOf()) { file ->
                 file.path.takeIf { isFileSelectionPath(it) && dragSegmentTouches(file.bounds, from, to) }
             }
-            if (paths.isNotEmpty()) onSelect(paths)
+            if (paths.isNotEmpty()) {
+                val newlyHit = paths - swept
+                if (newlyHit.isNotEmpty()) {
+                    swept = swept + newlyHit
+                    onTick()
+                }
+                onSelect(paths)
+            }
         }
         fun end() {
             scroller?.cancel()
@@ -98,6 +130,7 @@ private fun Modifier.dragFileSelection(
                 isFileSelectionPath(it.path) && it.bounds.contains(held.position)
             }) return@awaitEachGesture
             position = held.position
+            swept = emptySet()
             visit(held.position, held.position)
             try {
                 do {

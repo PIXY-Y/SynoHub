@@ -13,8 +13,11 @@ import com.synohub.feature.files.FileRecycleClient
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -73,6 +76,8 @@ class PhotosViewModel(
 
     private val _uiState = MutableStateFlow(PhotosUiState())
     val uiState: StateFlow<PhotosUiState> = _uiState.asStateFlow()
+    private val _recycleEvents = MutableSharedFlow<Int>(extraBufferCapacity = 8)
+    val recycleEvents: SharedFlow<Int> = _recycleEvents.asSharedFlow()
     internal val favoriteRevision = MutableStateFlow(0)
 
     private var loadJob: Job? = null
@@ -177,11 +182,6 @@ class PhotosViewModel(
                 source = com.synohub.core.dsm.OperationSource.PHOTOS, sourceUri = item.sourceUri, openStream = item.open,
                 onCompleted = { storedName -> onManualUploadConfirmed(destination, storedName) })
         }
-        _uiState.value = _uiState.value.copy(
-            message = if (folder != null) bi("${media.size} 项已加入传输队列 → $folder", "Queued ${media.size} items → $folder")
-            else bi("${media.size} 项已加入队列，将按年/月传到 ${destination.defaultManualUploadFolder}",
-                "Queued ${media.size} items for ${destination.defaultManualUploadFolder}, grouped by year/month")
-        )
     }
 
     // File Station confirms storage before Photos finishes indexing. Refresh the visible
@@ -388,7 +388,6 @@ class PhotosViewModel(
             expectedSize = item.filesize,
             subfolder = "SynoHub/Photos", source = com.synohub.core.dsm.OperationSource.PHOTOS
         )
-        _uiState.value = _uiState.value.copy(message = bi("已加入传输队列: ${item.filename}", "Added to transfers: ${item.filename}"))
     }
 
     fun downloadSelected(baseUrl: String) {
@@ -403,8 +402,7 @@ class PhotosViewModel(
             )
         }
         _uiState.value = _uiState.value.copy(
-            selectedKeys = emptySet(),
-            message = bi("已加入传输队列（共 ${selected.size} 项）", "Added ${selected.size} items to transfers")
+            selectedKeys = emptySet()
         )
     }
 
@@ -442,11 +440,14 @@ class PhotosViewModel(
                 val paths = if (recycle) recycledPaths else acknowledged.mapNotNull(PhotoItem::ownFilePath).toSet()
                 val removed = acknowledged.map(PhotoItem::viewerIdentity).toSet()
                 val remaining = current.items.filterNot { it.viewerIdentity() in removed }
+                if (recycle) {
+                    _recycleEvents.tryEmit(acknowledged.size)
+                }
                 _uiState.value = current.copy(
                     items = remaining,
                     selectedKeys = current.selectedKeys - removed,
                     removedFilePaths = current.removedFilePaths.changed(paths, restored = false),
-                    message = if (recycle) bi("已移入回收站 ${acknowledged.size} 项", "Moved ${acknowledged.size} items to the recycle bin")
+                    message = if (recycle) current.message
                         else bi("已删除 ${acknowledged.size} 项", "Deleted ${acknowledged.size} items")
                 )
                 refreshAfterFileChange()

@@ -119,10 +119,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -179,6 +181,7 @@ fun FilesScreen(
         mutableStateOf(FirstVisitGuide.isPending(context, FirstVisitGuide.KEY_FILES_GESTURES_V1))
     }
     val snackbarHostState = remember { SnackbarHostState() }
+    val folderScrollCache = remember { mutableMapOf<String, Pair<Int, Int>>() }
     LaunchedEffect(state.isSelectionMode) { onSelectionModeChange(state.isSelectionMode) }
     DisposableEffect(Unit) { onDispose { onSelectionModeChange(false) } }
 
@@ -196,11 +199,29 @@ fun FilesScreen(
     var playingVideoItem by remember { mutableStateOf<NasFileItem?>(null) }
     var actionSheetItem by remember { mutableStateOf<NasFileItem?>(null) }
 
+    var showUploadSheet by remember(viewModel) { mutableStateOf(false) }
+    var uploadDestOverride by remember(state.currentPath) { mutableStateOf<String?>(null) }
+    var pendingUploadDest by remember { mutableStateOf<String?>(null) }
+    var pendingUploadActionAfterPick by remember { mutableStateOf<String?>(null) }
+    val effectiveUploadDest = resolveUploadDestination(uploadDestOverride, state.currentPath)
+
     val uploadLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            viewModel.uploadUri(context, uri)
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        val dest = pendingUploadDest
+        pendingUploadDest = null
+        if (uris.isNotEmpty()) {
+            viewModel.uploadUris(context, uris, dest)
+        }
+    }
+
+    val uploadFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        val dest = pendingUploadDest
+        pendingUploadDest = null
+        if (treeUri != null) {
+            viewModel.uploadTreeUri(context, treeUri, dest)
         }
     }
 
@@ -247,7 +268,10 @@ fun FilesScreen(
             return
         }
         when (item.category) {
-            FileCategory.FOLDER -> viewModel.loadPath(item.path)
+            FileCategory.FOLDER -> {
+                folderScrollCache.remove(item.path)
+                viewModel.loadPath(item.path)
+            }
             FileCategory.IMAGE -> previewImageItem = item
             FileCategory.VIDEO -> playingVideoItem = item
             FileCategory.TEXT -> viewModel.openTextPreview(item)
@@ -257,7 +281,7 @@ fun FilesScreen(
         }
     }
 
-    val hasUploadFab = state.currentPath.isNotBlank() && !state.isSelectionMode
+    val hasUploadFab = !state.isSelectionMode
     Scaffold(
         modifier = modifier,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -270,10 +294,10 @@ fun FilesScreen(
         floatingActionButton = {
             if (hasUploadFab) {
                 FloatingActionButton(
-                    onClick = { uploadLauncher.launch(arrayOf("*/*")) },
+                    onClick = { showUploadSheet = true },
                     modifier = Modifier.padding(bottom = if (visualStyle.usesFloatingDock) 86.dp else 0.dp)
                 ) {
-                    Icon(Icons.Outlined.UploadFile, contentDescription = bi("上传文件", "Upload file"))
+                    Icon(Icons.Outlined.UploadFile, contentDescription = bi("上传文件或文件夹", "Upload files or folder"))
                 }
             }
         }
@@ -370,13 +394,44 @@ fun FilesScreen(
             )
             HorizontalDivider()
 
-            if (state.deleteBusy) androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (state.deleteBusy || state.isPreparingFolderUpload) androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
             if (state.archiveBusy) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(bi("正在群晖上创建压缩包…", "Creating archive on the NAS…"), modifier = Modifier.weight(1f).padding(12.dp))
+                val archiveHeadline = state.archiveName?.let {
+                    bi("正在群晖上压缩：$it", "Compressing on NAS: $it")
+                } ?: bi("正在群晖上创建压缩包…", "Creating archive on the NAS…")
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            archiveHeadline,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (state.archiveDetail.isNotBlank()) {
+                            Text(
+                                state.archiveDetail,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                     if (onOpenArchiveTasks != null) TextButton(onClick = onOpenArchiveTasks) { Text(bi("查看进度", "View progress")) }
                 }
-                androidx.compose.material3.LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                val archiveProg = state.archiveProgress
+                if (archiveProg != null) {
+                    androidx.compose.material3.LinearProgressIndicator(
+                        progress = { archiveProg },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else {
+                    androidx.compose.material3.LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
             }
             val filesHaze = remember { HazeState() }
             val selectionBarMaxWidth = if (LocalConfiguration.current.screenWidthDp >= 600) 520.dp else 440.dp
@@ -407,9 +462,22 @@ fun FilesScreen(
                         animationSpec = tween(180),
                         label = "filesViewMode"
                     ) { showGrid ->
+                        key(state.currentPath, state.isSearching) {
+                        val activePath = state.currentPath
+                        val activeSearching = state.isSearching
+                        val savedPos = if (activeSearching) (0 to 0) else (folderScrollCache[activePath] ?: (0 to 0))
                         if (showGrid) {
                             val gridCols = LocalConfiguration.current.screenWidthDp.let { if (it >= 840) 6 else if (it >= 600) 5 else 3 }
-                            val gridState = rememberLazyGridState()
+                            val gridState = rememberLazyGridState(
+                                initialFirstVisibleItemIndex = savedPos.first,
+                                initialFirstVisibleItemScrollOffset = savedPos.second
+                            )
+                            if (!activeSearching) {
+                                LaunchedEffect(gridState, activePath) {
+                                    snapshotFlow { gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset }
+                                        .collect { folderScrollCache[activePath] = it }
+                                }
+                            }
                             val dragScope = state.currentPath
                             LazyVerticalGrid(
                                 columns = GridCells.Fixed(gridCols),
@@ -441,7 +509,16 @@ fun FilesScreen(
                                 }
                             }
                         } else {
-                            val listState = rememberLazyListState()
+                            val listState = rememberLazyListState(
+                                initialFirstVisibleItemIndex = savedPos.first,
+                                initialFirstVisibleItemScrollOffset = savedPos.second
+                            )
+                            if (!activeSearching) {
+                                LaunchedEffect(listState, activePath) {
+                                    snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+                                        .collect { folderScrollCache[activePath] = it }
+                                }
+                            }
                             val dragScope = state.currentPath to state.searchQuery
                             val atRoot = state.currentPath.isBlank() && !state.isSearching
                             LazyColumn(
@@ -498,6 +575,7 @@ fun FilesScreen(
                                     if (!atRoot) HorizontalDivider(thickness = 0.5.dp)
                                 }
                             }
+                        }
                         }
                     }
                 }
@@ -734,6 +812,43 @@ fun FilesScreen(
         )
     }
 
+    if (showUploadSheet) {
+        UploadActionSheet(
+            destinationPath = effectiveUploadDest,
+            currentPath = state.currentPath,
+            isPreparingFolderUpload = state.isPreparingFolderUpload,
+            onDismiss = { showUploadSheet = false },
+            onPickDestination = {
+                showUploadSheet = false
+                pendingUploadActionAfterPick = "sheet"
+                viewModel.openFolderPicker(PickerMode.UPLOAD_DEST)
+            },
+            onResetDestination = { uploadDestOverride = null },
+            onUploadFiles = {
+                if (effectiveUploadDest.isBlank()) {
+                    showUploadSheet = false
+                    pendingUploadActionAfterPick = "files"
+                    viewModel.openFolderPicker(PickerMode.UPLOAD_DEST)
+                } else {
+                    pendingUploadDest = effectiveUploadDest
+                    showUploadSheet = false
+                    uploadLauncher.launch(arrayOf("*/*"))
+                }
+            },
+            onUploadFolder = {
+                if (effectiveUploadDest.isBlank()) {
+                    showUploadSheet = false
+                    pendingUploadActionAfterPick = "folder"
+                    viewModel.openFolderPicker(PickerMode.UPLOAD_DEST)
+                } else {
+                    pendingUploadDest = effectiveUploadDest
+                    showUploadSheet = false
+                    uploadFolderLauncher.launch(null)
+                }
+            }
+        )
+    }
+
     state.pickerMode?.let { mode ->
         FolderPickerDialog(
             mode = mode,
@@ -744,8 +859,35 @@ fun FilesScreen(
             onNavigateUp = viewModel::navigatePickerUp,
             onEnterFolder = viewModel::loadPickerPath,
             onCreateFolder = viewModel::createFolderInPicker,
-            onConfirm = viewModel::confirmCopyOrMove,
-            onDismiss = viewModel::closeFolderPicker
+            onConfirm = {
+                if (mode == PickerMode.UPLOAD_DEST) {
+                    val chosen = state.pickerPath
+                    val nextAction = pendingUploadActionAfterPick
+                    pendingUploadActionAfterPick = null
+                    uploadDestOverride = chosen
+                    viewModel.closeFolderPicker()
+                    when (nextAction) {
+                        "files" -> {
+                            pendingUploadDest = chosen
+                            uploadLauncher.launch(arrayOf("*/*"))
+                        }
+                        "folder" -> {
+                            pendingUploadDest = chosen
+                            uploadFolderLauncher.launch(null)
+                        }
+                        else -> showUploadSheet = true
+                    }
+                } else {
+                    viewModel.confirmCopyOrMove()
+                }
+            },
+            onDismiss = {
+                if (mode == PickerMode.UPLOAD_DEST && pendingUploadActionAfterPick == "sheet") {
+                    showUploadSheet = true
+                }
+                pendingUploadActionAfterPick = null
+                viewModel.closeFolderPicker()
+            }
         )
     }
 }
@@ -1257,6 +1399,104 @@ private fun FileRow(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun UploadActionSheet(
+    destinationPath: String,
+    currentPath: String,
+    isPreparingFolderUpload: Boolean,
+    onDismiss: () -> Unit,
+    onPickDestination: () -> Unit,
+    onResetDestination: () -> Unit,
+    onUploadFiles: () -> Unit,
+    onUploadFolder: () -> Unit
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                bi("上传到群晖 NAS", "Upload to Synology NAS"),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable(enabled = !isPreparingFolderUpload, onClick = onPickDestination)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        Icons.Outlined.Folder,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            bi("上传目标文件夹", "Upload destination"),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            destinationPath.ifBlank {
+                                bi("未选择（点右侧选定共享文件夹）", "Not selected (tap Change to pick a folder)")
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (currentPath.isNotBlank() && destinationPath != currentPath) {
+                        TextButton(onClick = onResetDestination, enabled = !isPreparingFolderUpload) {
+                            Text(bi("当前目录", "Current"))
+                        }
+                    }
+                    TextButton(onClick = onPickDestination, enabled = !isPreparingFolderUpload) {
+                        Text(bi("选择其他", "Change"))
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Button(
+                    onClick = onUploadFiles,
+                    enabled = !isPreparingFolderUpload,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Outlined.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(bi("上传文件", "Upload files"))
+                }
+                OutlinedButton(
+                    onClick = onUploadFolder,
+                    enabled = !isPreparingFolderUpload,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Outlined.Folder, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(bi("上传文件夹", "Upload folder"))
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun FolderPickerDialog(
     mode: PickerMode,
@@ -1302,7 +1542,8 @@ private fun FolderPickerDialog(
                     }
                     Column(Modifier.weight(1f).padding(horizontal = 6.dp)) {
                         Text(
-                            bi("选择目标目录（${mode.label} $selectedCount 项）", "Choose a destination ($selectedCount selected)"),
+                            if (mode == PickerMode.UPLOAD_DEST) bi("选择上传目标目录", "Choose upload destination")
+                            else bi("选择目标目录（${mode.label} $selectedCount 项）", "Choose a destination ($selectedCount selected)"),
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -1513,23 +1754,6 @@ private fun ImagePreviewDialog(
                         }
                     }
                 }
-
-                if (justDownloaded) {
-                    Surface(
-                        color = Color(0xCC166534),
-                        shape = RoundedCornerShape(999.dp),
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = 36.dp)
-                    ) {
-                        Text(
-                            bi("已加入「传输」队列，可到传输页查看进度", "Queued. Open Transfers to see progress."),
-                            color = Color.White,
-                            style = MaterialTheme.typography.labelMedium,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                        )
-                    }
-                }
             }
         }
     }
@@ -1602,22 +1826,6 @@ private fun TextPreviewDialog(
                                 .fillMaxSize()
                                 .verticalScroll(rememberScrollState())
                                 .padding(16.dp)
-                        )
-                    }
-                }
-                if (justDownloaded) {
-                    Surface(
-                        color = Color(0xEE166534),
-                        shape = RoundedCornerShape(999.dp),
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = 28.dp)
-                    ) {
-                        Text(
-                            bi("已加入「传输」队列，可到传输页查看进度", "Queued. Open Transfers to see progress."),
-                            color = Color.White,
-                            style = MaterialTheme.typography.labelMedium,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                         )
                     }
                 }

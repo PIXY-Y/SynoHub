@@ -12,12 +12,15 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.*
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
-private val obsoleteBundledPeers = listOf("tcp://public.easytier.top:11010")
-private fun CloudPkgStatus.suppliesNewPeers() = status=="running" && (version=="0.1.0-4" || canUpgradeBundled("0.1.0-4",version))
+private val obsoleteBundledPeerSets = setOf(
+    listOf("tcp://public.easytier.top:11010"),
+    listOf("tcp://dreamlife.indevs.in:11010", "wss://easytier-us.slarker.me:11011")
+)
+private fun CloudPkgStatus.suppliesNewPeers() = status=="running" && (version=="0.1.0-5" || canUpgradeBundled("0.1.0-5",version))
 
 internal fun migratedConnectProfile(local:ServerProfile, status:CloudPkgStatus, exported:String):ServerProfile? {
     val old=local.easyTier
-    if(old.peers!=obsoleteBundledPeers || old.networkName.isBlank() || old.networkSecret.isBlank() || old.nasVirtualIp.isBlank()) return null
+    if(old.peers !in obsoleteBundledPeerSets || old.networkName.isBlank() || old.networkSecret.isBlank() || old.nasVirtualIp.isBlank()) return null
     if(!status.suppliesNewPeers()) return null
     val actual=ProfileImportParser.parseAndMerge(exported,ServerProfile(easyTier=EasyTierConfig(peers=emptyList()))).profile.easyTier
     if(actual.networkName!=old.networkName || actual.networkSecret!=old.networkSecret ||
@@ -28,7 +31,7 @@ internal fun migratedConnectProfile(local:ServerProfile, status:CloudPkgStatus, 
 /** Resolve an obsolete built-in peer only from this logged-in NAS's own verified pairing profile. */
 suspend fun refreshBundledConnectPeers(client:DsmClient,profiles:ProfileRepository):ServerProfile? {
     val before=profiles.load() ?: return null
-    if(before.easyTier.peers!=obsoleteBundledPeers || before.easyTier.networkSecret.isBlank() || client.sessionManager.packageLanIdentity()==null) return null
+    if(before.easyTier.peers !in obsoleteBundledPeerSets || before.easyTier.networkSecret.isBlank() || client.sessionManager.packageLanIdentity()==null) return null
     return try {
         val base=client.activeBaseUrl()
         if(base.toHttpUrlOrNull()?.isHttps!=true || (before.trustSelfSigned && before.pinnedCertSha256.isBlank())) return null

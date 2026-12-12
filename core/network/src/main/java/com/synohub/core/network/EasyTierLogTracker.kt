@@ -69,5 +69,37 @@ class EasyTierLogTracker(
         private val DST_PEER_REGEX = Regex("""dst_peer_id:\s*(\d+)""")
         private val TUNNEL_TYPE_REGEX = Regex("""tunnel_type:\s*"([^"]+)"""")
         private val REMOTE_ADDR_REGEX = Regex("""remote_addr:\s*Some\(Url\s*\{\s*url:\s*"([^"]+)"""")
+        private val MY_NAT_REGEX = Regex("""my_nat_type=([A-Za-z0-9_()]+)""")
+        private val PEER_NAT_REGEX = Regex("""peer_nat_type=([A-Za-z0-9_()]+)""")
+
+        fun extractDiagnosticHint(logs: List<String>, linkStatus: EasyTierLinkStatus): String? {
+            if (linkStatus !is EasyTierLinkStatus.Relay) return null
+            val tail = logs.takeLast(80)
+            val recent = tail.joinToString("\n").lowercase()
+            val punchLine = tail.lastOrNull { it.contains("my_nat_type=") || it.contains("peer_nat_type=") }
+            val myNat = punchLine?.let { MY_NAT_REGEX.find(it)?.groupValues?.get(1) }
+            val peerNat = punchLine?.let { PEER_NAT_REGEX.find(it)?.groupValues?.get(1) }
+            val natSuffixZh = if (myNat != null || peerNat != null) {
+                "（本机 NAT: ${myNat ?: "未知"} · NAS NAT: ${peerNat ?: "未知"}）"
+            } else ""
+            val natSuffixEn = if (myNat != null || peerNat != null) {
+                " (Phone NAT: ${myNat ?: "Unknown"}, NAS NAT: ${peerNat ?: "Unknown"})"
+            } else ""
+            return when {
+                recent.contains("hole punching failed") || recent.contains("symmetric") -> networkText(
+                    "诊断：UDP 打洞未成功$natSuffixZh，可能受蜂窝对称 NAT 或家庭宽带缺少可用 IPv6 影响，当前已自动走中转。",
+                    "Diagnosis: UDP hole punching failed$natSuffixEn; likely cellular symmetric NAT or unavailable home IPv6. Using relay automatically."
+                )
+                recent.contains("stun bind request failed") -> networkText(
+                    "诊断：STUN 公网探测失败或超时$natSuffixZh，正在使用中转通道。",
+                    "Diagnosis: UDP STUN probe failed or timed out$natSuffixEn; using relay fallback."
+                )
+                myNat != null || peerNat != null -> networkText(
+                    "诊断：正在尝试直连打洞$natSuffixZh，当前暂由中转承载连接。",
+                    "Diagnosis: Attempting direct hole punching$natSuffixEn; currently carried over relay."
+                )
+                else -> null
+            }
+        }
     }
 }

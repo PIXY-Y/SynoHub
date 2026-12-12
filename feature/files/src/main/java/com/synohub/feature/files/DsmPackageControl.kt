@@ -50,13 +50,13 @@ internal suspend fun DsmClient.controlSelectedPackage(base:String,selected:DsmMa
     checkSession()
     val target=if(running)"running" else "stopped"
     val op=if(running)"start" else "stop"
-    val from=if(running)"stopped" else "running"
-    check(normalState(selected.status) in setOf(from,target)){bi("当前套件状态不支持此操作。", "This action is unavailable in the current package state.")}
+    val allowedFrom=if(running) setOf("stopped","start_failed") else setOf("running")
+    check(normalState(selected.status) in allowedFrom || normalState(selected.status)==target){bi("当前套件状态不支持此操作。", "This action is unavailable in the current package state.")}
     check(isApiAvailable(PACKAGE_CTL)){bi("这台 DSM 未提供套件启停接口。", "This DSM does not expose package start and stop controls.")}
     val before=controlRecord(id)
     check(before.version==selected.installedVersion){bi("已安装版本已变化，请刷新后重试。", "The installed version changed. Refresh and try again.")}
     if(before.state==target)return target
-    check(before.state==from && normalState(selected.status)==from){bi("运行状态已变化，请刷新后重试。", "The running state changed. Refresh and try again.")}
+    check(before.state in allowedFrom && normalState(selected.status) in allowedFrom){bi("运行状态已变化，请刷新后重试。", "The running state changed. Refresh and try again.")}
     check(if(running) before.startable!=false else before.startable==true){bi("DSM 未允许手动启停此套件。", "DSM does not allow this package to be started or stopped manually.")}
     val operations=buildJsonArray{add(buildJsonObject{
         put("pkg",id);put("version",before.version);put("beta",before.beta);put("operation",op)

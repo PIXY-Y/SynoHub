@@ -26,6 +26,10 @@ direct_patch="$recipe_dir/synohub-direct-network.patch"
 if ! patch --dry-run -s -f -R -p1 < "$direct_patch" >/dev/null 2>&1; then
     patch -s -f -p1 < "$direct_patch"
 fi
+quic_patch="$recipe_dir/synohub-quic-port-forward.patch"
+if ! patch --dry-run -s -f -R -p1 < "$quic_patch" >/dev/null 2>&1; then
+    patch -s -f -p1 < "$quic_patch"
+fi
 install -m644 "$recipe_dir/synohub_android_network.rs" easytier/src/synohub_android_network.rs
 
 tool="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
@@ -39,7 +43,7 @@ for abi in x86_64 arm64-v8a; do
         "CARGO_TARGET_${upper}_RUSTFLAGS=-C link-arg=-Wl,-z,max-page-size=16384" \
         "CC_$lower=$tool/${triple}26-clang" "CXX_$lower=$tool/${triple}26-clang++" "AR_$lower=$tool/llvm-ar" \
         cargo +1.95.0 build --locked --release --target "$triple" --package easytier --bin easytier-core \
-            --no-default-features --features wireguard,websocket,smoltcp,socks5,tun,magic-dns
+            --no-default-features --features wireguard,websocket,smoltcp,socks5,tun,magic-dns,quic
     binary="${CARGO_TARGET_DIR:-target}/$triple/release/easytier-core"
     "$tool/llvm-readelf" --program-headers "$binary" | grep -F '/system/bin/linker64'
     mkdir -p "$output/$abi"

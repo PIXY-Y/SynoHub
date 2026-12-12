@@ -164,6 +164,26 @@ fun DownloadsScreen(
             }
         }
 
+        if (ready && worker?.shareDestinations == true && worker?.cgiControl != true) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        bi(
+                            "当前 NAS 上的 SynoHubBT 仍为旧版文件队列，需由 DSM 管理员更新到 0.2.0-1 后才完整支持非管理员按账号隔离下载。",
+                            "SynoHubBT on this NAS is still on the legacy shared-queue version. Ask a DSM administrator to update it to 0.2.0-1 for full non-admin isolated queues."
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            }
+        }
+
         if (state.error != null || upgrade || (!state.checking && !ready)) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

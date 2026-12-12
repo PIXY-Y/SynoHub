@@ -68,6 +68,13 @@ object EasyTierCommandBuilder {
             sb.appendLine("""ipv4 = "${escapeToml(config.ipv4.trim())}"""")
         }
         sb.appendLine("""listeners = ["udp://0.0.0.0:0"]""")
+        sb.appendLine("stun_servers = [")
+        sb.appendLine("""    "stun.douyucdn.cn:18000",""")
+        sb.appendLine("""    "stun.hitv.com:3478",""")
+        sb.appendLine("""    "stun.chat.bilibili.com:3478",""")
+        sb.appendLine("""    "211.159.178.231:8489",""")
+        sb.appendLine("""    "txt:stun.easytier.cn",""")
+        sb.appendLine("]")
         sb.appendLine()
 
         config.peers
@@ -99,7 +106,9 @@ object EasyTierCommandBuilder {
         sb.appendLine()
 
         sb.appendLine("[flags]")
+        sb.appendLine("mtu = 1280")
         sb.appendLine("no_tun = true")
+        sb.appendLine("enable_quic_proxy = true")
         sb.appendLine("enable_ipv6 = true")
         sb.appendLine("disable_p2p = false")
         sb.appendLine("p2p_only = false")

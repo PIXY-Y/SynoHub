@@ -4,7 +4,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 RELEASE = ROOT.parents[1] / "releases"
-NAME = "SynoHubBT-0.1.3-3-x86_64.spk"
+NAME = "SynoHubBT-0.2.0-1-x86_64.spk"
 spec = importlib.util.spec_from_file_location("spk",ROOT.parent/"synology"/"build_spk.py")
 spk = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(spk)
@@ -36,6 +36,8 @@ def main():
         if f.is_file(): bins["licenses/"+f.name]=(text(f),0o644)
     if "licenses/libtorrent-LICENSE.txt" not in bins: raise ValueError("Missing libtorrent license")
     bins["licenses/SynoHub-LICENSE"]=(text(ROOT.parents[1]/"LICENSE"),0o644)
+    bins["ui/bt.cgi"]=(text(ROOT/"ui"/"bt.cgi"),0o755)
+    bins["ui/config"]=(text(ROOT/"ui"/"config"),0o644)
     bins["README.md"]=(text(ROOT/"README.md"),0o644)
     buf=io.BytesIO()
     with gzip.GzipFile(filename="",fileobj=buf,mode="wb",mtime=0,compresslevel=6) as gz: gz.write(spk.archive(bins))

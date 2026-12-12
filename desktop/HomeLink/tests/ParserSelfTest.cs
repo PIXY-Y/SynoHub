@@ -71,6 +71,14 @@ namespace SynoHubConnectTests
             string runtimeTun = ShareLinkParser.BuildRuntimeToml(invite, true, 5000);
             AssertTrue(runtimeTun.Contains("no_tun = false"), "runtimeTun.no_tun");
             AssertTrue(runtimeTun.Contains("routes = [\"10.144.1.2/32\"]"), "runtimeTun.routes");
+            AssertTrue(runtimeTun.Contains("enable_quic_proxy = true"), "runtimeTun.quic");
+            AssertTrue(runtimeTun.Contains("mtu = 1280"), "runtimeTun.mtu");
+            AssertTrue(runtimeTun.Contains("multi_thread_count = 4"), "runtimeTun.multi_thread_count");
+            AssertTrue(runtimeTun.Contains("stun.douyucdn.cn:18000"), "runtimeTun.stun");
+            AssertTrue(runtimeNoTun.Contains("enable_quic_proxy = true"), "runtimeNoTun.quic");
+            AssertTrue(runtimeNoTun.Contains("mtu = 1280"), "runtimeNoTun.mtu");
+            AssertTrue(runtimeNoTun.Contains("multi_thread_count = 4"), "runtimeNoTun.multi_thread_count");
+            AssertTrue(runtimeNoTun.Contains("stun.douyucdn.cn:18000"), "runtimeNoTun.stun");
 
             // 7. Secret log sanitization
             string masked = ShareLinkParser.SanitizeLogLine("connected network_secret=secret-abc-123 ok", "secret-abc-123");
@@ -91,8 +99,9 @@ namespace SynoHubConnectTests
             AssertEquals("192.168.1.9", lanOnlyJson.LanHost, "lanOnlyJson.LanHost");
             AssertTrue(lanOnlyJson.HasAnyTarget(), "lanOnlyJson.HasAnyTarget");
 
-            File.WriteAllText(@"D:\CCB\SynoHubConnect-Win\tests\generated-notun.toml", runtimeNoTun, new UTF8Encoding(false));
-            File.WriteAllText(@"D:\CCB\SynoHubConnect-Win\tests\generated-tun.toml", runtimeTun, new UTF8Encoding(false));
+            string tempDir = Path.GetTempPath();
+            File.WriteAllText(Path.Combine(tempDir, "homelink-generated-notun.toml"), runtimeNoTun, new UTF8Encoding(false));
+            File.WriteAllText(Path.Combine(tempDir, "homelink-generated-tun.toml"), runtimeTun, new UTF8Encoding(false));
 
             Console.WriteLine("ALL 10 PARSER & LAN TESTS PASSED.");
         }

@@ -80,6 +80,10 @@ class DsmPackageControlTest {
         Fixture("running").use{f->f.badReply=true;assertTrue(runCatching{f.change(false)}.isFailure);assertEquals(1,f.sent)}
         Fixture("running").use{f->f.acknowledge=false;assertTrue(runCatching{f.change(false)}.isFailure);assertEquals(1,f.sent)}
     }
+    @Test fun startRetriesFromStartFailedWhileStopRefusesStartFailed()=runBlocking{
+        Fixture("start_failed").use{f->assertEquals("running",f.change(true));assertEquals(1,f.sent)}
+        Fixture("start_failed").use{f->assertTrue(runCatching{f.change(false)}.isFailure);assertEquals(0,f.sent)}
+    }
     @Test fun previousDesiredStateNeedsNoWrite()=runBlocking{
         Fixture("running").use{f->f.state="stop";assertEquals("stopped",f.change(false));assertEquals(0,f.plan);assertEquals(0,f.sent)}
     }

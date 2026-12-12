@@ -104,16 +104,17 @@ fun DsmPackageCenterScreen(client:DsmClient,base:String,chatOnlyAtStart:Boolean,
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
                         Text(item.name, style=MaterialTheme.typography.titleMedium)
-                        val stateLabel=when(item.status){"run","running"->bi("运行中","Running");"stop","stopped"->bi("已停用","Stopped");"non_installed",""->"";else->item.status}
+                        val stateLabel=when(item.status){"run","running"->bi("运行中","Running");"stop","stopped"->bi("已停用","Stopped");"start_failed"->bi("启动失败","Start failed");"non_installed",""->"";else->item.status}
                         Text(listOfNotNull(if(local!=null)bi("SynoHub 第三方套件","SynoHub package") else null,stateLabel.takeIf{it.isNotBlank()}).joinToString(" · "),style=MaterialTheme.typography.labelSmall)
                         Text(listOfNotNull(item.installedVersion?.let{bi("已安装 $it","Installed $it")},if(item.installedVersion==null||upgrade)desired else null,if(item.isBeta)"Beta" else null).joinToString(" · "),style=MaterialTheme.typography.bodySmall)
                     }
                     val running=item.status in setOf("running","run")
-                    val stopped=item.status in setOf("stopped","stop")
+                    val startFailed=item.status=="start_failed"
+                    val stopped=item.status in setOf("stopped","stop","start_failed")
                     if(item.startable!=false && item.installedVersion!=null && (running||stopped)) {
                         TextButton(enabled=admin==true&&!working, modifier=Modifier.testTag((if(running)"market-stop-" else "market-start-")+item.id),
                             onClick={control=Triple(item,!running,client.sessionManager.gatewayAccountScope())}){
-                            Text(if(running)bi("停用","Stop") else bi("启用","Start"))
+                            Text(if(running)bi("停用","Stop") else if(startFailed) bi("重试启动","Retry") else bi("启用","Start"))
                         }
                     }
                     if(local!=null || item.canInstall) TextButton(enabled=(admin==true||(!bundles&&local!=null))&&!working,modifier=Modifier.testTag("market-install-"+item.id),onClick={if(local!=null)bundled=local else confirm=item}){

@@ -1168,6 +1168,7 @@ private fun TimelineGrid(
         }
     }
     val headerOffset = if (headerContent != null) 1 else 0
+    val highlightedPhotoId = rememberPhotoReturnHighlight()
     val grid = photoReturnGrid { target ->
         photoReturnIndex(grouped, target, leading = headerOffset) { (it as? Pair<*, *>)?.second as? PhotoItem }
     }
@@ -1267,6 +1268,7 @@ private fun TimelineGrid(
                             .aspectRatio(1f)
                             .clip(RoundedCornerShape(3.dp))
                             .background(tileBg)
+                            .photoReturnHighlightRing(photo.viewerIdentity() == highlightedPhotoId, cornerRadius = 3.dp)
                             .semantics { onLongClick(bi("多选", "Select")) { onToggleSelect(photo); true } }
                             .clickable { if (isSelectionMode) onToggleSelect(photo) else onOpenViewer(index) }
                     ) {
@@ -1927,22 +1929,6 @@ internal fun PhotoViewerDialog(
                                 style = MaterialTheme.typography.labelMedium
                             )
                         }
-                    }
-                } else if (justDownloaded) {
-                    Surface(
-                        color = Color(0xCC166534),
-                        shape = RoundedCornerShape(999.dp),
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .navigationBarsPadding()
-                            .padding(bottom = if (chromeVisible) 74.dp else 20.dp)
-                    ) {
-                        Text(
-                            bi("已加入「传输」队列，可到传输页查看进度", "Added to Transfers. Open Transfers to view progress."),
-                            color = Color.White,
-                            style = MaterialTheme.typography.labelMedium,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                        )
                     }
                 }
                 SnackbarHost(

@@ -55,7 +55,7 @@ func externalPath(virtual, real string) ([]string, error) {
 
 func (q *queue) folder(t *task) (*os.Root, error) {
 	if inControl(t.Path, legacyControl) || inControl(t.Path, centralControl) {
-		if !inControl(t.Path, q.control()) {
+		if q.share == nil || !inControl(t.Path, q.control()) {
 			return nil, errors.New("destination belongs to the other BT control layout")
 		}
 		p, e := parts(strings.TrimPrefix(t.Path, q.control()+"/"))

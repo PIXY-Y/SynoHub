@@ -31,7 +31,6 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.Hub
-import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Settings
@@ -88,9 +87,7 @@ fun DsmWebScreen(
     nativeShortcuts: (@Composable () -> Unit)? = null,
     onOpenAppSettings: (() -> Unit)? = null,
     appSettingsSummary: String = "",
-    appSettingsModifier: Modifier = Modifier,
-    onOpenAuthenticator: (() -> Unit)? = null,
-    authenticatorBound: Boolean = false
+    appSettingsModifier: Modifier = Modifier
 ) {
     var activeIndex by remember(extraForwards) { mutableStateOf<Int?>(null) }
 
@@ -123,13 +120,6 @@ fun DsmWebScreen(
                 sid = sid,
                 trustSelfSigned = trustSelfSigned,
                 pinnedCertSha256 = pinnedCertSha256,
-                extraTopActions = if (onOpenAuthenticator != null) {
-                    {
-                        IconButton(onClick = onOpenAuthenticator) {
-                            Icon(Icons.Outlined.Key, contentDescription = bi("动态验证码 (2FA)", "Authenticator (2FA)"))
-                        }
-                    }
-                } else null,
                 onClose = { activeIndex = null },
                 modifier = modifier
             )
@@ -307,46 +297,6 @@ fun DsmWebScreen(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                    }
-                }
-            }
-        }
-
-        if (onOpenAuthenticator != null) {
-            item(span = { GridItemSpan(2) }) {
-                Card(
-                    onClick = onOpenAuthenticator,
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = cardColor),
-                    elevation = cardElevation,
-                    border = cardBorder
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            Icons.Outlined.Key,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                bi("动态验证码 (2FA)", "Authenticator (2FA)"),
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                if (authenticatorBound) {
-                                    bi("已绑定 · 点击查看 6 位动态口令并复制", "Linked · Tap to view & copy 6-digit code")
-                                } else {
-                                    bi("绑定 DSM 6 位动态口令 · 外网登录免切群晖管家", "Bind DSM 6-digit OTP for remote sign-in")
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
                     }
                 }
             }

@@ -404,3 +404,37 @@ func TestPhoneCommitRejectsSourceHashMismatchAndPermissionRevoked(t *testing.T) 
 		f.mu.Unlock()
 	}
 }
+
+func TestPhoneFlexibleChunkUploadAndCapabilities(t *testing.T) {
+	f, s := newPhoneFixture(t)
+	caps := phoneExpect(t, phoneCall(t, s, request{Sid: "owner-sid", Action: "upload_capabilities"}, nil), 200, "", 0)
+	if caps["flexible_chunk"] != true {
+		t.Fatalf("expected flexible_chunk=true, got %v", caps)
+	}
+	payload := make([]byte, (512<<10)+(1<<20)+137)
+	for i := range payload {
+		payload[i] = byte((i*17 + i/97) & 0xff)
+	}
+	task := "2b3cae15-b77d-4d20-8bf8-50094da2c099"
+	begin := request{Sid: "owner-sid", Task: task, Action: "upload_begin", Dir: "/home/Videos", Name: "flex.bin", Size: int64(len(payload)), SHA256: phoneDigest(payload)}
+	phoneExpect(t, phoneCall(t, s, begin, nil), 200, phoneReceiving, 0)
+
+	off1 := 512 << 10
+	c1 := request{Sid: "owner-sid", Task: task, Action: "upload_chunk", Offset: 0, ChunkSHA256: phoneDigest(payload[:off1]), Flexible: true}
+	phoneExpect(t, phoneCall(t, s, c1, payload[:off1]), 200, phoneReceiving, int64(off1))
+
+	off2 := off1 + (1 << 20)
+	c2 := request{Sid: "owner-sid", Task: task, Action: "upload_chunk", Offset: int64(off1), ChunkSHA256: phoneDigest(payload[off1:off2]), Flexible: true}
+	phoneExpect(t, phoneCall(t, s, c2, payload[off1:off2]), 200, phoneReceiving, int64(off2))
+
+	c3 := request{Sid: "owner-sid", Task: task, Action: "upload_chunk", Offset: int64(off2), ChunkSHA256: phoneDigest(payload[off2:]), Flexible: true}
+	phoneExpect(t, phoneCall(t, s, c3, payload[off2:]), 200, phoneReceiving, int64(len(payload)))
+
+	phoneExpect(t, phoneCall(t, s, request{Sid: "owner-sid", Task: task, Action: "upload_commit", Name: "flex.bin"}, nil), 200, phoneCommitting, int64(len(payload)))
+	phoneWait(t, s, task, phoneCompleted, int64(len(payload)))
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.writes != 1 || !bytes.Equal(f.files["/home/Videos/flex.bin"], payload) {
+		t.Fatal("flexible mixed-chunk upload did not match original payload")
+	}
+}

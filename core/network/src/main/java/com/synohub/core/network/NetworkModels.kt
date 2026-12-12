@@ -2,8 +2,47 @@ package com.synohub.core.network
 
 import kotlinx.serialization.Serializable
 
-/** Outbound discovery, provided by two independent community operators. */
-val CONNECT_BOOTSTRAP_PEERS = listOf("tcp://dreamlife.indevs.in:11010", "wss://easytier-us.slarker.me:11011")
+/** Verified domestic China + IPv6 dual-stack relay/discovery peers, plus 0.1.0-4 compat peer. */
+val CONNECT_BOOTSTRAP_PEERS = listOf(
+    "tcp://easytier.weiai.org.cn:11010",
+    "wss://et.chinokou.cn:443",
+    "tcp://et1.fuis.top:11010",
+    "tcp://dreamlife.indevs.in:11010"
+)
+
+data class EasyTierPeerPreset(
+    val uri: String,
+    val labelZh: String,
+    val labelEn: String,
+    val supportsIpv6: Boolean = false
+)
+
+val RECOMMENDED_EASYTIER_PEERS = listOf(
+    EasyTierPeerPreset(
+        uri = "tcp://easytier.weiai.org.cn:11010",
+        labelZh = "厦门电信（IPv4/IPv6 双栈 · 可中转）",
+        labelEn = "Xiamen CT (Dual-stack IPv6 · Relay)",
+        supportsIpv6 = true
+    ),
+    EasyTierPeerPreset(
+        uri = "wss://et.chinokou.cn:443",
+        labelZh = "EdgeOne 三网 BGP 443（IPv4/IPv6 · 可中转）",
+        labelEn = "EdgeOne BGP 443 (Dual-stack IPv6 · Relay)",
+        supportsIpv6 = true
+    ),
+    EasyTierPeerPreset(
+        uri = "tcp://et1.fuis.top:11010",
+        labelZh = "国内火山云节点（可中转）",
+        labelEn = "Volcengine China (Relay)",
+        supportsIpv6 = false
+    ),
+    EasyTierPeerPreset(
+        uri = "tcp://dreamlife.indevs.in:11010",
+        labelZh = "旧版兼容节点（SynoHubConnect 0.1.0-4）",
+        labelEn = "Legacy Compat (SynoHubConnect 0.1.0-4)",
+        supportsIpv6 = false
+    )
+)
 
 @Serializable
 data class PortForwardRule(

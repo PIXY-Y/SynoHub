@@ -16,7 +16,7 @@ cd "$state"
 # Identity survives package upgrades and HTTPS port changes. A hard link
 # publishes only a complete record, even if two install/start hooks overlap.
 tmp=$(mktemp -d .synohub.XXXXXX)
-trap 'rm -f "$tmp/identity" "$tmp/server.toml" "$tmp/client.toml" "$tmp/default" "$tmp/old" "$tmp/nas" "$tmp/phone"; rmdir "$tmp"' EXIT
+trap 'rm -f "$tmp/identity" "$tmp/server.toml" "$tmp/client.toml" "$tmp/default" "$tmp/old" "$tmp/old4" "$tmp/nas" "$tmp/phone"; rmdir "$tmp"' EXIT
 trap 'exit 1' HUP INT TERM
 random_hex() { od -An -N "$1" -tx1 /dev/urandom | tr -d ' \n'; }
 if [ ! -f identity ]; then
@@ -31,25 +31,33 @@ fi
 { IFS= read -r name && IFS= read -r secret && IFS= read -r addr; } < identity || exit 1
 cat > "$tmp/default" <<'EOF'
 [[peer]]
-uri = "tcp://dreamlife.indevs.in:11010"
+uri = "tcp://easytier.weiai.org.cn:11010"
 [[peer]]
-uri = "wss://easytier-us.slarker.me:11011"
+uri = "wss://et.chinokou.cn:443"
+[[peer]]
+uri = "tcp://et1.fuis.top:11010"
+[[peer]]
+uri = "tcp://dreamlife.indevs.in:11010"
 EOF
 printf '%s\n' '[[peer]]' 'uri = "tcp://public.easytier.top:11010"' > "$tmp/old"
-# r3 generated one exact peer. Treat any other peer block as an administrator's config.
+printf '%s\n' '[[peer]]' 'uri = "tcp://dreamlife.indevs.in:11010"' '[[peer]]' 'uri = "wss://easytier-us.slarker.me:11011"' > "$tmp/old4"
+# r3 and r4 generated exact bundled peer lists. Treat any other peer block as an administrator's config.
 read_peers() {
     awk '/^[[:space:]]*\[/{inside=($0 ~ /^[[:space:]]*\[\[peer\]\][[:space:]]*(#.*)?$/)}
          inside && $0 !~ /^[[:space:]]*($|#)/ {print}' "$1"
 }
+is_bundled_peers() {
+    cmp -s "$1" "$tmp/old" || cmp -s "$1" "$tmp/old4" || cmp -s "$1" "$tmp/default"
+}
 peers=$tmp/default
 if [ -f server.toml ]; then
     read_peers server.toml > "$tmp/nas"
-    if ! cmp -s "$tmp/nas" "$tmp/old" && ! cmp -s "$tmp/nas" "$tmp/default"; then peers=$tmp/nas; fi
+    if ! is_bundled_peers "$tmp/nas"; then peers=$tmp/nas; fi
 fi
 phone_peers=$peers
 if [ -f client.toml ]; then
     read_peers client.toml > "$tmp/phone"
-    if ! cmp -s "$tmp/phone" "$tmp/old" && ! cmp -s "$tmp/phone" "$tmp/default"; then
+    if ! is_bundled_peers "$tmp/phone"; then
         phone_peers=$tmp/phone
         if [ "$peers" = "$tmp/default" ]; then peers=$phone_peers; fi
     fi
@@ -63,7 +71,9 @@ network_name = "$name"
 network_secret = "$secret"
 
 [flags]
+mtu = 1280
 enable_ipv6 = true
+disable_kcp_input = false
 disable_upnp = true
 disable_p2p = false
 disable_tcp_hole_punching = false
@@ -80,7 +90,8 @@ instance_name = "synohub-connect"
 hostname = "synohub-nas"
 ipv4 = "$addr/24"
 dhcp = false
-listeners = []
+listeners = ["udp://0.0.0.0:0"]
+stun_servers = ["stun.douyucdn.cn:18000", "stun.hitv.com:3478", "stun.chat.bilibili.com:3478", "211.159.178.231:8489", "txt:stun.easytier.cn"]
 tcp_whitelist = ["$port"]
 udp_whitelist = ["0"]
 
@@ -94,7 +105,8 @@ EOF
 dhcp = true
 routes = ["$addr/32"]
 nas_port = $port
-listeners = []
+listeners = ["udp://0.0.0.0:0"]
+stun_servers = ["stun.douyucdn.cn:18000", "stun.hitv.com:3478", "stun.chat.bilibili.com:3478", "211.159.178.231:8489", "txt:stun.easytier.cn"]
 
 EOF
     shared "$phone_peers"

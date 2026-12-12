@@ -1,6 +1,6 @@
 package="SynoHubConnect"
 displayname="SynoHub Connect"
-version="0.1.0-4"
+version="0.1.0-7"
 arch="x86_64"
 os_min_ver="7.2-64570"
 maintainer="SynoHub contributors"

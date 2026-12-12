@@ -12,10 +12,18 @@ A minimalist third-party Android client built for everyday Synology workflows. I
 
 ## Changelog
 
-Latest release: **v0.1.36** · [Release notes](docs/releases/0.1.36.en.md) · [Verification](docs/releases/0.1.36.verification.md) · [All releases](https://github.com/PIXY-Y/SynoHub/releases)
+Latest release: **v0.1.37** · [Release notes](docs/releases/0.1.37.en.md) · [Verification](docs/releases/0.1.37.verification.md) · [All releases](https://github.com/PIXY-Y/SynoHub/releases)
 
 <details>
-<summary>Expand recent release notes (0.1.36 – 0.1.33)</summary>
+<summary>Expand recent release notes (0.1.37 – 0.1.33)</summary>
+
+### 0.1.37: Parallel Zero-Temp Quark Upload, EasyTier Throughput & Transfer Fixes
+
+- **Zero-temp parallel Quark upload (`SynoHubOpenList 4.2.10-14`)**: Streams directly from File Station without writing full temporary copies to `data/temp`; adds `parallel_upload: true` with 64-bit safe `X-Oss-Hash-Ctx` incremental SHA-1 chains (fixing >536 MB overflows and `400 PartNotSequential`), sliding-window speed smoothing, clearer local-read vs. cloud-upload phase labels, whole-folder uploads, and fixed mobile pause/resume progress rollback.
+- **EasyTier throughput, peer speed test & HomeLink (`SynoHubConnect 0.1.0-7`, `HomeLink-Windows-x64.zip`)**: Switched to domestic/IPv6 relays with one-tap peer speed testing, bundled EasyTier QUIC throughput patches, added multi-threaded `ParallelRangeDownloader`, fixed remote LAN-badge misdetection and trusted-device persistence, removed the local 2FA generator entry to avoid uninstall lockouts, and updated HomeLink for Windows.
+- **Transfers, archives, Recycle Bin & Photos (`SynoHubRecycle 0.1.0-8`, `SynoHubBT 0.2.0-1`)**: Enforced upload concurrency queues with auto-retry, moved archive tasks to a live dedicated tab, fixed Recycle Bin cross-permission deletes, enabled batch deletion across Active/Completed downloads, preserved folder scroll positions on back navigation, and added subtle Photo selection haptics and return highlight outlines.
+
+[0.1.37 release notes](docs/releases/0.1.37.en.md) · [Verification](docs/releases/0.1.37.verification.md)
 
 ### 0.1.36: Transfer & Photo Upgrades, 2FA Authenticator & HomeLink
 

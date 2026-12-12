@@ -153,6 +153,136 @@ class DsmResumableUploadsTest {
         Unit
     }
 
+    @Test fun transferEmitsIncrementalOnSendingProgressBeforeAck() = runBlocking {
+        MockWebServer().use { server ->
+            val payload = ByteArray(100 * 1024) { ((it * 13 + 7) and 255).toByte() }
+            val expectedSHA = payload.testSha()
+            val stored = Buffer()
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    if (request.path?.startsWith("/webapi/") == true) return auth()
+                    val binary = request.getHeader("Content-Type") == "application/octet-stream"
+                    val body = request.body
+                    val arg = Json.parseToJsonElement(if (binary) body.readUtf8LineStrict() else body.readUtf8()).jsonObject
+                    return when (arg.str("action")) {
+                        "upload_begin" -> reply(200, receipt(stored.size, payload.size, "receiving"))
+                        "upload_chunk" -> {
+                            stored.write(body.readByteArray())
+                            reply(200, receipt(stored.size, payload.size, "receiving"))
+                        }
+                        "upload_commit" -> reply(200, receipt(stored.size, payload.size, "completed"))
+                        else -> error("Unexpected action: ${arg.str("action")}")
+                    }
+                }
+            }
+            val api = server.adapter()
+            val spec = DsmUploadSpec(testTask, "/home/Videos", "sample.mp4", "video/mp4", payload.size.toLong(), expectedSHA)
+            val sending = mutableListOf<Long>()
+            val acked = mutableListOf<Long>()
+            api.transfer(spec, { payload.inputStream() }, onAcknowledged = acked::add, onSending = sending::add)
+            assertTrue("Expected at least 6 sliced callbacks, got ${sending.size}", sending.size >= 6)
+            assertEquals(sending.sorted(), sending)
+            assertEquals(16 * 1024L, sending.first())
+            assertEquals(payload.size.toLong(), sending.last())
+            assertEquals(listOf(0L, payload.size.toLong()), acked)
+        }
+        Unit
+    }
+
+    @Test fun flexibleAdaptiveUploadStartsAt512KiBAndGracefulPauseStopsAtCommittedChunk() = runBlocking {
+        MockWebServer().use { server ->
+            val payload = ByteArray(1200 * 1024) { ((it * 29 + 3) and 255).toByte() }
+            val expectedSHA = payload.testSha()
+            val stored = Buffer()
+            val chunkSizes = mutableListOf<Int>()
+            var pauseRequested = false
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    if (request.path?.startsWith("/webapi/") == true) return auth()
+                    val binary = request.getHeader("Content-Type") == "application/octet-stream"
+                    val body = request.body
+                    val arg = Json.parseToJsonElement(if (binary) body.readUtf8LineStrict() else body.readUtf8()).jsonObject
+                    return when (arg.str("action")) {
+                        "upload_capabilities" -> reply(200, """{"version":1,"chunk_bytes":$testChunkBytes,"flexible_chunk":true}""")
+                        "upload_begin" -> reply(200, receipt(stored.size, payload.size, "receiving"))
+                        "upload_chunk" -> {
+                            assertEquals("true", arg.str("flexible"))
+                            val bytes = body.readByteArray()
+                            chunkSizes.add(bytes.size)
+                            stored.write(bytes)
+                            if (chunkSizes.size == 1) pauseRequested = true
+                            reply(200, receipt(stored.size, payload.size, "receiving"))
+                        }
+                        "upload_commit" -> reply(200, receipt(stored.size, payload.size, "completed"))
+                        else -> error("Unexpected action: ${arg.str("action")}")
+                    }
+                }
+            }
+            val api = server.adapter()
+            assertEquals(DsmUploadCapabilities(testChunkBytes, true), api.capabilities())
+            val spec = DsmUploadSpec(testTask, "/home/Videos", "flex.mp4", "video/mp4", payload.size.toLong(), expectedSHA)
+            val acked = mutableListOf<Long>()
+            val paused = runCatching {
+                api.transfer(
+                    spec,
+                    { payload.inputStream() },
+                    onAcknowledged = acked::add,
+                    flexibleChunk = true,
+                    shouldPauseAfterChunk = { pauseRequested }
+                )
+            }.exceptionOrNull()
+            assertTrue("Expected CancellationException on graceful pause", paused is kotlinx.coroutines.CancellationException)
+            assertEquals(listOf(512 * 1024), chunkSizes)
+            assertEquals(listOf(0L, 512 * 1024L), acked)
+
+            pauseRequested = false
+            val resumedAcked = mutableListOf<Long>()
+            server.adapter().transfer(
+                spec,
+                { payload.inputStream() },
+                onAcknowledged = resumedAcked::add,
+                flexibleChunk = true
+            )
+            assertEquals(payload.size.toLong(), resumedAcked.last())
+            assertArrayEquals(payload, stored.readByteArray())
+        }
+        Unit
+    }
+
+    @Test fun commitRetriesTransient503BackpressureUntilAccepted() = runBlocking {
+        MockWebServer().use { server ->
+            val payload = "retry-commit".toByteArray()
+            var commitCalls = 0
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    if (request.path?.startsWith("/webapi/") == true) return auth()
+                    val binary = request.getHeader("Content-Type") == "application/octet-stream"
+                    val arg = Json.parseToJsonElement(if (binary) request.body.readUtf8LineStrict() else request.body.readUtf8()).jsonObject
+                    return when (arg.str("action")) {
+                        "upload_begin" -> reply(200, receipt(0, payload.size, "receiving"))
+                        "upload_chunk" -> reply(200, receipt(payload.size.toLong(), payload.size, "receiving"))
+                        "upload_commit" -> {
+                            commitCalls++
+                            if (commitCalls <= 2) reply(503, "null", "NAS 正在保存其他上传，请稍后继续")
+                            else reply(200, receipt(payload.size.toLong(), payload.size, "completed"))
+                        }
+                        else -> error("Unexpected action: ${arg.str("action")}")
+                    }
+                }
+            }
+            val api = server.adapter()
+            val spec = DsmUploadSpec(testTask, "/home/Photos", "queued.jpg", "image/jpeg", payload.size.toLong(), payload.testSha())
+            api.transfer(spec, { payload.inputStream() })
+            assertEquals(3, commitCalls)
+        }
+        Unit
+    }
+
+    @Test fun retryableUploadIoErrorClassifiesTransientVsFatalErrors() {
+        assertTrue(isRetryableUploadIoError(IOException("stream was reset: CANCEL")))
+        assertFalse(isRetryableUploadIoError(java.io.FileNotFoundException("missing")))
+    }
+
     private fun MockWebServer.actions(count: Int): List<String> {
         takeRequest(2, TimeUnit.SECONDS) // Login before the first gateway request.
         return (1..count).map {

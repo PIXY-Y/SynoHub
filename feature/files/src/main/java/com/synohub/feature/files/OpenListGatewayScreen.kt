@@ -143,11 +143,23 @@ fun rememberGatewaySession(
                         else -> gatewayDirection(name)
                     }
                     val phase = j.str("phase")
-                    val (shownProgress, shownBytes, shownRate) = cloudTransferReading(
+                    val stageDone = j["stage_done_bytes"]?.jsonPrimitive?.longOrNull
+                    val stageTotal = j["stage_total_bytes"]?.jsonPrimitive?.longOrNull
+                    val stageRate = j["stage_rate_bytes_per_sec"]?.jsonPrimitive?.longOrNull
+                    val (rawProgress, rawBytes, rawRate) = cloudTransferReading(
                         direction, state, percent, j["done_bytes"]?.jsonPrimitive?.longOrNull,
                         j["rate_bytes_per_sec"]?.jsonPrimitive?.longOrNull,
                         j["confirmed_upload"]?.jsonPrimitive?.booleanOrNull == true, phase
                     )
+                    val isPreUploadStage = state == TransferStatus.RUNNING &&
+                        direction == TransferDirection.UPLOAD &&
+                        (phase == "staging_upload" || phase == "hashing_upload")
+                    val shownProgress = if (isPreUploadStage && stageDone != null && stageTotal != null && stageTotal > 0L) {
+                        (stageDone.toDouble() / stageTotal.toDouble() * 100.0).coerceIn(0.0, 100.0)
+                    } else rawProgress
+                    val shownBytes = if (isPreUploadStage && stageTotal != null && stageTotal > 0L && stageDone != null) stageDone else rawBytes
+                    val shownTotal = if (isPreUploadStage && stageTotal != null && stageTotal > 0L) stageTotal else total
+                    val shownRate = if (isPreUploadStage) (stageRate?.takeIf { it > 0L } ?: rawRate) else rawRate
                     val rawDriver = j.str("driver").ifBlank { j.str("drive") }
                     val driveLabel = rawDriver.takeIf { it.isNotBlank() }?.let { driverDisplayName(it) }
                         ?: gatewayDriveName(name, session.driveMounts).takeIf { it.isNotBlank() }
@@ -158,7 +170,13 @@ fun rememberGatewaySession(
                         expanded -> bi("目录已创建，文件进度见子任务", "Folder created; see child tasks for file progress")
                         state == TransferStatus.COMPLETED -> driveLabel.ifBlank { bi("NAS 后台", "On NAS") }
                         phase == "writing_dsm" -> bi("正在写入 NAS 目标目录", "Writing to the NAS destination")
-                        state == TransferStatus.RUNNING && direction == TransferDirection.UPLOAD -> listOf(driveLabel, bi("NAS 正在上传，等待网盘确认", "NAS is uploading; waiting for provider confirmation")).filter { it.isNotBlank() }.joinToString(" · ")
+                        phase == "hashing_upload" -> listOf(driveLabel, bi("本地校验中（上传前准备）", "Verifying file on NAS")).filter { it.isNotBlank() }.joinToString(" · ")
+                        phase == "staging_upload" -> listOf(driveLabel, bi("本地缓存中（上传前准备）", "Preparing cache on NAS")).filter { it.isNotBlank() }.joinToString(" · ")
+                        state == TransferStatus.RUNNING && direction == TransferDirection.UPLOAD -> listOf(
+                            driveLabel,
+                            if (phase == "uploading_cloud" || shownRate != null) bi("正在上传", "Uploading")
+                            else bi("NAS 正在上传，等待网盘确认", "NAS is uploading; waiting for provider confirmation")
+                        ).filter { it.isNotBlank() }.joinToString(" · ")
                         else -> listOf(driveLabel, bi("NAS 后台", "On NAS")).filter { it.isNotBlank() }.joinToString(" · ")
                     }
                     val canDeleteNasOutput = j["can_delete_output"]?.jsonPrimitive?.booleanOrNull == true
@@ -178,7 +196,7 @@ fun rememberGatewaySession(
                         stage = stageText,
                         progress = if (expanded) null else shownProgress?.div(100)?.coerceIn(0.0, 1.0)?.toFloat(),
                         doneBytes = shownBytes,
-                        totalBytes = total,
+                        totalBytes = shownTotal,
                         state = if (expanded) TransferStatus.HANDED_OFF else state,
                         direction = direction,
                         rateBytesPerSec = shownRate,

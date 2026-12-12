@@ -88,7 +88,20 @@ func (c *sourceCounter) Write(b []byte) (int, error) {
 	return len(b), nil
 }
 
-func (s *control) runDSMUpload(ctx context.Context, uid int, q request, progress func(done, total int64)) error {
+type uploadHooks struct {
+	phase func(string)
+	stage func(done, total int64)
+}
+
+func (s *control) runDSMUpload(ctx context.Context, uid int, q request, progress func(done, total int64), phases ...func(string)) error {
+	var hooks uploadHooks
+	if len(phases) > 0 {
+		hooks.phase = phases[0]
+	}
+	return s.runDSMUploadWithHooks(ctx, uid, q, progress, hooks)
+}
+
+func (s *control) runDSMUploadWithHooks(ctx context.Context, uid int, q request, progress func(done, total int64), hooks uploadHooks) error {
 	if !clean(q.Dir) || !strings.HasPrefix(q.Dir, "/") || q.Dir == "/" || !validName(q.Name) || q.Sid == "" || nasPath(q.Destination) {
 		return fail("请选择 File Station 中的源文件和已挂载网盘目标目录")
 	}
@@ -144,7 +157,14 @@ func (s *control) runDSMUpload(ctx context.Context, uid int, q request, progress
 			return e
 		}
 		if !f.Dir {
-			return s.uploadSourceFile(ctx, q.Sid, token, f, dst, &c)
+			if base.Driver == "Quark" {
+				if cookie, rootFid, ok := quarkStorageCredentials(base); ok && cookie != "" {
+					if f.Additional.Size == nil || *f.Additional.Size > 0 {
+						return s.uploadSourceFileQuarkDirect(ctx, q.Sid, token, base, cookie, rootFid, f, dst, &c, hooks)
+					}
+				}
+			}
+			return s.uploadSourceFile(ctx, q.Sid, token, f, dst, &c, hooks)
 		}
 		if e := s.callAs(token, "fs/mkdir", obj{"path": dst}, nil); e != nil {
 			return e
@@ -180,7 +200,111 @@ func (s *control) runDSMUpload(ctx context.Context, uid int, q request, progress
 	return nil
 }
 
-func (s *control) uploadSourceFile(ctx context.Context, sid, token string, f dsmSourceFile, dst string, count *sourceCounter) error {
+func resolveUploadContentType(filename, headerCT string) string {
+	if ext := path.Ext(filename); ext != "" {
+		if raw := mime.TypeByExtension(ext); raw != "" {
+			if mt, _, err := mime.ParseMediaType(raw); err == nil && mt != "" {
+				return mt
+			}
+		}
+	}
+	if headerCT != "" {
+		if mt, _, err := mime.ParseMediaType(headerCT); err == nil && mt != "" && !strings.EqualFold(mt, "text/html") {
+			return mt
+		}
+	}
+	return "application/octet-stream"
+}
+
+type openListUploadTask struct {
+	ID       string  `json:"id"`
+	State    float64 `json:"state"`
+	Progress float64 `json:"progress"`
+	Error    string  `json:"error"`
+}
+
+func (s *control) fetchUploadTask(tid string) (openListUploadTask, bool, error) {
+	var row openListUploadTask
+	if e := s.call("task/upload/info?tid="+url.QueryEscape(tid), obj{}, &row); e == nil && row.ID == tid {
+		return row, true, nil
+	}
+	for _, bucket := range []string{"undone", "done"} {
+		var rows []openListUploadTask
+		if e := s.call("task/upload/"+bucket, nil, &rows); e != nil {
+			continue
+		}
+		for _, item := range rows {
+			if item.ID == tid {
+				return item, true, nil
+			}
+		}
+	}
+	return openListUploadTask{}, false, fail("未找到网盘上传后台任务")
+}
+
+func (s *control) waitCloudUploadTask(ctx context.Context, token, tid string, fileSize int64, count *sourceCounter, phase func(string)) error {
+	if phase != nil {
+		phase("uploading_cloud")
+	}
+	baseDone := count.done.Load()
+	count.report(baseDone, count.total)
+	ticker := time.NewTicker(500 * time.Millisecond)
+	defer ticker.Stop()
+	missingCount := 0
+	for {
+		row, ok, e := s.fetchUploadTask(tid)
+		if !ok || e != nil {
+			missingCount++
+			if missingCount >= 6 {
+				if e != nil {
+					return e
+				}
+				return fail("网盘上传任务状态查询失败")
+			}
+		} else {
+			missingCount = 0
+			switch int(row.State) {
+			case 2: // succeeded
+				count.report(count.done.Add(fileSize), count.total)
+				return nil
+			case 4: // canceled
+				return context.Canceled
+			case 5, 7: // errored / failed
+				msg := strings.TrimSpace(row.Error)
+				if msg == "" {
+					msg = fmt.Sprintf("状态 %d", int(row.State))
+				}
+				return fmt.Errorf("网盘上传失败：%s", msg)
+			default:
+				if fileSize > 0 && row.Progress > 0 {
+					prog := row.Progress
+					if prog > 100 {
+						prog = 100
+					}
+					part := int64(float64(fileSize) * prog / 100.0)
+					if part >= fileSize {
+						part = fileSize - 1
+					}
+					if part < 0 {
+						part = 0
+					}
+					count.report(baseDone+part, count.total)
+				}
+			}
+		}
+		select {
+		case <-ctx.Done():
+			cancelCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			_ = cancelCtx
+			_ = s.callAs(token, "task/upload/cancel?tid="+url.QueryEscape(tid), obj{}, nil)
+			cancel()
+			return ctx.Err()
+		case <-ticker.C:
+		}
+	}
+}
+
+func (s *control) uploadSourceFile(ctx context.Context, sid, token string, f dsmSourceFile, dst string, count *sourceCounter, hooks uploadHooks) error {
 	encoded, _ := json.Marshal([]string{f.Path})
 	resp, e := s.sourceRequest(ctx, sid, "Download", "download", url.Values{"path": {string(encoded)}, "mode": {"download"}})
 	if e != nil {
@@ -200,8 +324,11 @@ func (s *control) uploadSourceFile(ctx context.Context, sid, token string, f dsm
 		}
 		size = *f.Additional.Size
 	}
+	if hooks.phase != nil {
+		hooks.phase("staging_upload")
+	}
 	// Reading the request into the localhost OpenList buffer is not cloud progress.
-	sent := &byteCounter{}
+	sent := &stagingCounter{total: size, report: hooks.stage}
 	r, e := http.NewRequestWithContext(ctx, "PUT", "http://localhost/api/fs/put", io.TeeReader(resp.Body, sent))
 	if e != nil {
 		return e
@@ -213,6 +340,8 @@ func (s *control) uploadSourceFile(ctx context.Context, sid, token string, f dsm
 	r.Header.Set("Authorization", token)
 	r.Header.Set("File-Path", url.PathEscape(dst))
 	r.Header.Set("Overwrite", "false")
+	r.Header.Set("Content-Type", resolveUploadContentType(f.Name, resp.Header.Get("Content-Type")))
+	r.Header.Set("As-Task", "true")
 	c := *s.upstream
 	c.Timeout = 0
 	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
@@ -224,6 +353,11 @@ func (s *control) uploadSourceFile(ctx context.Context, sid, token string, f dsm
 	var reply struct {
 		Code    int
 		Message string
+		Data    struct {
+			Task *struct {
+				ID string `json:"id"`
+			} `json:"task"`
+		} `json:"data"`
 	}
 	if out.StatusCode != 200 || json.NewDecoder(io.LimitReader(out.Body, 1<<20)).Decode(&reply) != nil {
 		return fail("网盘上传响应无效")
@@ -232,15 +366,37 @@ func (s *control) uploadSourceFile(ctx context.Context, sid, token string, f dsm
 		if reply.Message == "file exists" {
 			return fail("网盘目标已存在同名文件，未覆盖")
 		}
+		if reply.Message != "" {
+			return fmt.Errorf("网盘未确认上传成功（%d：%s）", reply.Code, reply.Message)
+		}
 		return fmt.Errorf("网盘未确认上传成功（%d）", reply.Code)
 	}
-	if size >= 0 && sent.Load() != size {
+	if size >= 0 && sent.done.Load() != size {
 		return fail("上传文件长度不符")
 	}
-	count.report(count.done.Add(sent.Load()), count.total)
+	if reply.Data.Task != nil && reply.Data.Task.ID != "" {
+		_ = resp.Body.Close()
+		return s.waitCloudUploadTask(ctx, token, reply.Data.Task.ID, sent.done.Load(), count, hooks.phase)
+	}
+	count.report(count.done.Add(sent.done.Load()), count.total)
 	return nil
 }
 
-type byteCounter struct{ atomic.Int64 }
+type stagingCounter struct {
+	done     atomic.Int64
+	total    int64
+	lastNano atomic.Int64
+	report   func(int64, int64)
+}
 
-func (c *byteCounter) Write(b []byte) (int, error) { c.Add(int64(len(b))); return len(b), nil }
+func (c *stagingCounter) Write(b []byte) (int, error) {
+	done := c.done.Add(int64(len(b)))
+	if c.report != nil && c.total > 0 {
+		now := time.Now().UnixNano()
+		prev := c.lastNano.Load()
+		if now-prev >= int64(250*time.Millisecond) && c.lastNano.CompareAndSwap(prev, now) {
+			c.report(done, c.total)
+		}
+	}
+	return len(b), nil
+}

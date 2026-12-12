@@ -35,7 +35,7 @@ class TransferCenterHistoryTest {
         fun row(m: TransferManager, key: String, status: TransferStatus, name: String, queue: String = scope) {
             m.operations.upsertRemote("$queue:$key", OperationSource.CLOUD_GATEWAY, name, "test", null, null, null, status)
         }
-        val nas = manager.operations.begin(OperationSource.ARCHIVE, "Fixture NAS archive", "test")
+        val nas = manager.operations.begin(OperationSource.FILES, "Fixture NAS archive", "test")
         manager.operations.complete(nas, "test")
         row(manager, "a", TransferStatus.COMPLETED, "Fixture cloud completed")
         row(manager, "b", TransferStatus.RUNNING, "Fixture cloud active")

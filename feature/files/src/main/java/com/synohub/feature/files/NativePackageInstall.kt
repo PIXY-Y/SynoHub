@@ -97,9 +97,9 @@ internal fun canUpgradeBundled(installed:String,to:String):Boolean {
     return lr<rr
 }
 
-/** A failed recycle worker is still installed: DSM can upgrade its existing volume in place. */
+/** A failed recycle or BT worker is still installed: DSM can upgrade its existing volume in place. */
 internal fun NasPackageSpec.canUpgradeFromState(status:String) =
-    status in setOf("run","running","stop","stopped") || (this==NasInstallPackage.RECYCLE && status=="start_failed")
+    status in setOf("run","running","stop","stopped") || (this in setOf(NasInstallPackage.RECYCLE, NasInstallPackage.BT) && status=="start_failed")
 
 internal suspend fun DsmClient.installNativePackage(
     pkg: NasPackageSpec, base: String, size: Long, open: () -> InputStream,
@@ -142,7 +142,7 @@ internal suspend fun DsmClient.installNativePackage(
             when(state) {
                 "running" -> return
                 "stopped" -> if(!started) { start(); started=true }
-                "start_failed" -> if (!started && upgradeFrom!=null && pkg==NasInstallPackage.RECYCLE && before.status=="start_failed") {
+                "start_failed" -> if (!started && upgradeFrom!=null && pkg in setOf(NasInstallPackage.RECYCLE, NasInstallPackage.BT) && before.status=="start_failed") {
                     start();started=true
                 } else error("DSM: ${pkg.title} · $state")
                 "broken","non_support","volume_unmounted","broken_by_other" -> error("DSM: ${pkg.title} · $state")
@@ -151,7 +151,7 @@ internal suspend fun DsmClient.installNativePackage(
         }
         error(bi("DSM 尚未确认服务正在运行，请刷新状态", "DSM has not confirmed that the service is running. Refresh status."))
     }
-    if(upgradeFrom==null && before.status=="stopped") { start(); awaitRunning(true,before.version); return }
+    if(upgradeFrom==null && before.status in setOf("stopped","start_failed")) { start(); awaitRunning(true,before.version); return }
     check(!startOnly) { bi("套件已不处于停止状态，请刷新。没有提交安装。","Package state changed. Refresh; no installation was submitted.") }
     check(upgradeFrom!=null || before.status=="non_installed") { "DSM: ${pkg.title} · ${before.status}" }
     checkTarget()

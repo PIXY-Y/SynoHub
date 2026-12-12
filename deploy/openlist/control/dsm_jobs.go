@@ -20,6 +20,10 @@ type dsmOutput struct {
 	Path, SHA256 string
 	Size, Mtime  int64
 }
+type rateSample struct {
+	at   time.Time
+	done int64
+}
 type dsmTransfer struct {
 	ID, Action, Dir, Destination, Name, Driver string
 	UID, State                                 int
@@ -32,7 +36,45 @@ type dsmTransfer struct {
 	tick                                       time.Time
 	tickBytes                                  int64
 	rate                                       *int64
+	rateSamples                                []rateSample
 	phase                                      string
+	stageDone                                  int64
+	stageTotal                                 int64
+	stageTick                                  time.Time
+	stageTickBytes                             int64
+	stageRate                                  *int64
+	stageRateSamples                           []rateSample
+}
+
+func updateSlidingRate(samples *[]rateSample, tick *time.Time, tickBytes *int64, rate **int64, done int64, now time.Time, window time.Duration) {
+	if done < *tickBytes {
+		*tickBytes = done
+		*tick = now
+		*rate = nil
+		*samples = []rateSample{{at: now, done: done}}
+		return
+	}
+	if len(*samples) == 0 {
+		anchorAt := *tick
+		if anchorAt.IsZero() {
+			anchorAt = now
+		}
+		*samples = []rateSample{{at: anchorAt, done: *tickBytes}}
+	}
+	if now.Sub(*tick) >= 250*time.Millisecond && done > *tickBytes {
+		*samples = append(*samples, rateSample{at: now, done: done})
+		for len(*samples) > 2 && now.Sub((*samples)[1].at) >= window {
+			*samples = (*samples)[1:]
+		}
+		winDt := now.Sub((*samples)[0].at)
+		winBytes := done - (*samples)[0].done
+		if winDt >= 250*time.Millisecond && winBytes > 0 {
+			r := int64(float64(winBytes) / winDt.Seconds())
+			*rate = &r
+		}
+		*tick = now
+		*tickBytes = done
+	}
 }
 
 func (s *control) directFolder() string { return filepath.Join(s.root, "dsm-transfers") }
@@ -173,27 +215,37 @@ func (s *control) runDirect(j *dsmTransfer, sid string) {
 			s.directMu.Lock()
 			defer s.directMu.Unlock()
 			j.phase = p
-			j.tick = time.Now()
+			now := time.Now()
+			j.tick = now
 			j.tickBytes = j.Done
 			j.rate = nil
+			j.rateSamples = []rateSample{{at: now, done: j.Done}}
+			j.stageDone = 0
+			j.stageTotal = 0
+			j.stageTick = now
+			j.stageTickBytes = 0
+			j.stageRate = nil
+			j.stageRateSamples = []rateSample{{at: now, done: 0}}
+		}
+		stageReport := func(done, total int64) {
+			s.directMu.Lock()
+			defer s.directMu.Unlock()
+			j.stageDone = done
+			j.stageTotal = total
+			if j.phase != "staging_upload" && j.phase != "hashing_upload" {
+				return
+			}
+			updateSlidingRate(&j.stageRateSamples, &j.stageTick, &j.stageTickBytes, &j.stageRate, done, time.Now(), 3*time.Second)
 		}
 		report := func(done, total int64) {
 			s.directMu.Lock()
 			defer s.directMu.Unlock()
 			j.Done = done
 			j.Total = total
-			if j.phase != "receiving_cloud" {
+			if j.phase != "receiving_cloud" && j.phase != "uploading_cloud" {
 				return
 			}
-			now := time.Now()
-			if dt := now.Sub(j.tick); dt >= 250*time.Millisecond {
-				if done > j.tickBytes {
-					r := int64(float64(done-j.tickBytes) / dt.Seconds())
-					j.rate = &r
-				}
-				j.tick = now
-				j.tickBytes = done
-			}
+			updateSlidingRate(&j.rateSamples, &j.tick, &j.tickBytes, &j.rate, done, time.Now(), 4*time.Second)
 		}
 		created := func(f dsmOutput) error {
 			if !validDSMDir(f.Path) || f.Path == j.Destination || !under(f.Path, j.Destination) {
@@ -215,7 +267,7 @@ func (s *control) runDirect(j *dsmTransfer, sid string) {
 			if j.Action == "copy_to_dsm" {
 				e = s.runDSMDownload(ctx, j.UID, q, report, created, downloadJournal{dir: s.checkpointDir(j), prior: prior, phase: phase})
 			} else {
-				e = s.runDSMUpload(ctx, j.UID, q, report)
+				e = s.runDSMUploadWithHooks(ctx, j.UID, q, report, uploadHooks{phase: phase, stage: stageReport})
 			}
 		}
 		s.directMu.Lock()
@@ -233,6 +285,9 @@ func (s *control) runDirect(j *dsmTransfer, sid string) {
 		j.cancel = nil
 		j.rate = nil
 		j.phase = ""
+		j.stageDone = 0
+		j.stageTotal = 0
+		j.stageRate = nil
 		if err := s.saveDirect(j); err != nil {
 			j.Problem = "任务结束，但传输记录写入失败"
 		}
@@ -257,7 +312,7 @@ func (s *control) directRows(uid int) ([]obj, error) {
 		if j.Action == "copy_to_dsm" {
 			dir = "download"
 		}
-		r := obj{"id": j.ID, "name": j.Name, "state": j.State, "direction": dir, "done_bytes": j.Done, "error": j.Problem, "can_delete_output": len(j.Outputs) > 0, "can_discard": true, "confirmed_upload": j.ConfirmedUpload, "phase": j.phase}
+		r := obj{"id": j.ID, "name": j.Name, "driver": j.Driver, "state": j.State, "direction": dir, "done_bytes": j.Done, "error": j.Problem, "can_delete_output": len(j.Outputs) > 0, "can_discard": true, "confirmed_upload": j.ConfirmedUpload, "phase": j.phase}
 		if j.Action == "copy_to_dsm" && j.State != 2 {
 			r["can_resume"] = j.State == 0 || j.State == 1 || len(j.Outputs) > 0 || hasCloudCheckpoint(s.checkpointDir(j))
 		}
@@ -267,7 +322,21 @@ func (s *control) directRows(uid int) ([]obj, error) {
 				r["progress"] = 100 * float64(j.Done) / float64(j.Total)
 			}
 		}
-		if j.State == 1 && j.rate != nil && time.Since(j.tick) <= 5*time.Second {
+		if j.State == 1 && (j.phase == "staging_upload" || j.phase == "hashing_upload") {
+			if j.stageTotal > 0 {
+				r["stage_done_bytes"] = j.stageDone
+				r["stage_total_bytes"] = j.stageTotal
+			}
+			if j.stageRate != nil && time.Since(j.stageTick) <= 10*time.Second {
+				r["stage_rate_bytes_per_sec"] = *j.stageRate
+				r["rate_bytes_per_sec"] = *j.stageRate
+			}
+		}
+		rateTTL := 5 * time.Second
+		if j.phase == "uploading_cloud" {
+			rateTTL = 60 * time.Second
+		}
+		if j.State == 1 && j.rate != nil && time.Since(j.tick) <= rateTTL {
 			r["rate_bytes_per_sec"] = *j.rate
 		}
 		rows = append(rows, r)

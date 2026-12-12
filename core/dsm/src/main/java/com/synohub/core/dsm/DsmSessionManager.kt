@@ -162,6 +162,10 @@ class DsmSessionManager(
             }
         } else if (deviceId.isNotBlank()) {
             form.add("device_id", deviceId)
+            form.add("device_name", SESSION_NAME)
+        } else if (rememberDevice) {
+            form.add("enable_device_token", "yes")
+            form.add("device_name", SESSION_NAME)
         }
 
         val request = Request.Builder()
@@ -181,6 +185,7 @@ class DsmSessionManager(
                 val data = root["data"]!!.jsonObject
                 val sidValue = data["sid"]?.jsonPrimitive?.content ?: error(bi("登录响应缺少 sid", "The sign-in response has no session ID"))
                 val didValue = data["did"]?.jsonPrimitive?.content
+                    ?: data["device_id"]?.jsonPrimitive?.content
                 // Read only the verified TLS connection that actually accepted the credentials;
                 // never learn a certificate from an HTTP origin or redirected login.
                 val u=request.url
@@ -209,6 +214,10 @@ class DsmSessionManager(
 
         if (profile.deviceId.isNotBlank()) {
             form.add("device_id", profile.deviceId)
+            form.add("device_name", SESSION_NAME)
+        } else {
+            form.add("enable_device_token", "yes")
+            form.add("device_name", SESSION_NAME)
         }
 
         val request = Request.Builder()
@@ -216,7 +225,7 @@ class DsmSessionManager(
             .post(form.build())
             .build()
 
-        val refreshedSid = withContext(Dispatchers.IO) {
+        val (refreshedSid, refreshedDid) = withContext(Dispatchers.IO) {
             httpClientProvider().newCall(request).execute().use { resp ->
                 check(resp.isSuccessful) { bi("刷新会话失败: HTTP ${resp.code}", "Session refresh failed: HTTP ${resp.code}") }
                 val raw = resp.body?.string() ?: error(bi("刷新会话响应为空", "Session refresh returned an empty response"))
@@ -225,8 +234,15 @@ class DsmSessionManager(
                     val code = root["error"]?.jsonObject?.get("code")?.jsonPrimitive?.intOrNull ?: 100
                     throw DsmException.fromCode(code, authEndpoint.api)
                 }
-                root["data"]!!.jsonObject["sid"]!!.jsonPrimitive.content
+                val data = root["data"]!!.jsonObject
+                val sidVal = data["sid"]!!.jsonPrimitive.content
+                val didVal = data["did"]?.jsonPrimitive?.content
+                    ?: data["device_id"]?.jsonPrimitive?.content
+                sidVal to didVal
             }
+        }
+        if (!refreshedDid.isNullOrBlank() && refreshedDid != profile.deviceId) {
+            profileRepository.save(profile.copy(deviceId = refreshedDid))
         }
         _sid.value = refreshedSid
         refreshedSid

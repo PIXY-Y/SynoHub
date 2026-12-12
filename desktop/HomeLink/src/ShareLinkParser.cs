@@ -95,8 +95,10 @@ namespace SynoHubConnect
 
         public static readonly string[] DefaultBootstrapPeers = new string[]
         {
-            "tcp://dreamlife.indevs.in:11010",
-            "wss://easytier-us.slarker.me:11011"
+            "tcp://easytier.weiai.org.cn:11010",
+            "wss://et.chinokou.cn:443",
+            "tcp://et1.fuis.top:11010",
+            "tcp://dreamlife.indevs.in:11010"
         };
 
         private static readonly Regex InviteRegex = new Regex(
@@ -194,9 +196,7 @@ namespace SynoHubConnect
                 sb.AppendLine("dhcp = false");
                 sb.AppendLine("ipv4 = \"" + EscapeToml(cfg.LocalIpv4.Trim()) + "\"");
             }
-            sb.AppendLine("listeners = [\"udp://0.0.0.0:0\", \"udp://[::]:0\"]");
-            sb.AppendLine("ipv6_public_addr_auto = false");
-            sb.AppendLine("ipv6_public_addr_provider = false");
+            sb.AppendLine("listeners = [\"udp://0.0.0.0:0\"]");
 
             if (useTunMode)
             {
@@ -257,6 +257,11 @@ namespace SynoHubConnect
             sb.AppendLine("disable_relay_data = true");
             sb.AppendLine("relay_network_whitelist = \"\"");
             sb.AppendLine("relay_all_peer_rpc = false");
+            sb.AppendLine("mtu = 1280");
+            sb.AppendLine("multi_thread = true");
+            sb.AppendLine("multi_thread_count = 4");
+            sb.AppendLine("enable_quic_proxy = true");
+            sb.AppendLine("stun_servers = [\"stun.douyucdn.cn:18000\", \"stun.hitv.com:3478\", \"stun.chat.bilibili.com:3478\", \"211.159.178.231:8489\", \"txt:stun.easytier.cn\"]");
 
             return sb.ToString();
         }

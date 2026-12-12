@@ -75,6 +75,39 @@ class FileArchiveTest {
         }
     }
 
+    @Test fun awaitArchiveReadsBackgroundTaskProgressAndToleratesTransientIoBlips() = runBlocking {
+        MockWebServer().use { server ->
+            val profiles = object : ProfileRepository {
+                override val profileFlow = MutableStateFlow<ServerProfile?>(ServerProfile())
+                override fun load() = profileFlow.value
+                override fun save(profile: ServerProfile) { profileFlow.value = profile }
+                override fun clear() { profileFlow.value = null }
+            }
+            val registry = DsmApiRegistry().apply { loadFromJson("""{"success":true,"data":{
+                "SYNO.API.Auth":{"path":"entry.cgi","minVersion":1,"maxVersion":7},
+                "SYNO.FileStation.Compress":{"path":"entry.cgi","minVersion":1,"maxVersion":3},
+                "SYNO.FileStation.BackgroundTask":{"path":"entry.cgi","minVersion":1,"maxVersion":3}
+            }}""") }
+            val endpoint = { server.url("/").toString().trimEnd('/') }
+            val http = OkHttpClient.Builder().retryOnConnectionFailure(false).build()
+            val repo = FileStationRepository(DsmClient(registry, DsmSessionManager(profiles, registry, endpoint, { http }), endpoint, { http }))
+
+            server.enqueue(MockResponse().setBody("""{"success":true,"data":{"sid":"test"}}"""))
+            server.enqueue(MockResponse().setBody("""{"success":true,"data":{"finished":false,"dest_file_path":"/home/out.7z"}}"""))
+            server.enqueue(MockResponse().setBody("""{"success":true,"data":{"tasks":[{"api":"SYNO.FileStation.Compress","taskid":"arch-1","finished":false,"progress":42.5,"processed_size":425,"total":1000,"processing_path":"/home/dir/photo.jpg"}]}}"""))
+            server.enqueue(MockResponse().setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.DISCONNECT_AFTER_REQUEST))
+            server.enqueue(MockResponse().setBody("""{"success":true,"data":{"finished":true}}"""))
+
+            val updates = mutableListOf<ArchiveProgressUpdate>()
+            repo.awaitArchiveProgress("arch-1", "/home/out.7z") { updates += it }
+            assertEquals(1, updates.size)
+            assertEquals(0.425f, updates[0].progress ?: -1f, 0.001f)
+            assertEquals(425L, updates[0].doneBytes)
+            assertEquals(1000L, updates[0].totalBytes)
+            assertEquals("photo.jpg", updates[0].currentFile)
+        }
+    }
+
     private fun repo(server: MockWebServer): FileStationRepository {
         val profiles = object : ProfileRepository {
             override val profileFlow = MutableStateFlow<ServerProfile?>(ServerProfile())

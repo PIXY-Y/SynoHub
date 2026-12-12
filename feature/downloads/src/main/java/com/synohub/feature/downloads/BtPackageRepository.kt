@@ -3,10 +3,18 @@ package com.synohub.feature.downloads
 import com.synohub.core.dsm.*
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.net.URI
+import java.util.Base64
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 internal const val BT_CONTROL = "/SynoHub/BT"
 internal const val LEGACY_BT_CONTROL = "/SynoHubBT"
@@ -18,7 +26,7 @@ fun btPickerRoot(path:String):String {
     return if (path == legacy || path.startsWith("$legacy/")) legacy else BT_DOWNLOADS
 }
 internal const val MAX_TORRENT_BYTES = 4 * 1024 * 1024
-internal data class BtWorker(val engine: String, val removeTask: Boolean, val shareDestinations: Boolean, val controlRoot: String = BT_CONTROL)
+internal data class BtWorker(val engine: String, val removeTask: Boolean, val shareDestinations: Boolean, val controlRoot: String = BT_CONTROL, val cgiControl: Boolean = false)
 
 internal data class BtTask(
     val id: String, val name: String, val state: String, val bytes: Long?, val total: Long?,
@@ -61,6 +69,84 @@ private fun InputStream.readLimit(limit: Int): ByteArray {
 
 class BtPackageRepository(private val client: DsmClient) {
     @Volatile private var selectedRoot = BT_CONTROL
+    @Volatile private var useCgi = false
+    @Volatile private var cachedCgiOrigin: String? = null
+    @Volatile private var cachedCgiBase: String? = null
+    @Volatile private var pendingCgiTasks: List<BtTask>? = null
+    private val cgiReceipts = ConcurrentHashMap<String, JsonObject>()
+
+    private suspend fun cgiOrigin(): String? {
+        val base = client.activeBaseUrl()
+        val u = base.toHttpUrlOrNull() ?: return null
+        if (u.isHttps || u.host == "127.0.0.1" || u.host == "::1") return base.trimEnd('/')
+        if (!client.isApiAvailable("SYNO.Core.Web.DSM")) return null
+        cachedCgiOrigin?.takeIf { cachedCgiBase == base }?.let { return it }
+        val settings = client.get("SYNO.Core.Web.DSM", 1, "get")
+        val port = settings["https_port"]?.jsonPrimitive?.intOrNull?.takeIf { it in 1..65535 } ?: return null
+        return u.newBuilder().scheme("https").port(port).build().toString().trimEnd('/').also {
+            cachedCgiBase = base
+            cachedCgiOrigin = it
+        }
+    }
+
+    private suspend fun postCgi(action: String, fields: JsonObject = JsonObject(emptyMap())): JsonObject? {
+        val origin = cgiOrigin() ?: return null
+        val u = URI(origin)
+        check(u.scheme == "https" || u.host == "127.0.0.1" || u.host == "::1") {
+            bi("请通过 DSM HTTPS 或 EasyTier 加密隧道连接后使用 BT 套件", "Connect over DSM HTTPS or an encrypted EasyTier tunnel to use SynoHub BT")
+        }
+        client.sessionManager.ensureApiRegistry()
+        suspend fun once(sid: String): JsonObject? = withContext(Dispatchers.IO) {
+            val payload = JsonObject(fields + mapOf("action" to JsonPrimitive(action), "sid" to JsonPrimitive(sid)))
+            val body = payload.toString().toRequestBody("application/json".toMediaType())
+            val reqBody = object : RequestBody() {
+                override fun contentType() = body.contentType()
+                override fun contentLength() = body.contentLength()
+                override fun isOneShot() = true
+                override fun writeTo(sink: okio.BufferedSink) = body.writeTo(sink)
+            }
+            val req = Request.Builder()
+                .url(origin.trimEnd('/') + "/webman/3rdparty/SynoHubBT/bt.cgi")
+                .header("X-SynoHub-BT", "1")
+                .post(reqBody)
+                .build()
+            client.packageControlCalls().newCall(req).execute().use { r ->
+                val contentType = r.header("Content-Type").orEmpty()
+                if (r.code == 404 || (r.isSuccessful && !contentType.contains("json", ignoreCase = true))) {
+                    return@use null
+                }
+                if (!r.isSuccessful) {
+                    if (r.code in setOf(403, 502, 503)) return@use null
+                    throw IOException("HTTP ${r.code}")
+                }
+                if (!contentType.contains("json", ignoreCase = true)) return@use null
+                Json.parseToJsonElement(r.body!!.string()).jsonObject
+            }
+        }
+        var sid = client.sessionManager.sid.value ?: client.sessionManager.refreshSession()
+        var res = once(sid) ?: return null
+        if (res["code"]?.jsonPrimitive?.intOrNull == 401) {
+            sid = client.sessionManager.refreshSession()
+            res = once(sid) ?: return null
+        }
+        return res
+    }
+
+    private fun parseTasks(rows: JsonArray): List<BtTask> = rows.filterIsInstance<JsonObject>().map { row ->
+        val id = row.str("id"); require(btUuid(id))
+        BtTask(id, row.str("name").ifBlank { id }, row.str("state"), row.longVal("bytes", -1).takeIf { it >= 0 },
+            row.longVal("total", -1).takeIf { it >= 0 }, row.longVal("downloadRate", -1).takeIf { it >= 0 },
+            row.longVal("uploadRate", -1).takeIf { it >= 0 }, row.str("path"), row.str("error"))
+    }
+
+    private suspend fun callCgiRequired(action: String, fields: JsonObject = JsonObject(emptyMap())): JsonElement {
+        val res = postCgi(action, fields)
+            ?: throw IOException(bi("BT CGI 接口暂不可用，请刷新重试", "BT CGI endpoint unavailable; refresh and try again"))
+        check(res["code"]?.jsonPrimitive?.intOrNull == 200) {
+            res["message"]?.jsonPrimitive?.contentOrNull ?: bi("BT 套件服务错误", "BT service error")
+        }
+        return res["data"] ?: JsonNull
+    }
     private suspend fun readStatus(key:String, root:String=selectedRoot):JsonObject = withContext(Dispatchers.IO){
         require(key=="worker" || key=="tasks" || btUuid(key))
         client.sessionManager.ensureApiRegistry()
@@ -82,6 +168,23 @@ class BtPackageRepository(private val client: DsmClient) {
         (this is DsmException && code == 408)
 
     internal suspend fun worker():BtWorker {
+        val cgi = try { postCgi("status") } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+        if (cgi != null && cgi["code"]?.jsonPrimitive?.intOrNull == 200) {
+            val data = cgi["data"]?.jsonObject ?: throw IOException(bi("NAS 未返回 BT 状态", "NAS did not return BT status"))
+            require(data.longVal("version", 0) == 1L) { bi("BT 套件协议版本不匹配", "Unsupported BT package protocol") }
+            val rows = data.arr("tasks") ?: JsonArray(emptyList())
+            pendingCgiTasks = parseTasks(rows)
+            useCgi = true
+            return BtWorker(
+                data.str("engine").ifBlank { "SynoHub BT" },
+                data.boolVal("removeTask"),
+                data.boolVal("shareDestinations"),
+                data.str("controlRoot").ifBlank { BT_CONTROL },
+                cgiControl = data.boolVal("cgiControl")
+            )
+        }
+        useCgi = false
+        pendingCgiTasks = null
         var stale = false
         for (root in listOf(BT_CONTROL, LEGACY_BT_CONTROL)) {
             val h = try { readStatus("worker", root) } catch (e: Exception) {
@@ -103,17 +206,20 @@ class BtPackageRepository(private val client: DsmClient) {
     }
 
     internal suspend fun tasks():List<BtTask> {
+        if (useCgi) {
+            pendingCgiTasks?.let { cached ->
+                pendingCgiTasks = null
+                return cached
+            }
+            val data = callCgiRequired("status").jsonObject
+            return parseTasks(data.arr("tasks") ?: JsonArray(emptyList()))
+        }
         val queue=try { readStatus("tasks") } catch (e: Exception) {
             if (!e.isMissingStatus()) throw e
             throw IOException(bi("BT 服务在线，但尚未读到任务列表。请刷新并检查 SynoHubBT 的读取权限。", "BT is online, but its queue file is unavailable. Refresh and check access to SynoHubBT."), e)
         }
         val rows=queue.arr("tasks") ?: throw IOException(bi("NAS 未返回 BT 队列","NAS did not return a BT queue"))
-        return rows.filterIsInstance<JsonObject>().map { row ->
-            val id=row.str("id");require(btUuid(id))
-            BtTask(id,row.str("name").ifBlank{id},row.str("state"),row.longVal("bytes",-1).takeIf{it>=0},
-                row.longVal("total",-1).takeIf{it>=0},row.longVal("downloadRate",-1).takeIf{it>=0},row.longVal("uploadRate",-1).takeIf{it>=0},
-                row.str("path"),row.str("error"))
-        }
+        return parseTasks(rows)
     }
 
     private suspend fun put(folder:String,name:String,mime:String,bytes:ByteArray) {
@@ -148,7 +254,15 @@ class BtPackageRepository(private val client: DsmClient) {
         val link=raw.trim()
         require(validMagnet(link)){bi("请输入包含 BT 信息哈希的磁力链接","Enter a magnet with a BitTorrent info hash")}
         val target=destination(folder,allShares)
-        return command(UUID.randomUUID().toString(),"add"){put("magnet",link);target.forEach { (k,v)->put(k,v) }}
+        val id=UUID.randomUUID().toString()
+        if (useCgi) {
+            val receipt=callCgiRequired("add", buildJsonObject { put("id",id); put("magnet",link); put("destination",folder) }).jsonObject
+            cgiReceipts[id]=receipt
+            return id
+        }
+        val body=buildJsonObject{put("version",1);put("id",id);put("action","add");put("magnet",link);target.forEach { (k,v)->put(k,v) }}
+        put("inbox","$id.json","application/json",body.toString().toByteArray())
+        return id
     }
     internal suspend fun addTorrent(name:String,size:Long,folder:String,allShares:Boolean=false,open:()->InputStream):String {
         require(name.endsWith(".torrent",true) && size<=MAX_TORRENT_BYTES) {bi("请选择不超过 4 MiB 的 .torrent 种子元数据","Choose a .torrent metadata file up to 4 MiB")}
@@ -156,18 +270,43 @@ class BtPackageRepository(private val client: DsmClient) {
         require(data.firstOrNull()=='d'.code.toByte() && data.lastOrNull()=='e'.code.toByte()) { bi("不是有效的种子元数据文件","Not a torrent metadata file") }
         val target=destination(folder,allShares)
         val id=UUID.randomUUID().toString()
+        if (useCgi) {
+            val encoded=Base64.getEncoder().encodeToString(data)
+            val receipt=callCgiRequired("add", buildJsonObject { put("id",id); put("torrentBase64",encoded); put("destination",folder) }).jsonObject
+            cgiReceipts[id]=receipt
+            return id
+        }
         put("metadata","$id.torrent","application/x-bittorrent",data)
-        return command(id,"add"){put("torrentFile","$id.torrent");target.forEach { (k,v)->put(k,v) }}
+        val body=buildJsonObject{put("version",1);put("id",id);put("action","add");put("torrentFile","$id.torrent");target.forEach { (k,v)->put(k,v) }}
+        put("inbox","$id.json","application/json",body.toString().toByteArray())
+        return id
     }
     internal suspend fun control(taskId:String,action:String):String {
         require(btUuid(taskId) && action in setOf("pause","resume"))
+        if (useCgi) {
+            val reqId=UUID.randomUUID().toString()
+            val receipt=callCgiRequired(action, buildJsonObject { put("taskId",taskId) }).jsonObject
+            cgiReceipts[reqId]=receipt
+            return reqId
+        }
         return command(UUID.randomUUID().toString(),action){put("taskId",taskId)}
     }
     internal suspend fun remove(taskId:String,deleteFiles:Boolean):String {
         require(btUuid(taskId))
+        if (useCgi) {
+            val reqId=UUID.randomUUID().toString()
+            val receipt=callCgiRequired("remove", buildJsonObject { put("taskId",taskId); put("deleteFiles",deleteFiles) }).jsonObject
+            cgiReceipts[reqId]=receipt
+            return reqId
+        }
         return command(UUID.randomUUID().toString(),"remove"){put("taskId",taskId);put("deleteFiles",deleteFiles)}
     }
     internal suspend fun awaitReceipt(id:String, addedTask:Boolean=false, requireAck:Boolean=false):String {
+        cgiReceipts.remove(id)?.let { obj ->
+            val retained=obj.str("retainedPath")
+            return if(retained.isNotBlank()) bi("任务已移除，保留文件位置：", "Task removed; retained files: ")+retained
+                else bi("NAS 已接受指令；以任务列表的实际进度为准。","NAS accepted the command. Follow actual progress in the queue.")
+        }
         repeat(15){
             delay(1000)
             val obj=try{readStatus(id)}catch(e:Exception){

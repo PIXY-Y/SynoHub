@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
@@ -29,8 +31,9 @@ type task struct {
 	Up    int64  `json:"uploadRate"`
 	Path  string `json:"path"`
 	Error string `json:"error,omitempty"`
-	Flat  bool   `json:"flat,omitempty"`
-	Real  string `json:"real,omitempty"`
+	Flat     bool   `json:"flat,omitempty"`
+	Real     string `json:"real,omitempty"`
+	OwnerUID int    `json:"ownerUid,omitempty"`
 }
 type request struct {
 	Version                                                                          int
@@ -42,6 +45,7 @@ type queue struct {
 	controlRoot             string
 	engine                  string
 	tasks                   []*task
+	cgiCh                   chan cgiOp
 }
 
 var hashURN = regexp.MustCompile("(?i)^urn:(btih:([a-f0-9]{40}|[a-z2-7]{32})|btmh:1220[a-f0-9]{64})$")
@@ -108,6 +112,56 @@ func (q *queue) publish(state string) error {
 	}
 	return writeJSON(q.share, "status/worker.json", map[string]any{"version": 1, "state": state, "updatedAt": time.Now().Unix(), "engine": "libtorrent 2.0.11", "removeTask": true, "shareDestinations": true, "controlRoot": q.control()})
 }
+func (q *queue) publishLegacy(state string) error {
+	if q.share == nil {
+		return nil
+	}
+	return q.publish(state)
+}
+func (q *queue) checkInbox(a *active) error {
+	if q.share == nil {
+		return nil
+	}
+	return q.inbox(a)
+}
+func (q *queue) addPreparedTask(id, suffix string, src []byte, t *task, parent *os.Root) error {
+	destName := staging(t)
+	if parent == nil {
+		var e error
+		parent, e = q.folder(t)
+		if e != nil {
+			return fmt.Errorf("目标目录不可访问，请检查目录和 SynoHubBT 的 DSM 权限：%w", e)
+		}
+		defer parent.Close()
+	}
+	if e := parent.Mkdir(destName, 0700); e != nil {
+		return fmt.Errorf("目标目录不可写，请为 DSM 内部系统用户 SynoHubBT 授予所选文件夹读写权限：%w", e)
+	}
+	for _, ext := range []string{".torrent", ".magnet", ".resume"} {
+		if _, err := q.private.Lstat(id + ext); !os.IsNotExist(err) {
+			parent.Remove(destName)
+			return errors.New("task metadata already exists or is inaccessible")
+		}
+	}
+	f, e := q.private.OpenFile(id+suffix, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if e != nil {
+		parent.Remove(destName)
+		return e
+	}
+	if _, e = f.Write(src); e == nil {
+		e = f.Sync()
+	}
+	if ce := f.Close(); e == nil {
+		e = ce
+	}
+	if e != nil {
+		q.private.Remove(id + suffix)
+		parent.Remove(destName)
+		return e
+	}
+	q.tasks = append(q.tasks, t)
+	return nil
+}
 func (q *queue) add(r request) error {
 	if q.find(r.ID) != nil {
 		return nil
@@ -156,7 +210,6 @@ func (q *queue) add(r request) error {
 	}
 	var parent *os.Root
 	t := &task{ID: r.ID, Name: r.ID, State: "queued", Flat: true, Path: filepath.Join(q.control(), "downloads", r.Directory)}
-	destName := staging(t)
 	if r.Destination != "" {
 		if r.Directory != "" {
 			return errors.New("choose one destination")
@@ -170,39 +223,15 @@ func (q *queue) add(r request) error {
 		return fmt.Errorf("目标目录不可访问，请检查目录和 SynoHubBT 的 DSM 权限：%w", e)
 	}
 	defer parent.Close()
-	if e = parent.Mkdir(destName, 0700); e != nil {
-		return fmt.Errorf("目标目录不可写，请为 DSM 内部系统用户 SynoHubBT 授予所选文件夹读写权限：%w", e)
-	}
-	for _, ext := range []string{".torrent", ".magnet", ".resume"} {
-		if _, err := q.private.Lstat(r.ID + ext); !os.IsNotExist(err) {
-			parent.Remove(destName)
-			return errors.New("task metadata already exists or is inaccessible")
-		}
-	}
-	f, e := q.private.OpenFile(r.ID+suffix, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if e != nil {
-		parent.Remove(destName)
-		return e
-	}
-	if _, e = f.Write(src); e == nil {
-		e = f.Sync()
-	}
-	if ce := f.Close(); e == nil {
-		e = ce
-	}
-	if e != nil {
-		q.private.Remove(r.ID + suffix)
-		parent.Remove(destName)
-		return e
-	}
-	q.tasks = append(q.tasks, t)
-	return nil
+	return q.addPreparedTask(r.ID, suffix, src, t, parent)
 }
 
 type active struct {
-	id       string
-	cmd      *exec.Cmd
-	removing bool
+	id                string
+	cmd               *exec.Cmd
+	removing          bool
+	removeDeleteFiles bool
+	removeReply       chan cgiResult
 }
 
 var waitForExit = errors.New("waiting for BT engine to stop")
@@ -405,10 +434,10 @@ func (q *queue) loop(ctx context.Context, guard func() error) error {
 	if e := q.save(); e != nil {
 		return e
 	}
-	if e := q.inbox(nil); e != nil {
+	if e := q.checkInbox(nil); e != nil {
 		return e
 	}
-	if e := q.publish("ready"); e != nil {
+	if e := q.publishLegacy("ready"); e != nil {
 		return e
 	}
 	// start-stop-status gives every launch a unique ID; a leftover heartbeat is not a ready acknowledgement.
@@ -422,6 +451,10 @@ func (q *queue) loop(ctx context.Context, guard func() error) error {
 	var a *active
 	defer func() {
 		if a != nil {
+			if a.removeReply != nil {
+				a.removeReply <- cgiResult{err: errors.New("BT 服务正在停止")}
+				a.removeReply = nil
+			}
 			a.cmd.Process.Signal(syscall.SIGTERM)
 			timer := time.NewTimer(25 * time.Second)
 			defer timer.Stop()
@@ -439,7 +472,7 @@ func (q *queue) loop(ctx context.Context, guard func() error) error {
 		}
 	done:
 		q.save()
-		q.publish("stopped")
+		_ = q.publishLegacy("stopped")
 	}()
 	checked := time.Now()
 	for {
@@ -464,23 +497,53 @@ func (q *queue) loop(ctx context.Context, guard func() error) error {
 		select {
 		case <-ctx.Done():
 			return nil
+		case op := <-q.cgiCh:
+			res, deferred := q.handleCGI(op, a)
+			if !deferred {
+				op.reply <- res
+			}
 		case <-ticks.C:
-			if time.Since(checked) >= time.Minute {
+			if guard != nil && time.Since(checked) >= time.Minute {
 				if e := guard(); e != nil {
 					return e
 				}
 				checked = time.Now()
 			}
-			if e := q.inbox(a); e != nil {
+			if e := q.checkInbox(a); e != nil {
 				return e
 			}
-			if e := q.publish("ready"); e != nil {
+			if e := q.publishLegacy("ready"); e != nil {
 				return e
 			}
 		case ev := <-ch:
 			t := q.find(a.id)
 			if ev.exit {
 				switch {
+				case a.removing && a.removeReply != nil:
+					retained := ""
+					err := q.remove(t, a.removeDeleteFiles)
+					var keep keepNotice
+					if errors.As(err, &keep) {
+						retained = string(keep)
+						err = nil
+					}
+					var saveErr error
+					if err == nil {
+						saveErr = q.save()
+						_ = q.publishLegacy("ready")
+					}
+					if err != nil {
+						a.removeReply <- cgiResult{err: err}
+					} else if saveErr != nil {
+						a.removeReply <- cgiResult{err: saveErr}
+					} else {
+						res := map[string]any{"version": 1, "id": t.ID, "state": "accepted"}
+						if retained != "" {
+							res["retainedPath"] = retained
+						}
+						a.removeReply <- cgiResult{data: res}
+					}
+					t = nil
 				case a.removing:
 					t.State = "paused"
 				case ev.code == 0 && t.State == "publishing":
@@ -493,8 +556,10 @@ func (q *queue) loop(ctx context.Context, guard func() error) error {
 						t.Error = "BT engine stopped before completion"
 					}
 				}
-				t.Down = 0
-				t.Up = 0
+				if t != nil {
+					t.Down = 0
+					t.Up = 0
+				}
 				a = nil
 				if e := q.save(); e != nil {
 					return e
@@ -571,33 +636,45 @@ func run() error {
 		return e
 	}
 	control, p, e := layout(private)
-	if e != nil {
-		return e
+	var shared *os.Root
+	var guard func() error
+	if e == nil {
+		e = guardDir(p)
 	}
-	guard := func() error { return guardDir(p) }
-	if e = guard(); e != nil {
-		return e
+	if e == nil {
+		shared, e = os.OpenRoot(p)
 	}
-	shared, e := os.OpenRoot(p)
-	if e != nil {
-		return e
+	if e == nil {
+		defer shared.Close()
+		for _, s := range []string{"inbox", "status", "metadata", "downloads"} {
+			d, err := openDir(shared, []string{s}, true)
+			if err != nil {
+				e = err
+				break
+			}
+			d.Close()
+		}
 	}
-	defer shared.Close()
-	for _, s := range []string{"inbox", "status", "metadata", "downloads"} {
-		d, e := openDir(shared, []string{s}, true)
-		if e != nil {
+	if e == nil {
+		e = guardDir(p)
+	}
+	if e == nil {
+		guard = func() error { return guardDir(p) }
+		if e = atomic(private, "bt-layout", []byte(control+"\n")); e != nil {
 			return e
 		}
-		d.Close()
-	}
-	if e = guard(); e != nil {
-		return e
-	}
-	if e = atomic(private, "bt-layout", []byte(control+"\n")); e != nil {
-		return e
-	}
-	if e = atomic(private, "bt-heartbeat-path", []byte(filepath.Join(p, "status", "worker.json")+"\n")); e != nil {
-		return e
+		if e = atomic(private, "bt-heartbeat-path", []byte(filepath.Join(p, "status", "worker.json")+"\n")); e != nil {
+			return e
+		}
+	} else {
+		fmt.Fprintln(os.Stderr, "legacy shared queue disabled; serving authenticated DSM CGI only:", e)
+		if control == "" {
+			control = centralControl
+		}
+		if shared != nil {
+			shared.Close()
+			shared = nil
+		}
 	}
 	if os.Args[1] == "check" {
 		return nil
@@ -610,9 +687,45 @@ func run() error {
 	if e = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); e != nil {
 		return e
 	}
+	sock := filepath.Join(base, "var", "control.sock")
+	if st, err := os.Lstat(sock); err == nil {
+		if st.Mode()&os.ModeSocket == 0 {
+			return errors.New("unexpected file at package socket path")
+		}
+		if err = os.Remove(sock); err != nil {
+			return err
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	ln, e := net.Listen("unix", sock)
+	if e != nil {
+		return e
+	}
+	defer ln.Close()
+	if e = os.Chmod(sock, 0666); e != nil {
+		return e
+	}
+	cgiCh := make(chan cgiOp, 16)
+	srv := &http.Server{
+		Handler:           http.HandlerFunc((&cgiServer{dsm: newDSMClient(), ch: cgiCh}).serve),
+		ReadHeaderTimeout: 5 * time.Second,
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
-	return (&queue{share: shared, private: private, controlRoot: control, engine: base + "/target/bin/bt-engine"}).loop(ctx, guard)
+	go func() {
+		<-ctx.Done()
+		c, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(c)
+	}()
+	go func() {
+		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			fmt.Fprintln(os.Stderr, "cgi server error:", err)
+			stop()
+		}
+	}()
+	return (&queue{share: shared, private: private, controlRoot: control, engine: base + "/target/bin/bt-engine", cgiCh: cgiCh}).loop(ctx, guard)
 }
 func main() {
 	if e := run(); e != nil {

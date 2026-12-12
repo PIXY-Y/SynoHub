@@ -44,10 +44,20 @@ class DownloadsViewModel(
             if(checkInventory) {
                 val pkg = try { installedState() } catch(e:CancellationException){throw e}
                     catch(_:Exception){null} // A non-admin may have File Station access but not Package Center.
-                if(pkg=="non_installed" || pkg=="stopped") {
-                    state.update { it.copy(checking=false,worker=null,error=if(pkg=="non_installed")
-                        bi("BT 后台未安装。请在下方直接安装。","BT service not installed. Install it below.")
-                        else bi("BT 后台已停止。请在下方启动。","BT service stopped. Start it below.")) }
+                if(pkg=="non_installed" || pkg=="stopped" || pkg=="start_failed" || pkg in setOf("broken","non_support","volume_unmounted","broken_by_other")) {
+                    val message = when(pkg) {
+                        "non_installed" -> bi("BT 后台未安装。请在下方直接安装。","BT service not installed. Install it below.")
+                        "stopped" -> bi("BT 后台已停止。请在下方启动。","BT service stopped. Start it below.")
+                        "start_failed" -> bi(
+                            "BT 套件在 DSM 上启动失败（start_failed），不是时钟问题。请先点下方「更新」升级到 0.2.0-1（已改用 DSM 鉴权通道，不再受 /SynoHub 非管理员读写权限影响）或点「重试启动」。",
+                            "SynoHub BT failed to start on DSM (start_failed). Tap Update below to upgrade to 0.2.0-1 (uses DSM CGI auth and works even when non-admins have write access on /SynoHub) or tap Retry Start."
+                        )
+                        else -> bi(
+                            "BT 套件状态异常（$pkg），请到 DSM 套件中心检查存储卷或重新安装。",
+                            "SynoHub BT is in an unhealthy DSM state ($pkg). Check its volume or reinstall in DSM Package Center."
+                        )
+                    }
+                    state.update { it.copy(checking=false,worker=null,error=message) }
                     return@withLock
                 }
             }

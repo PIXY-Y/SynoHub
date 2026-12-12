@@ -26,6 +26,16 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 
+internal fun isPrivateLanIpv4(host: String): Boolean {
+    val parts = host.trim().split('.')
+    if (parts.size != 4) return false
+    val octets = parts.map { it.toIntOrNull() ?: return false }
+    if (octets.any { it !in 0..255 }) return false
+    val a = octets[0]
+    val b = octets[1]
+    return a == 10 || (a == 172 && b in 16..31) || (a == 192 && b == 168) || (a == 169 && b == 254)
+}
+
 internal data class PhysicalUplink(val handle: Long, val transport: EasyTierUplinkTransport)
 
 internal fun selectPhysicalUplink(defaultHandle: Long, defaultTransports: Int, candidates: Collection<PhysicalUplink>): PhysicalUplink? {
@@ -63,6 +73,7 @@ class ConnectionRouter(
     private val physicalUplinks = mutableMapOf<Long, PhysicalUplink>()
     private data class DefaultPath(val handle: Long, val transports: Int, val viaVpn: Boolean, val uplink: PhysicalUplink?)
     @Volatile private var lastPath: DefaultPath? = null
+    @Volatile private var resolvedPath: DefaultPath? = null
     private var handover: Job? = null
     @Volatile private var followNetwork = false
 
@@ -186,13 +197,17 @@ class ConnectionRouter(
         handover?.cancel()
     }
 
+    private fun isSameEffectivePath(a: DefaultPath?, b: DefaultPath): Boolean =
+        a != null && a.handle == b.handle && a.transports == b.transports && a.viaVpn == b.viaVpn &&
+            (!config.easyTier.directUplink || a.uplink == b.uplink)
+
     @Synchronized internal fun onDefaultPath(
         handle: Long, transports: Int, recheck: Boolean = false, viaVpn: Boolean = false, uplink: PhysicalUplink? = null
     ): Job? {
         val path = DefaultPath(handle, transports, viaVpn, uplink)
         val before = lastPath
-        val changed = before == null || before.handle != handle || before.transports != transports || before.viaVpn != viaVpn ||
-            (config.easyTier.directUplink && before.uplink != uplink)
+        val pathChanged = !isSameEffectivePath(before, path)
+        val changed = pathChanged || !isSameEffectivePath(resolvedPath, path)
         lastPath = path
         if (!changed && !recheck) return null
         handover?.cancel()
@@ -218,6 +233,7 @@ class ConnectionRouter(
     @Synchronized internal fun onDefaultLost(handle: Long): Job? {
         if (lastPath?.handle != handle) return null
         lastPath = null
+        resolvedPath = null
         handover?.cancel()
         if (!followNetwork) return null
         return scope.launch {
@@ -237,10 +253,12 @@ class ConnectionRouter(
         val current = config
         if (current.lanHost.isBlank() && !current.easyTier.isConfigured()) {
             val error = ConnectionState.Error(networkText("请先配置局域网地址或 EasyTier 参数", "Configure a LAN address or EasyTier first"))
+            resolvedPath = null
             _state.value = error
             return error
         }
 
+        val pathAtStart = lastPath
         val silent = silentIfConnected && _state.value is ConnectionState.Connected
         val resolved = when (current.routePreference) {
             RoutePreference.LAN_ONLY -> resolveLanOnly(current, silent)
@@ -249,6 +267,9 @@ class ConnectionRouter(
         }
         if (resolved is ConnectionState.Connected) {
             lastConnectedBaseUrl = resolved.baseUrl
+            resolvedPath = pathAtStart
+        } else {
+            resolvedPath = null
         }
         _state.value = resolved
         return resolved
@@ -257,6 +278,7 @@ class ConnectionRouter(
     suspend fun disconnect() {
         synchronized(this) {
             followNetwork = false
+            resolvedPath = null
             handover?.cancel()
         }
         mutex.withLock {
@@ -310,8 +332,16 @@ class ConnectionRouter(
         return connectViaEasyTier(cfg, silent)
     }
 
+    private fun isCellularOnlyNonVpn(path: DefaultPath?): Boolean {
+        if (path == null || path.viaVpn) return false
+        val hasCell = (path.transports and (1 shl NetworkCapabilities.TRANSPORT_CELLULAR)) != 0
+        val hasLanCapable = (path.transports and ((1 shl NetworkCapabilities.TRANSPORT_WIFI) or (1 shl NetworkCapabilities.TRANSPORT_ETHERNET))) != 0
+        return hasCell && !hasLanCapable
+    }
+
     private suspend fun resolveAuto(cfg: NetworkConfig, silent: Boolean): ConnectionState {
-        if (cfg.lanHost.isNotBlank()) {
+        val skipLanProbe = isCellularOnlyNonVpn(lastPath) && isPrivateLanIpv4(cfg.lanHost)
+        if (cfg.lanHost.isNotBlank() && !skipLanProbe) {
             if (!silent) {
                 _state.value = ConnectionState.Probing(networkText("正在优先探测局域网...", "Checking the LAN first…"))
             }
@@ -326,7 +356,8 @@ class ConnectionRouter(
         if (!cfg.easyTier.isConfigured()) {
             return ConnectionState.Error(networkText("局域网不可达，且未开启 EasyTier 远程直连", "LAN is unreachable and EasyTier remote access is off"))
         }
-        return connectViaEasyTier(cfg, silent)
+        val easyTierSilent = silent && (_state.value as? ConnectionState.Connected)?.mode == RouteMode.EASYTIER
+        return connectViaEasyTier(cfg, easyTierSilent)
     }
 
     private suspend fun connectViaEasyTier(cfg: NetworkConfig, silent: Boolean): ConnectionState {

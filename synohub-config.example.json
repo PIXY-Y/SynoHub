@@ -16,8 +16,10 @@
     "localForwardPort": 15000,
     "ipv4": "",
     "peers": [
-      "tcp://dreamlife.indevs.in:11010",
-      "wss://easytier-us.slarker.me:11011"
+      "tcp://easytier.weiai.org.cn:11010",
+      "wss://et.chinokou.cn:443",
+      "tcp://et1.fuis.top:11010",
+      "tcp://dreamlife.indevs.in:11010"
     ],
     "extraForwards": []
   }

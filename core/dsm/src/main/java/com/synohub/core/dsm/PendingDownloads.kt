@@ -52,8 +52,14 @@ internal class PendingDownloads(root: File) {
         .filter { it.matches(Regex("[0-9a-f-]{36}\\.json")) }.distinct()
         .mapNotNull { get(it.removeSuffix(".json")) }.filter { it.account == account }
 
+    fun removeRecordOnly(id: String) {
+        deleteParallelChunkMap(part(id))
+        record(id).delete()
+    }
+
     fun remove(id: String) {
         val file = part(id)
+        deleteParallelChunkMap(file)
         if (file.exists() && !file.delete()) throw java.io.IOException(bi("未能删除续传文件", "Could not delete the partial file"))
         record(id).delete()
     }

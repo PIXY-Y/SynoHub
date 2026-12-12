@@ -477,6 +477,7 @@ fun PhotoLibraryBrowser(
                                 showDensityHud = false
                             }
                         }
+                        val highlightedPhotoId = rememberPhotoReturnHighlight()
                         val grid = photoReturnGrid { target -> photoReturnIndex(visibleMedia, target, leading) { it } }
                         if (!searching) PrefetchPhotoPage(folders.rows.size, folders.more, folders.loading, folders.error,
                             lastVisible = { grid.layoutInfo.visibleItemsInfo.lastOrNull { it.index < folders.rows.size }?.index ?: -1 },
@@ -596,6 +597,7 @@ fun PhotoLibraryBrowser(
                                         .aspectRatio(1f)
                                         .clip(RoundedCornerShape(6.dp))
                                         .background(tileBg)
+                                        .photoReturnHighlightRing(item.viewerIdentity() == highlightedPhotoId, cornerRadius = 6.dp)
                                         .semantics { selected = isSelected; onLongClick(bi("多选", "Select")) { toggle(item.id); true } }
                                         .clickable { if (selection.isEmpty()) open(item, index) else toggle(item.id) }
                                 ) {
@@ -685,6 +687,7 @@ fun PhotoLibraryBrowser(
                         val folderStatus = !searching && (folders.loading || folders.error != null)
                         val leading = if (searching) 0 else folders.rows.size + if (folderStatus) 1 else 0
                         val list = photoReturnList { target -> photoReturnIndex(visibleMedia, target, leading) { it } }
+                        val highlightedPhotoId = rememberPhotoReturnHighlight()
                         if (!searching) PrefetchPhotoPage(folders.rows.size, folders.more, folders.loading, folders.error,
                             lastVisible = { list.layoutInfo.visibleItemsInfo.lastOrNull { it.index < folders.rows.size }?.index ?: -1 },
                             load = { folders.requestMore() })
@@ -736,7 +739,10 @@ fun PhotoLibraryBrowser(
                                             imageLoader = imageLoader,
                                             contentDescription = null,
                                             contentScale = ContentScale.Crop,
-                                            modifier = Modifier.size(54.dp).clip(RoundedCornerShape(10.dp))
+                                            modifier = Modifier
+                                                .size(54.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .photoReturnHighlightRing(item.viewerIdentity() == highlightedPhotoId, cornerRadius = 10.dp)
                                         )
                                     },
                                     trailingContent = {

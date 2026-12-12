@@ -26,7 +26,7 @@ internal fun samePackageOrigin(base: String, other: String?): Boolean {
 fun CloudPackageInstall(client: DsmClient, baseUrl: String, onSwitchAccount: (() -> Unit)? = null, onReady: () -> Unit = {}) = NasPackageInstall(client, baseUrl, NasInstallPackage.CLOUD, onSwitchAccount, onReady)
 
 @Composable
-fun BtPackageInstall(client: DsmClient, baseUrl: String, onSwitchAccount: (() -> Unit)? = null) = NasPackageInstall(client, baseUrl, NasInstallPackage.BT, onSwitchAccount)
+fun BtPackageInstall(client: DsmClient, baseUrl: String, onSwitchAccount: (() -> Unit)? = null, onReady: () -> Unit = {}) = NasPackageInstall(client, baseUrl, NasInstallPackage.BT, onSwitchAccount, onReady)
 
 /** Changes are made only by an explicit user action, never when merely looking at this screen. */
 @Composable
@@ -66,8 +66,19 @@ internal fun NasPackageInstall(client: DsmClient, baseUrl: String, pkg: NasInsta
                 "non_installed" -> bi("未安装", "Not installed")
                 "running" -> bi("已安装，运行中", "Installed and running") + " · " + s.version
                 "stopped" -> bi("已安装，已停止", "Installed and stopped") + " · " + s.version
+                "start_failed" -> bi("已安装，启动失败", "Installed, start failed") + " · " + s.version
                 else -> "DSM: " + s.status + " · " + s.version
             })
+            if (s?.status == "start_failed" && pkg == NasInstallPackage.BT) {
+                Text(
+                    bi(
+                        "旧版 BT 套件在非管理员写入 /SynoHub 时会拦截启动。升级到 0.2.0-1 后已改用 DSM 同源接口并按账号隔离任务队列。",
+                        "Older SynoHub BT versions refuse to start if non-admins can write to /SynoHub. Updating to 0.2.0-1 switches to DSM same-origin CGI with per-account queues."
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
             if (bundles) Text(bi("直接使用当前 DSM 登录安装，无需 SSH 或手动选择文件。任务在 NAS 上运行。",
                 "Install with your current DSM login. No SSH or file picker. Tasks run on the NAS."),
                 style = MaterialTheme.typography.bodySmall)
@@ -77,10 +88,11 @@ internal fun NasPackageInstall(client: DsmClient, baseUrl: String, pkg: NasInsta
                 Text(bi("请切换 DSM 管理员账号后安装", "Switch to a DSM administrator account to install."), color = MaterialTheme.colorScheme.error)
                 if (onSwitchAccount != null) TextButton(onClick = onSwitchAccount) { Text(bi("切换账号", "Switch account")) }
             } else if (!loading && admin == true && s!=null) {
-                if(installed && canUpgradeBundled(s.version,pkg.version))
+                val canUpgrade = installed && canUpgradeBundled(s.version,pkg.version)
+                if(canUpgrade)
                     NativeInstallButton(client,baseUrl,pkg,stopped=false,upgradeFrom=s.version) { refresh++; onReady() }
-                else if(s.status in setOf("non_installed","stopped"))
-                    NativeInstallButton(client,baseUrl,pkg,s.status=="stopped") { refresh++; onReady() }
+                if(s.status == "non_installed" || (!canUpgrade && s.status in setOf("stopped","start_failed")) || s.status == "start_failed")
+                    NativeInstallButton(client,baseUrl,pkg,stopped=s.status!="non_installed",retryStart=s.status=="start_failed") { refresh++; onReady() }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(onClick = { refresh++ }) { Text(bi("刷新状态", "Refresh")) }

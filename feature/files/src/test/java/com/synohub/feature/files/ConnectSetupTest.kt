@@ -31,14 +31,17 @@ class ConnectSetupTest {
 
     @Test fun oldNodeMigratesOnlyFromRunningUpgradedNasWithSameIdentity() {
         val old=listOf("tcp://public.easytier.top:11010")
+        val oldV4=listOf("tcp://dreamlife.indevs.in:11010", "wss://easytier-us.slarker.me:11011")
         val defaults=com.synohub.core.network.CONNECT_BOOTSTRAP_PEERS
         val modern=exported.replace("uri = \"tcp://bootstrap.invalid:11993\"",defaults.joinToString("\n[[peer]]\n"){"uri = \"$it\""})
         val paired=connectProfile(exported,local)
         val mine=paired.copy(easyTier=paired.easyTier.copy(peers=old,ipv4="10.180.20.9"))
-        val running=CloudPkgStatus("0.1.0-4","running")
+        val mineV4=mine.copy(easyTier=mine.easyTier.copy(peers=oldV4))
+        val running=CloudPkgStatus("0.1.0-5","running")
         assertEquals(mine.copy(easyTier=mine.easyTier.copy(peers=defaults)),migratedConnectProfile(mine,running,modern))
-        assertNull(migratedConnectProfile(mine,CloudPkgStatus("0.1.0-3","running"),modern))
-        assertNull(migratedConnectProfile(mine,CloudPkgStatus("0.1.0-4","stopped"),modern))
+        assertEquals(mineV4.copy(easyTier=mineV4.easyTier.copy(peers=defaults)),migratedConnectProfile(mineV4,running,modern))
+        assertNull(migratedConnectProfile(mine,CloudPkgStatus("0.1.0-4","running"),modern))
+        assertNull(migratedConnectProfile(mine,CloudPkgStatus("0.1.0-5","stopped"),modern))
         assertNull(migratedConnectProfile(mine,running,modern.replace("unit-test-only","different secret")))
         assertNull(migratedConnectProfile(mine,running,modern.replace("10.180.20.1","10.190.20.1")))
         assertNull(migratedConnectProfile(mine,running,exported))

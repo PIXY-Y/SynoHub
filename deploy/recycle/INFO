@@ -1,5 +1,5 @@
 package="SynoHubRecycle"
-version="0.1.0-7"
+version="0.1.0-8"
 displayname="SynoHub Recycle"
 dsmuidir="ui"
 arch="x86_64"

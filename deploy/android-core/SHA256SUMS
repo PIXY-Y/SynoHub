@@ -1,2 +1,2 @@
-369fb99587789d647bf1d354a34f4887365b12eeda311127472cd5f503579b55  app/src/main/jniLibs/arm64-v8a/libeasytier_core.so
-13aae4e26a2230aefd74c4a9f281484b11ea7fb481f4dd629e4d1dc6765f81f9  app/src/main/jniLibs/x86_64/libeasytier_core.so
+a9e38005f90ab1affe0e54fc00d34e750eb3e82b4c448f7edccbc12cba984121  app/src/main/jniLibs/arm64-v8a/libeasytier_core.so
+4540a243f29ffc11d9a624050706ef8f8cc76128c68b4e2816b92c13c67e2c4a  app/src/main/jniLibs/x86_64/libeasytier_core.so

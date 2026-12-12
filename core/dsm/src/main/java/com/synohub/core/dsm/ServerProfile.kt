@@ -65,8 +65,13 @@ fun ServerProfile.loginKey(): String = listOf(
 internal fun List<ServerProfile>.rememberLogin(profile: ServerProfile): List<ServerProfile> =
     if (!profile.hasCredentials()) this else listOf(profile) + filterNot { it.loginKey() == profile.loginKey() }
 
+private val RETIRED_BOOTSTRAP_PEER_SETS = setOf(
+    listOf("tcp://public.easytier.top:11010"),
+    listOf("tcp://dreamlife.indevs.in:11010", "wss://easytier-us.slarker.me:11011")
+)
+
 private fun ServerProfile.migrateRetiredBootstrap(): ServerProfile {
-    if (easyTier.peers != listOf("tcp://public.easytier.top:11010") ||
+    if (easyTier.peers !in RETIRED_BOOTSTRAP_PEER_SETS ||
         easyTier.networkName.isBlank() || easyTier.networkSecret.isBlank() || easyTier.nasVirtualIp.isBlank()
     ) return this
     return copy(easyTier = easyTier.copy(peers = CONNECT_BOOTSTRAP_PEERS))

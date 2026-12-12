@@ -380,4 +380,107 @@ class ConnectionRouterTest {
         assertEquals((first as ConnectionState.Connected).baseUrl, router.currentBaseUrl())
         lanServer.shutdown()
     }
+
+    @Test
+    fun `silent refresh leaves stale LAN mode when LAN probe fails before EasyTier connects`() = runTest {
+        val lanServer = MockWebServer().apply {
+            enqueue(online())
+            start()
+        }
+        val observedStates = mutableListOf<ConnectionState>()
+        val tunnelServer = MockWebServer().apply {
+            dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse = online()
+            }
+            start()
+        }
+        val engine = FakeTunnelEngine()
+        lateinit var router2: ConnectionRouter
+        val tunnelEngineCapturingState = object : TunnelEngine by engine {
+            override suspend fun start(config: EasyTierConfig, directNetworkHandle: Long?) {
+                observedStates += router2.state.value
+                engine.start(config, directNetworkHandle)
+            }
+        }
+        router2 = ConnectionRouter(tunnelEngineCapturingState, probeTimeoutMs = 200L, easyTierPollTimeoutMs = 1_500L, easyTierPollIntervalMs = 50L)
+        router2.configure(
+            NetworkConfig(
+                lanHost = lanServer.hostName,
+                lanPort = lanServer.port,
+                routePreference = RoutePreference.AUTO,
+                easyTier = EasyTierConfig(
+                    enabled = true,
+                    networkName = "n",
+                    nasVirtualIp = "10.0.0.2",
+                    localForwardPort = tunnelServer.port
+                )
+            )
+        )
+        assertEquals(RouteMode.LAN, (router2.refreshRoute() as ConnectionState.Connected).mode)
+        lanServer.shutdown()
+
+        val result = router2.refreshRoute(silentIfConnected = true)
+        assertEquals(RouteMode.EASYTIER, (result as ConnectionState.Connected).mode)
+        assertTrue(observedStates.single() is ConnectionState.Probing)
+        tunnelServer.shutdown()
+    }
+
+    @Test
+    fun `cellular-only non-VPN path skips private IPv4 LAN probe and interrupted handover re-resolves cleanly`() = runTest {
+        assertTrue(isPrivateLanIpv4("192.168.1.10"))
+        assertTrue(isPrivateLanIpv4("10.0.0.5"))
+        assertTrue(isPrivateLanIpv4("172.16.0.1"))
+        assertFalse(isPrivateLanIpv4("127.0.0.1"))
+        assertFalse(isPrivateLanIpv4("nas.example.com"))
+
+        val lanServer = MockWebServer().apply {
+            enqueue(online())
+            start()
+        }
+        val tunnelServer = MockWebServer().apply {
+            enqueue(online())
+            enqueue(online())
+            start()
+        }
+        val engine = FakeTunnelEngine()
+        val router = ConnectionRouter(engine, probeTimeoutMs = 200L, easyTierPollTimeoutMs = 1_500L, easyTierPollIntervalMs = 50L)
+        router.configure(
+            NetworkConfig(
+                lanHost = lanServer.hostName,
+                lanPort = lanServer.port,
+                routePreference = RoutePreference.AUTO,
+                easyTier = EasyTierConfig(
+                    enabled = true,
+                    networkName = "n",
+                    nasVirtualIp = "10.0.0.2",
+                    localForwardPort = tunnelServer.port
+                )
+            )
+        )
+        router.onDefaultPath(1L, 1 shl NetworkCapabilities.TRANSPORT_WIFI)
+        assertEquals(RouteMode.LAN, (router.refreshRoute() as ConnectionState.Connected).mode)
+
+        // Simulate switching to cellular with a private IPv4 LAN host: must go to EasyTier.
+        router.configure(
+            NetworkConfig(
+                lanHost = "192.168.1.88",
+                lanPort = 5001,
+                routePreference = RoutePreference.AUTO,
+                easyTier = EasyTierConfig(
+                    enabled = true,
+                    networkName = "n",
+                    nasVirtualIp = "10.0.0.2",
+                    localForwardPort = tunnelServer.port
+                )
+            )
+        )
+        // First handover sets lastPath to cellular, then stopObserving cancels before resolve finishes.
+        val handover = router.onDefaultPath(2L, 1 shl NetworkCapabilities.TRANSPORT_CELLULAR)!!
+        handover.cancel()
+        // Same cellular handle returned with recheck=true must detect resolvedPath != lastPath and switch to EasyTier.
+        router.onDefaultPath(2L, 1 shl NetworkCapabilities.TRANSPORT_CELLULAR, recheck = true)!!.join()
+        assertEquals(RouteMode.EASYTIER, (router.state.value as ConnectionState.Connected).mode)
+        lanServer.shutdown()
+        tunnelServer.shutdown()
+    }
 }

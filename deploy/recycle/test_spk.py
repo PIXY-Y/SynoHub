@@ -3,14 +3,14 @@ import hashlib, io, json, os, subprocess, sys, tarfile, tempfile
 from pathlib import Path
 
 root=Path(__file__).resolve().parent
-p=Path(sys.argv[1]) if len(sys.argv)>1 else root.parents[1]/"releases/recycle/SynoHubRecycle-0.1.0-7-x86_64.spk"
+p=Path(sys.argv[1]) if len(sys.argv)>1 else root.parents[1]/"releases/recycle/SynoHubRecycle-0.1.0-8-x86_64.spk"
 digest=hashlib.sha256(p.read_bytes()).hexdigest()
 assert (p.parent/"SHA256SUMS").read_text().strip()==f"{digest}  {p.name}"
 with tarfile.open(p) as spk:
     read=lambda n: spk.extractfile(n).read()
     pkg=read("package.tgz")
     info=read("INFO").decode()
-    for entry in ('package="SynoHubRecycle"','version="0.1.0-7"','arch="x86_64"','dsmuidir="ui"',f'checksum="{hashlib.md5(pkg).hexdigest()}"'):
+    for entry in ('package="SynoHubRecycle"','version="0.1.0-8"','arch="x86_64"','dsmuidir="ui"',f'checksum="{hashlib.md5(pkg).hexdigest()}"'):
         assert entry in info
     assert json.loads(read("conf/privilege"))=={"defaults":{"run-as":"package"}}
     assert json.loads(read("conf/resource"))["data-share"]["shares"]==[{"name":"SynoHub","permission":{"rw":["SynoHubRecycle"]}}]

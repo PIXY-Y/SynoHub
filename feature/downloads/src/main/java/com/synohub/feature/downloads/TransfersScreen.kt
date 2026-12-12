@@ -52,6 +52,7 @@ import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.FolderZip
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
@@ -126,38 +127,29 @@ internal enum class TransferStatusTab {
     COMPLETED
 }
 
-private fun transferInProgressRank(task: TransferTask): Int = when {
-    task.status == TransferStatus.RUNNING && task.direction != TransferDirection.OPERATION -> 0
-    task.status == TransferStatus.RUNNING -> 1
-    task.status == TransferStatus.QUEUED -> 2
-    task.status == TransferStatus.UNCONFIRMED -> 3
-    task.status == TransferStatus.PAUSED -> 4
-    else -> 5
-}
-
 internal fun filterAndSortTransferTasks(
     tasks: List<TransferTask>,
     tab: TransferStatusTab
 ): List<TransferTask> = when (tab) {
-    TransferStatusTab.IN_PROGRESS -> tasks
-        .filter { !it.status.isFinishedHistory }
-        .sortedWith(compareBy(::transferInProgressRank))
-    TransferStatusTab.COMPLETED -> tasks
-        .filter { it.status.isFinishedHistory }
+    TransferStatusTab.IN_PROGRESS -> tasks.filter { !it.status.isFinishedHistory }
+    TransferStatusTab.COMPLETED -> tasks.filter { it.status.isFinishedHistory }
 }
 
 private val cloudSources = setOf(OperationSource.CLOUD_GATEWAY, OperationSource.CLOUD_UPLOAD, OperationSource.CLOUD_DOWNLOAD)
 private val btSources = setOf(OperationSource.BT)
+private val operationSources = setOf(OperationSource.ARCHIVE)
 
 enum class TransferSection(val sources: Set<OperationSource>) {
-    NAS(OperationSource.entries.toSet() - cloudSources - btSources),
+    NAS(OperationSource.entries.toSet() - cloudSources - btSources - operationSources),
     CLOUD(cloudSources),
-    BT(btSources);
+    BT(btSources),
+    OPERATIONS(operationSources);
 
     companion object {
         fun forSource(source: OperationSource) = when (source) {
             in CLOUD.sources -> CLOUD
             in BT.sources -> BT
+            in OPERATIONS.sources -> OPERATIONS
             else -> NAS
         }
     }
@@ -172,6 +164,128 @@ data class NasOutputDeleteHandler(
     val deletePaths: suspend (paths: List<String>, useRecycle: Boolean) -> Unit,
     val onPermanentPathsRemoved: suspend (List<String>) -> Unit = {}
 )
+
+internal fun hasDeletableTransferOutput(row: TransferTask): Boolean =
+    row.phoneOutput != null ||
+        row.canDeleteNasOutput ||
+        (!row.hasLocalCheckpoint && row.nasOutputPaths.isNotEmpty())
+
+internal fun discardTransferCheckpoint(row: TransferTask): Boolean =
+    row.hasLocalCheckpoint || (row.canDiscardRemote && row.status != TransferStatus.COMPLETED)
+
+internal data class TransferRemovalDialogSpec(
+    val hasInProgress: Boolean,
+    val hasInProgressDownloads: Boolean,
+    val hasInProgressUploads: Boolean,
+    val hasDownloadPartials: Boolean,
+    val isUploadOnlyInProgress: Boolean,
+    val showDeleteCopiesCheckbox: Boolean,
+    val title: String,
+    val checkboxLabel: String?,
+    val description: String,
+    val confirmLabel: (deleteCopies: Boolean) -> String,
+    val isPermanentNasDelete: (deleteCopies: Boolean) -> Boolean
+)
+
+internal fun buildTransferRemovalDialogSpec(
+    removal: List<TransferTask>,
+    recycleOn: Boolean
+): TransferRemovalDialogSpec {
+    val copies = removal.filter(::hasDeletableTransferOutput)
+    val hasInProgress = removal.any { !it.status.isFinishedHistory }
+    val hasInProgressDownloads = removal.any { !it.status.isFinishedHistory && it.direction == TransferDirection.DOWNLOAD }
+    val hasInProgressUploads = removal.any { !it.status.isFinishedHistory && it.direction == TransferDirection.UPLOAD }
+    val hasDownloadPartials = removal.any {
+        !it.status.isFinishedHistory && (it.hasDownloadCheckpoint || it.direction == TransferDirection.DOWNLOAD)
+    }
+    val phone = copies.any { it.phoneOutput != null }
+    val nas = copies.any { it.canDeleteNasOutput || (!it.hasLocalCheckpoint && it.nasOutputPaths.isNotEmpty()) }
+    val hasCheckpoints = removal.any(::discardTransferCheckpoint)
+    val isUploadOnlyInProgress = hasInProgressUploads && !hasInProgressDownloads && copies.isEmpty()
+    val showDeleteCopiesCheckbox = !isUploadOnlyInProgress && (copies.isNotEmpty() || hasDownloadPartials)
+    val where = if (phone && nas) bi("手机及 NAS", "phone and NAS") else if (phone) bi("手机", "phone") else "NAS"
+
+    val title = when {
+        isUploadOnlyInProgress -> bi("删除进行中上传任务", "Delete active uploads")
+        hasInProgress -> bi("删除进行中任务", "Delete active tasks")
+        hasCheckpoints && copies.isEmpty() -> bi("删除续传任务", "Remove resumable task")
+        else -> bi("移除传输记录", "Remove transfer history")
+    }
+    val checkboxLabel = if (!showDeleteCopiesCheckbox) null else when {
+        copies.isNotEmpty() && hasDownloadPartials && hasInProgressUploads -> bi(
+            "同时删除已下载的本地文件及下载缓存（仅限下载任务，不删手机原文件）",
+            "Also delete downloaded local files & partial data (downloads only)"
+        )
+        copies.isNotEmpty() && hasDownloadPartials -> bi(
+            "同时删除已下载的本地文件及断点缓存",
+            "Also delete downloaded local files and partial data"
+        )
+        hasDownloadPartials && hasInProgressUploads -> bi(
+            "同时删除已下载的本地文件／下载缓存（不删手机原文件）",
+            "Also delete downloaded local / partial files (uploads untouched)"
+        )
+        hasDownloadPartials -> bi(
+            "同时删除已下载的本地文件／断点缓存",
+            "Also delete already-downloaded local / partial files"
+        )
+        nas && !phone && recycleOn -> bi(
+            "同时删除 NAS 上的已传输文件（移入回收站）",
+            "Also move transferred NAS files to Recycle Bin"
+        )
+        nas && !phone && !recycleOn -> bi(
+            "同时永久删除 NAS 上的已传输文件",
+            "Also permanently delete transferred NAS files"
+        )
+        else -> bi("同时删除 $where 上的对应文件", "Also delete transferred files on $where")
+    }
+    val description = when {
+        isUploadOnlyInProgress -> bi(
+            "将停止选中的上传任务并清理 NAS 未完成的上传残片，不会删除手机原文件。",
+            "Stops selected uploads and cleans up incomplete NAS fragments. Original files on your phone are untouched."
+        )
+        hasInProgress -> bi(
+            "将停止选中的进行中任务并从列表中移除；若勾选，则一并清理已下载或暂存的本地文件。",
+            "Stops selected tasks and removes them; check above to also delete downloaded/partial files."
+        )
+        hasCheckpoints && copies.isNotEmpty() -> bi(
+            "未完成的断点续传残片会随任务清理（不进回收站）。不勾选则保留已写入完整文件。",
+            "Incomplete resume fragments are cleaned up with the task (not sent to Recycle Bin). Leave unchecked to keep finished files."
+        )
+        hasCheckpoints -> bi(
+            "将清理本地或 NAS 断点续传残片（不进回收站），不会删除手机或网盘原文件。",
+            "Cleans up incomplete resume fragments (not sent to Recycle Bin). Original source files are untouched."
+        )
+        else -> bi(
+            "不勾选仅清除列表记录，保留手机和 NAS 上的文件。",
+            "Leave unchecked to clear history only and keep all files on phone and NAS."
+        )
+    }
+    val confirmLabel: (Boolean) -> String = { deleteCopies ->
+        when {
+            isUploadOnlyInProgress -> bi("确认删除", "Delete")
+            hasInProgress && deleteCopies -> bi("删除任务及本地文件", "Delete tasks & files")
+            hasInProgress -> bi("仅删除任务", "Delete tasks only")
+            !deleteCopies && hasCheckpoints && copies.isEmpty() -> bi("删除任务及残片", "Delete task & partials")
+            !deleteCopies -> bi("仅清除记录", "Clear history only")
+            nas && !phone && recycleOn -> bi("清除并移入回收站", "Remove & recycle")
+            nas && !phone -> bi("清除并永久删除", "Remove & delete permanently")
+            else -> bi("移除并删除文件", "Remove & delete files")
+        }
+    }
+    return TransferRemovalDialogSpec(
+        hasInProgress = hasInProgress,
+        hasInProgressDownloads = hasInProgressDownloads,
+        hasInProgressUploads = hasInProgressUploads,
+        hasDownloadPartials = hasDownloadPartials,
+        isUploadOnlyInProgress = isUploadOnlyInProgress,
+        showDeleteCopiesCheckbox = showDeleteCopiesCheckbox,
+        title = title,
+        checkboxLabel = checkboxLabel,
+        description = description,
+        confirmLabel = confirmLabel,
+        isPermanentNasDelete = { deleteCopies -> deleteCopies && nas && !recycleOn }
+    )
+}
 
 internal interface TransferRemovalOps {
     suspend fun discardCheckpoint(id: String)
@@ -333,9 +447,11 @@ fun TransfersScreen(
     val nasScroll = rememberLazyListState()
     val cloudScroll = rememberLazyListState()
     val btScroll = rememberLazyListState()
+    val opsScroll = rememberLazyListState()
     val nasGridScroll = rememberLazyGridState()
     val cloudGridScroll = rememberLazyGridState()
     val btGridScroll = rememberLazyGridState()
+    val opsGridScroll = rememberLazyGridState()
     val isEnglish by AppLocale.isEnglishFlow.collectAsStateWithLifecycle()
     val visualStyle by AppVisualState.style.collectAsStateWithLifecycle()
     val isDark = MaterialTheme.colorScheme.background.red < 0.2f
@@ -361,14 +477,10 @@ fun TransfersScreen(
             confirmButton = { TextButton({ controlError = "" }) { Text(bi("关闭", "Close")) } }
         )
     }
-    fun discardCheckpoint(row: TransferTask) = row.hasLocalCheckpoint ||
-        row.canDiscardRemote && row.status != TransferStatus.COMPLETED
-    fun hasDeletableOutput(row: TransferTask): Boolean =
-        row.phoneOutput != null ||
-            row.canDeleteNasOutput ||
-            (!row.hasLocalCheckpoint && row.nasOutputPaths.isNotEmpty())
+    fun discardCheckpoint(row: TransferTask) = discardTransferCheckpoint(row)
+    fun hasDeletableOutput(row: TransferTask): Boolean = hasDeletableTransferOutput(row)
     fun requestRemove(rows: List<TransferTask>) {
-        if (rows.any { hasDeletableOutput(it) || discardCheckpoint(it) }) {
+        if (rows.any { !it.status.isFinishedHistory || hasDeletableOutput(it) || discardCheckpoint(it) }) {
             removal = rows
         } else {
             rows.forEach { transferManager.remove(it.id) }
@@ -392,18 +504,18 @@ fun TransfersScreen(
             onDismissRequest = { showConcurrencyDialog = false },
             shape = RoundedCornerShape(24.dp),
             containerColor = if (isLightGlass) Color.White else MaterialTheme.colorScheme.surface,
-            title = { Text(bi("下载与队列设置", "Download & Queue Settings"), fontWeight = FontWeight.SemiBold) },
+            title = { Text(bi("传输与队列设置", "Transfer & Queue Settings"), fontWeight = FontWeight.SemiBold) },
             text = {
                 @OptIn(ExperimentalLayoutApi::class)
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
-                            bi("最大同时下载任务数", "Max concurrent downloads"),
+                            bi("最大同时传输任务数", "Max concurrent transfers"),
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            bi("超出数量的下载任务会自动排队等待，完成后顺位补上。", "Extra downloads queue cleanly and start as slots free up."),
+                            bi("上传与下载各自最多同时运行选定数量的任务，超出部分会自动排队等待，完成后顺位补上。", "Both uploads and downloads run up to this many concurrent tasks; extra tasks queue cleanly and start as slots free up."),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -539,21 +651,16 @@ fun TransfersScreen(
         val copies = removal.filter(::hasDeletableOutput)
         val phone = copies.any { it.phoneOutput != null }
         val nas = copies.any { it.canDeleteNasOutput || (!it.hasLocalCheckpoint && it.nasOutputPaths.isNotEmpty()) }
-        val hasCheckpoints = removal.any(::discardCheckpoint)
         val recycleOn = nasOutputDeleter?.recycleEnabled == true
-        val where = if (phone && nas) bi("手机及 NAS", "phone and NAS") else if (phone) bi("手机", "phone") else "NAS"
+        val spec = buildTransferRemovalDialogSpec(removal, recycleOn)
         val dialogHairline = if (isLightGlass) Color(0xFFE5E7EB) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-        val isPermanentNasDelete = deleteCopies && nas && !recycleOn
+        val isPermanentNasDelete = spec.isPermanentNasDelete(deleteCopies)
         AlertDialog(
             onDismissRequest = { if (!removing) removal = emptyList() },
             shape = RoundedCornerShape(24.dp),
             containerColor = if (isLightGlass) Color.White else MaterialTheme.colorScheme.surface,
             title = {
-                Text(
-                    if (hasCheckpoints && copies.isEmpty()) bi("删除续传任务", "Remove resumable task")
-                    else bi("移除传输记录", "Remove transfer history"),
-                    fontWeight = FontWeight.SemiBold
-                )
+                Text(spec.title, fontWeight = FontWeight.SemiBold)
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -562,7 +669,7 @@ fun TransfersScreen(
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Medium
                     )
-                    if (copies.isNotEmpty()) {
+                    if (spec.showDeleteCopiesCheckbox) {
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -581,24 +688,13 @@ fun TransfersScreen(
                                     onCheckedChange = { deleteCopies = it },
                                     enabled = !removing
                                 )
-                                val checkboxLabel = when {
-                                    nas && !phone && recycleOn -> bi(
-                                        "同时删除 NAS 上的已传输文件（移入回收站）",
-                                        "Also move transferred NAS files to Recycle Bin"
-                                    )
-                                    nas && !phone && !recycleOn -> bi(
-                                        "同时永久删除 NAS 上的已传输文件",
-                                        "Also permanently delete transferred NAS files"
-                                    )
-                                    else -> bi("同时删除 $where 上的对应文件", "Also delete transferred files on $where")
-                                }
                                 Text(
-                                    checkboxLabel,
+                                    spec.checkboxLabel.orEmpty(),
                                     style = MaterialTheme.typography.bodySmall
                                 )
                             }
                         }
-                        if (nas && deleteCopies) {
+                        if (nas && deleteCopies && !phone) {
                             Text(
                                 if (recycleOn) {
                                     bi("已开启回收站：将移入 SynoHub 回收站，可随时恢复。", "Recycle Bin is on: files will be moved to Recycle Bin and can be restored.")
@@ -608,23 +704,20 @@ fun TransfersScreen(
                                 style = MaterialTheme.typography.labelMedium,
                                 color = if (recycleOn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
                             )
+                        } else if (nas && deleteCopies && phone) {
+                            Text(
+                                if (recycleOn) {
+                                    bi("已开启回收站：NAS 文件将移入 SynoHub 回收站，可随时恢复。", "Recycle Bin is on: NAS files will be moved to Recycle Bin.")
+                                } else {
+                                    bi("注意：当前未开启回收站，所选 NAS 文件将永久删除且无法恢复。", "Warning: Recycle Bin is off. Selected NAS files will be permanently deleted.")
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (recycleOn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                            )
                         }
                     }
                     Text(
-                        when {
-                            hasCheckpoints && copies.isNotEmpty() -> bi(
-                                "未完成的断点续传残片会随任务清理（不进回收站）。不勾选则保留已写入完整文件。",
-                                "Incomplete resume fragments are cleaned up with the task (not sent to Recycle Bin). Leave unchecked to keep finished files."
-                            )
-                            hasCheckpoints -> bi(
-                                "将清理本地或 NAS 断点续传残片（不进回收站），不会删除手机或网盘原文件。",
-                                "Cleans up incomplete resume fragments (not sent to Recycle Bin). Original source files are untouched."
-                            )
-                            else -> bi(
-                                "不勾选仅清除列表记录，保留手机和 NAS 上的文件。",
-                                "Leave unchecked to clear history only and keep all files on phone and NAS."
-                            )
-                        },
+                        spec.description,
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -649,7 +742,12 @@ fun TransfersScreen(
                         scope.launch {
                             try {
                                 for (row in selected) {
-                                    executeTransferRowRemoval(row, shouldDelete, transferManager, nasOutputDeleter)
+                                    if (!row.status.isFinishedHistory) {
+                                        val deleteArtifacts = if (row.direction == TransferDirection.UPLOAD) true else shouldDelete
+                                        transferManager.deleteInProgressTask(row.id, deleteArtifacts)
+                                    } else {
+                                        executeTransferRowRemoval(row, shouldDelete, transferManager, nasOutputDeleter)
+                                    }
                                 }
                                 selectionMode = false
                                 selectedIds = emptySet()
@@ -665,14 +763,7 @@ fun TransfersScreen(
                     },
                     enabled = !removing
                 ) {
-                    val actionText = when {
-                        !deleteCopies && hasCheckpoints && copies.isEmpty() -> bi("删除任务及残片", "Delete task & partials")
-                        !deleteCopies -> bi("仅清除记录", "Clear history only")
-                        nas && !phone && recycleOn -> bi("清除并移入回收站", "Remove & recycle")
-                        nas && !phone -> bi("清除并永久删除", "Remove & delete permanently")
-                        else -> bi("移除并删除文件", "Remove & delete files")
-                    }
-                    Text(actionText)
+                    Text(spec.confirmLabel(deleteCopies))
                 }
             }
         )
@@ -710,41 +801,46 @@ fun TransfersScreen(
                 }
             } else {
                 if (isWideHeader) {
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        TransferSectionPillBar(
-                            section = section,
-                            activeCounts = activeCounts,
-                            onSectionChange = onSectionChange,
-                            fillWidth = false
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            TransferSectionPillBar(
+                                section = section,
+                                activeCounts = activeCounts,
+                                onSectionChange = onSectionChange,
+                                fillWidth = false
+                            )
+                            Spacer(Modifier.weight(1f))
+                            Surface(
+                                onClick = { showConcurrencyDialog = true },
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                border = if (isNeon) BorderStroke(0.75.dp, Color(if (isDark) NeonTokens.FILAMENT_ORANGE else NeonTokens.LIGHT_FILAMENT_ORANGE).copy(alpha = 0.25f)) else null
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(Icons.Outlined.Tune, contentDescription = null, modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.primary)
+                                    Text(bi("并发 $maxConcurrent", "Max $maxConcurrent"), style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
+                                }
+                            }
+                        }
                         TransferStatusTabBar(
                             selectedTab = statusTab,
                             inProgressCount = inProgressTasks.size,
                             completedCount = completedTasks.size,
                             onTabChange = { statusTab = it }
                         )
-                        Spacer(Modifier.weight(1f))
-                        Surface(
-                            onClick = { showConcurrencyDialog = true },
-                            shape = RoundedCornerShape(999.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            border = if (isNeon) BorderStroke(0.75.dp, Color(if (isDark) NeonTokens.FILAMENT_ORANGE else NeonTokens.LIGHT_FILAMENT_ORANGE).copy(alpha = 0.25f)) else null
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(Icons.Outlined.Tune, contentDescription = null, modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.primary)
-                                Text(bi("并发 $maxConcurrent", "Max $maxConcurrent"), style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
-                            }
-                        }
                     }
                 } else {
                     Row(
@@ -829,12 +925,12 @@ fun TransfersScreen(
                         }
                         if (hasCancellable) {
                             TextButton(
-                                onClick = { confirmCancelTargets = inProgressTasks },
+                                onClick = { requestRemove(inProgressTasks) },
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
                             ) {
-                                Icon(Icons.Outlined.Close, null, modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.error)
+                                Icon(Icons.Outlined.DeleteOutline, null, modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.error)
                                 Spacer(Modifier.width(4.dp))
-                                Text(bi("全部取消", "Cancel all"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error, maxLines = 1, softWrap = false)
+                                Text(bi("全部删除", "Delete all"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error, maxLines = 1, softWrap = false)
                             }
                         }
                     } else if (hasFinished) {
@@ -888,6 +984,7 @@ fun TransfersScreen(
                                     "NAS uploads, downloads, and folder transfers appear here."
                                 )
                                 section == TransferSection.CLOUD -> bi("网盘与 NAS 之间的传输会显示在这里。", "Transfers between cloud drives and NAS appear here.")
+                                section == TransferSection.OPERATIONS -> bi("在群晖后台执行的压缩任务会显示在这里，不会混入上传/下载列表。", "NAS background archive tasks appear here, separate from uploads and downloads.")
                                 else -> bi("BT 磁力与种子下载任务会显示在这里。", "BT magnet and torrent downloads appear here.")
                             },
                             style = MaterialTheme.typography.bodySmall,
@@ -901,6 +998,7 @@ fun TransfersScreen(
                     TransferSection.NAS -> nasGridScroll
                     TransferSection.CLOUD -> cloudGridScroll
                     TransferSection.BT -> btGridScroll
+                    TransferSection.OPERATIONS -> opsGridScroll
                 }
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(2),
@@ -957,6 +1055,7 @@ fun TransfersScreen(
                     TransferSection.NAS -> nasScroll
                     TransferSection.CLOUD -> cloudScroll
                     TransferSection.BT -> btScroll
+                    TransferSection.OPERATIONS -> opsScroll
                 }
                 LazyColumn(
                     modifier = Modifier
@@ -1032,11 +1131,11 @@ fun TransfersScreen(
                     modifier = Modifier.weight(1f)
                 )
                 GlassBarActionItem(
-                    icon = Icons.Outlined.Close,
-                    label = bi("取消", "Cancel"),
+                    icon = Icons.Outlined.DeleteOutline,
+                    label = bi("删除", "Delete"),
                     enabled = selectedRows.isNotEmpty(),
                     tint = MaterialTheme.colorScheme.error,
-                    onClick = { confirmCancelTargets = selectedRows },
+                    onClick = { requestRemove(selectedRows) },
                     modifier = Modifier.weight(1f)
                 )
             } else {
@@ -1227,6 +1326,7 @@ private fun TransferSectionPillBar(
                             TransferSection.NAS -> bi("NAS 互传", "NAS")
                             TransferSection.CLOUD -> bi("网盘", "Cloud")
                             TransferSection.BT -> bi("BT 下载", "BT")
+                            TransferSection.OPERATIONS -> bi("压缩", "Archive")
                         }
                         val tabLabel = if (count > 0) "$baseLabel · $count" else baseLabel
                         Box(
@@ -1283,6 +1383,7 @@ private fun TransferSectionPillBar(
                         TransferSection.NAS -> bi("NAS 上传/下载", "NAS transfers")
                         TransferSection.CLOUD -> bi("网盘传输", "Cloud transfers")
                         TransferSection.BT -> bi("BT 下载", "BT downloads")
+                        TransferSection.OPERATIONS -> bi("压缩任务", "Archive tasks")
                     }
                     val tabLabel = if (count > 0) "$baseLabel ($count)" else baseLabel
                     Box(
@@ -1348,7 +1449,9 @@ internal fun TransferTaskCard(
 
     val isCloudUpload = task.source in cloudSources && task.direction == TransferDirection.UPLOAD
     val isCloudUploadWaitingConfirm =
-        isCloudUpload && task.status == TransferStatus.RUNNING && task.rateBytesPerSec == null && task.uploadBytesPerSec == null
+        isCloudUpload && task.status == TransferStatus.RUNNING &&
+            task.rateBytesPerSec == null && task.uploadBytesPerSec == null &&
+            task.transferredBytes <= 0L && (task.progress ?: 0f) <= 0f
     val showResumableBadge =
         !isCloudUpload && task.status != TransferStatus.COMPLETED && (task.hasLocalCheckpoint || task.canResumeRemote)
 
@@ -1414,7 +1517,7 @@ internal fun TransferTaskCard(
                             when (task.direction) {
                                 TransferDirection.DOWNLOAD -> Icons.Outlined.Download
                                 TransferDirection.UPLOAD -> Icons.Outlined.Upload
-                                TransferDirection.OPERATION -> Icons.Outlined.SwapVert
+                                TransferDirection.OPERATION -> if (task.source == OperationSource.ARCHIVE) Icons.Outlined.FolderZip else Icons.Outlined.SwapVert
                             },
                             contentDescription = null,
                             tint = directionTint,

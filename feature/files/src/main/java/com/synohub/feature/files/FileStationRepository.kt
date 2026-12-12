@@ -241,16 +241,58 @@ class FileStationRepository(
         if (checked==0 && lastDenied!=null) throw lastDenied
         return snapshot
     }
-    suspend fun createFolder(parentPath: String, name: String) {
+    suspend fun createFolder(parentPath: String, name: String, forceParent: Boolean = false) {
+        val params = mutableMapOf(
+            "folder_path" to JsonArray(listOf(JsonPrimitive(parentPath))).toString(),
+            "name" to JsonArray(listOf(JsonPrimitive(name))).toString()
+        )
+        if (forceParent) {
+            params["force_parent"] = "true"
+        }
         client.post(
             api = "SYNO.FileStation.CreateFolder",
             preferredVersion = 2,
             method = "create",
-            params = mapOf(
-                "folder_path" to JsonArray(listOf(JsonPrimitive(parentPath))).toString(),
-                "name" to JsonArray(listOf(JsonPrimitive(name))).toString()
-            )
+            params = params
         )
+    }
+
+    suspend fun folderExists(folderPath: String): Boolean {
+        val data = runCatching {
+            client.get(
+                api = "SYNO.FileStation.List",
+                preferredVersion = 2,
+                method = "getinfo",
+                params = mapOf("path" to JsonArray(listOf(JsonPrimitive(folderPath))).toString())
+            )
+        }.getOrNull() ?: return false
+        val info = data.arr("files")?.firstOrNull()?.jsonObject ?: return false
+        return info.boolVal("isdir", false)
+    }
+
+    suspend fun ensureFolderPath(
+        basePath: String,
+        segments: List<String>,
+        createdCache: MutableSet<String> = mutableSetOf()
+    ): String {
+        var current = "/" + basePath.trim('/')
+        for (segment in segments) {
+            val clean = segment.trim()
+            if (clean.isEmpty() || clean == "." || clean == "..") continue
+            val next = "$current/$clean"
+            if (next !in createdCache) {
+                try {
+                    createFolder(current, clean, forceParent = false)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: DsmException) {
+                    if (!folderExists(next)) throw e
+                }
+                createdCache += next
+            }
+            current = next
+        }
+        return current
     }
 
     suspend fun rename(path: String, newName: String) {

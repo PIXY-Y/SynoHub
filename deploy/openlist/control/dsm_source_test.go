@@ -11,6 +11,7 @@ import (
 	"path"
 	"strings"
 	"testing"
+	"time"
 )
 
 // DSM only serves these synthetic File Station paths for this SID; no disk paths.
@@ -91,6 +92,9 @@ func TestDSMSourceFolderStreamsThroughScopedWorkerWithoutOverwrite(t *testing.T)
 		if dest != "/SynoHub/66/Test/dst/Folder/source + 1.bin" || r.Header.Get("Authorization") != "worker-bearer" || r.Method != "PUT" || r.Header.Get("Overwrite") != "false" {
 			t.Fatal("unsafe/unexpected upload", dest)
 		}
+		if r.Header.Get("Content-Type") != "application/octet-stream" || r.Header.Get("As-Task") != "true" {
+			t.Fatalf("missing Content-Type or As-Task header: %q %q", r.Header.Get("Content-Type"), r.Header.Get("As-Task"))
+		}
 		b, e := io.ReadAll(r.Body)
 		if e != nil || !bytes.Equal(b, payload) {
 			t.Fatal("payload not identical", e)
@@ -128,5 +132,78 @@ func TestDSMSourceFolderStreamsThroughScopedWorkerWithoutOverwrite(t *testing.T)
 	q.Name = path.Base("/home/private")
 	if e := f.runDSMUpload(context.Background(), 66, q, nop); e == nil {
 		t.Fatal("DSM read denial ignored")
+	}
+}
+
+type asyncTaskTransport struct {
+	base http.RoundTripper
+	fn   func(*http.Request) (*http.Response, error)
+}
+
+func (a asyncTaskTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.URL.Path == "/api/fs/put" || strings.HasPrefix(r.URL.Path, "/api/task/upload/") {
+		return a.fn(r)
+	}
+	return a.base.RoundTrip(r)
+}
+
+func TestDSMUploadAsyncTaskReportsLiveProgressAndPropagatesErrors(t *testing.T) {
+	f := fixture(t)
+	payload := bytes.Repeat([]byte("quark-data"), 10_000)
+	f.authURL = sourceFixture(t, payload).URL
+	polls := 0
+	shouldFail := false
+	f.upstream.Transport = asyncTaskTransport{
+		base: f.upstream.Transport,
+		fn: func(r *http.Request) (*http.Response, error) {
+			if r.URL.Path == "/api/fs/put" {
+				_, _ = io.ReadAll(r.Body)
+				return &http.Response{
+					StatusCode: 200,
+					Body:       io.NopCloser(strings.NewReader(`{"code":200,"data":{"task":{"id":"up-1"}}}`)),
+					Header:     make(http.Header),
+				}, nil
+			}
+			if r.URL.Path == "/api/task/upload/info" && r.URL.Query().Get("tid") == "up-1" {
+				polls++
+				var body string
+				if shouldFail {
+					body = `{"code":200,"data":{"id":"up-1","state":7,"progress":15,"error":"format_type is null"}}`
+				} else if polls == 1 {
+					body = `{"code":200,"data":{"id":"up-1","state":1,"progress":40,"error":""}}`
+				} else {
+					body = `{"code":200,"data":{"id":"up-1","state":2,"progress":100,"error":""}}`
+				}
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+			}
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"code":404}`)), Header: make(http.Header)}, nil
+		},
+	}
+
+	var updates []int64
+	var phases []string
+	q := request{Sid: "fixture-auth", Dir: "/home", Name: "Folder", Destination: "/SynoHub/66/Test/dst"}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if e := f.runDSMUpload(ctx, 66, q, func(d, _ int64) { updates = append(updates, d) }, func(p string) { phases = append(phases, p) }); e != nil {
+		t.Fatal(e)
+	}
+	wantMid := int64(float64(len(payload)) * 0.4)
+	seenMid := false
+	for _, d := range updates {
+		if d == wantMid {
+			seenMid = true
+		}
+	}
+	if !seenMid || updates[len(updates)-1] != int64(len(payload)) {
+		t.Fatalf("expected live progress %d then %d, got %v", wantMid, len(payload), updates)
+	}
+	if len(phases) < 2 || phases[0] != "staging_upload" || phases[1] != "uploading_cloud" {
+		t.Fatalf("unexpected upload phases: %v", phases)
+	}
+
+	shouldFail = true
+	if e := f.runDSMUpload(ctx, 66, q, func(int64, int64) {}); e == nil || !strings.Contains(e.Error(), "format_type is null") {
+		t.Fatalf("expected upstream upload error, got %v", e)
 	}
 }

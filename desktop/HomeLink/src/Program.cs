@@ -676,7 +676,7 @@ namespace SynoHubConnect
             _strategyAutoRadio.Content = Bi("自动切换（推荐：优先局域网直连，连不上自动切 EasyTier 打洞）", "Auto Switch (Recommended: LAN first, EasyTier fallback)");
             _strategyLanRadio.Content = Bi("仅局域网直连（不启动 EasyTier 隧道）", "LAN Direct Only (no EasyTier)");
             _strategyEasyTierRadio.Content = Bi("强制 EasyTier 远程打洞", "Force EasyTier Remote Tunnel");
-            _useTunCheck.Content = Bi("远程打洞时启用虚拟网卡模式（支持 \\\\虚拟IP 访问 SMB，需管理员）", "Use Virtual NIC in EasyTier mode (enables SMB over IP, Admin required)");
+            _useTunCheck.Content = Bi("远程打洞时启用虚拟网卡模式（用于 \\\\虚拟IP 访问 SMB 共享盘，需管理员；不勾选已默认启用免提权 QUIC 满速上下行）", "Use Virtual NIC mode (for SMB \\\\VirtualIP, Admin required; unchecked already uses zero-UAC full-speed QUIC)");
             _autoOpenCheck.Content = Bi("连通后自动在浏览器打开 DSM", "Automatically open DSM in browser when connected");
             _liveSectionTitle.Text = Bi("3. 连接状态与入口", "3. Status & DSM");
             _localIpLabel.Text = Bi("当前连接方式：", "Connection:");
@@ -946,13 +946,16 @@ namespace SynoHubConnect
                         psi.UseShellExecute = true;
                         Process.Start(psi);
                         Application.Current.Shutdown();
+                        return;
                     }
                     catch (Exception ex)
                     {
                         AppendLog("[UAC] " + ex.Message);
                     }
                 }
-                return;
+                useTun = false;
+                _useTunCheck.IsChecked = false;
+                AppendLog(Bi("[UAC] 未授予管理员权限，自动回退到免提权 QUIC 满速端口转发模式", "[UAC] Elevation declined, falling back to zero-UAC full-speed QUIC port-forward mode."));
             }
 
             string exeDir = AppDomain.CurrentDomain.BaseDirectory;
@@ -1012,6 +1015,7 @@ namespace SynoHubConnect
             startInfo.RedirectStandardError = true;
             startInfo.StandardOutputEncoding = Encoding.UTF8;
             startInfo.StandardErrorEncoding = Encoding.UTF8;
+            startInfo.EnvironmentVariables["RUST_LOG"] = "warn,easytier::peers::peer_manager=info,easytier::tunnel::quic=info,easytier::gateway::socks5=info";
 
             try
             {

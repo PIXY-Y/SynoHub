@@ -325,9 +325,17 @@ fun PhotoDiscovery(
                         }, photoSelection = selection, viewModel = viewModel, baseUrl = baseUrl) { rows, index, photo ->
                             val source = LocalPhotoGridPageSource.current
                             val openPaged = LocalPagedPhotoViewer.current
-                            Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(4.dp)).photoResultClick(selection, photo) {
-                                if (source != null && openPaged != null) openPaged(source, photo) else onOpenItem(rows, index)
-                            }) {
+                            val highlightedPhotoId = rememberPhotoReturnHighlight()
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(1f)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .photoReturnHighlightRing(photo.viewerIdentity() == highlightedPhotoId, cornerRadius = 4.dp)
+                                    .photoResultClick(selection, photo) {
+                                        if (source != null && openPaged != null) openPaged(source, photo) else onOpenItem(rows, index)
+                                    }
+                            ) {
                                 AsyncImage(viewModel.thumbnailModel(photo, false, baseUrl), photo.filename, error=videoCoverPlaceholder(photo.isVideo), fallback=videoCoverPlaceholder(photo.isVideo), imageLoader = imageLoader,
                                     contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                                 if (photo.isVideo) Surface(

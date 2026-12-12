@@ -103,6 +103,7 @@ class EasyTierEngine(
             }
             val spawned = try {
                 ProcessBuilder(args).redirectErrorStream(true).apply {
+                    environment()["RUST_LOG"] = EASYTIER_RUST_LOG
                     if (directNetworkHandle == null) environment().remove(DIRECT_NETWORK_ENV)
                     else environment()[DIRECT_NETWORK_ENV] = java.lang.Long.toUnsignedString(directNetworkHandle)
                 }.start()
@@ -222,6 +223,8 @@ class EasyTierEngine(
         private const val DIRECT_NETWORK_ENV = "SYNOHUB_DIRECT_NETWORK_HANDLE"
         private const val DIRECT_NETWORK_BOUND = "SYNOHUB_DIRECT_NETWORK_BOUND"
         private const val DIRECT_NETWORK_DENIED = "SYNOHUB_DIRECT_NETWORK_DENIED"
+        private const val EASYTIER_RUST_LOG =
+            "CORE=info,easytier::connector::udp_hole_punch=info,easytier::connector::tcp_hole_punch=info,easytier::connector::direct=info,easytier::common::stun=info"
         private const val MAX_LOG_LINES = 200
     }
 }

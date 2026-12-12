@@ -20,7 +20,7 @@ def main():
         recipe = HERE.parent / "android-core/build.sh"
         recipe = recipe if recipe.is_file() else HERE / "build-easytier.sh"
         z.write(recipe, "build-easytier.sh")
-        for name in ("synohub-direct-network.patch", "synohub_android_network.rs"):
+        for name in ("synohub-direct-network.patch", "synohub-quic-port-forward.patch", "synohub_android_network.rs"):
             z.write(recipe.with_name(name), name)
         for name, h in manifest.items():
             file = args.source_dir / name

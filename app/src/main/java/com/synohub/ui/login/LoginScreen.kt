@@ -52,8 +52,7 @@ fun LoginScreen(
     requireOtp: Boolean,
     onSubmitLogin: (ServerProfile, otpCode: String?, rememberDevice: Boolean) -> Unit,
     onDismissOtp: () -> Unit,
-    onSavedAccounts: (() -> Unit)? = null,
-    savedTotpProvider: ((ServerProfile) -> TotpConfig?)? = null
+    onSavedAccounts: (() -> Unit)? = null
 ) {
     var currentBase by remember { mutableStateOf(initialProfile ?: ServerProfile(useHttps=true,lanPort=5001)) }
     val isEnglish by AppLocale.isEnglishFlow.collectAsStateWithLifecycle()
@@ -730,20 +729,6 @@ fun LoginScreen(
     }
 
     if (requireOtp) {
-        val candidateProfile = buildProfile()
-        val savedTotp = remember(candidateProfile, requireOtp) {
-            savedTotpProvider?.invoke(candidateProfile)
-        }
-        var liveTotpMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
-        LaunchedEffect(savedTotp, requireOtp) {
-            while (savedTotp != null) {
-                liveTotpMillis = System.currentTimeMillis()
-                kotlinx.coroutines.delay(250L)
-            }
-        }
-        val liveCode = remember(savedTotp, liveTotpMillis / 1000L) {
-            savedTotp?.let { generateTotp(it, liveTotpMillis) }
-        }
         AlertDialog(
             onDismissRequest = onDismissOtp,
             title = { Text(bi("二次验证 (OTP)", "Two-Factor Verification")) },
@@ -756,23 +741,6 @@ fun LoginScreen(
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true
                     )
-                    if (liveCode != null) {
-                        FilledTonalButton(
-                            onClick = { otpCode = liveCode.code },
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(Icons.Outlined.Key, contentDescription = null, modifier = Modifier.size(17.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                bi(
-                                    "使用已存动态码（${liveCode.formatted()} · ${liveCode.remainingSeconds}s）",
-                                    "Use saved OTP (${liveCode.formatted()} · ${liveCode.remainingSeconds}s)"
-                                ),
-                                maxLines = 1
-                            )
-                        }
-                    }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = rememberDevice, onCheckedChange = { rememberDevice = it })
                         Text(bi("记住此设备（下次切换网络免输验证码）", "Trust this device"))

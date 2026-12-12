@@ -20,6 +20,19 @@ func sameAccess(a, b []centralNode) bool {
 	return true
 }
 
+func sameStructure(a, b []centralNode) bool {
+	if len(a) == 0 || len(a) != len(b) {
+		return false
+	}
+	for i, n := range a {
+		m := b[i]
+		if n.Rel != m.Rel || n.Dir != m.Dir {
+			return false
+		}
+	}
+	return true
+}
+
 // Test the actual DSM creation policy with zero-byte entries before restoring
 // private bytes. The final publish is a same-parent rename, not another copy
 // that would silently change the ACL again.
@@ -64,9 +77,9 @@ func (r *recycle) restoreTree(sid string, j record, central, stage, stageReal st
 		created = append(created, v)
 	}
 	probe, e := r.digestTree(sid, stage, stageReal)
-	if e != nil || !sameAccess(j.Manifest, probe) {
+	if e != nil || !sameStructure(j.Manifest, probe) {
 		rollback()
-		return errors.New("原目录不再授予相同权限；未写入私有内容，保留现有文件")
+		return errors.New("原目录无法创建还原暂存项；未写入内容，保留现有文件")
 	}
 	if central == "" {
 		rollback()
@@ -84,7 +97,7 @@ func (r *recycle) restoreTree(sid string, j record, central, stage, stageReal st
 }
 func (r *recycle) finishRestore(sid string, j record, central, stage, stageReal string) error {
 	current, e := r.digestTree(sid, stage, stageReal)
-	if e != nil || !sameAccess(j.Manifest, current) || len(j.Stage) != len(current) {
+	if e != nil || !sameStructure(j.Manifest, current) || len(j.Stage) != len(current) {
 		return errors.New("还原暂存项目已变化，中央副本已保留")
 	}
 	for i, n := range j.Manifest {
@@ -101,7 +114,7 @@ func (r *recycle) finishRestore(sid string, j record, central, stage, stageReal 
 		}
 	}
 	got, e := r.digestTree(sid, stage, stageReal)
-	if e != nil || !sameAccess(j.Manifest, got) || !sameData(j.Manifest, got) {
+	if e != nil || !sameStructure(j.Manifest, got) || !sameData(j.Manifest, got) {
 		return errors.New("还原暂存内容或权限不符，中央副本已保留")
 	}
 	if !r.absent(sid, j.Item.Path) {
@@ -114,7 +127,7 @@ func (r *recycle) finishRestore(sid string, j record, central, stage, stageReal 
 		return e
 	}
 	got, e = r.digestTree(sid, j.Item.Path, j.Real)
-	if e != nil || !sameAccess(j.Manifest, got) || !sameData(j.Manifest, got) {
+	if e != nil || !sameStructure(j.Manifest, got) || !sameData(j.Manifest, got) {
 		return errors.New("原位还原尚未确认，中央副本已保留")
 	}
 	return r.centralPurge(sid, j)

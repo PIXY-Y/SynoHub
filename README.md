@@ -12,10 +12,18 @@
 
 ## 更新记录
 
-当前最新：**v0.1.36** · [更新说明](docs/releases/0.1.36.zh-CN.md) · [验证记录](docs/releases/0.1.36.verification.md) · [所有历史版本](https://github.com/PIXY-Y/SynoHub/releases)
+当前最新：**v0.1.37** · [更新说明](docs/releases/0.1.37.zh-CN.md) · [验证记录](docs/releases/0.1.37.verification.md) · [所有历史版本](https://github.com/PIXY-Y/SynoHub/releases)
 
 <details>
-<summary>点击展开近期版本更新内容（0.1.36 ~ 0.1.33）</summary>
+<summary>点击展开近期版本更新内容（0.1.37 ~ 0.1.33）</summary>
+
+### 0.1.37：夸克并发零缓存直传、EasyTier 提速与传输中心优化
+
+- **夸克网盘零缓存直传与并发提速**（`SynoHubOpenList 4.2.10-14`）：NAS 上传夸克网盘彻底跳过 OpenList `data/temp` 全量写入，直接流式校验并开启 `parallel_upload` + `X-Oss-Hash-Ctx` 多线程分片直传（修复 >536 MB 大文件错乱与 `400 PartNotSequential`），拆分「本地校验读盘 / 本地缓存 / 正在上传」状态并以 3–4 秒滑动窗口平滑显示速率；支持整文件夹上传与默认上传到当前目录，修复手机端暂停断点回退。
+- **EasyTier 远端提速、节点测速与 HomeLink 升级**（`SynoHubConnect 0.1.0-7`、`HomeLink-Windows-x64.zip`）：更换国内/IPv6 双栈节点并提供一键测速切换，合入 QUIC 吞吐补丁并新增多线程并行下载（`ParallelRangeDownloader`），修正外网误显「局域网」与信任设备跨网持久化；移除内置本地 2FA 入口以防卸载丢失密钥；同步更新 HomeLink Windows 连接器。
+- **传输、压缩、回收站与相册打磨**（`SynoHubRecycle 0.1.0-8`、`SynoHubBT 0.2.0-1`）：上传按并发限流并自动重试；压缩任务独立归栏并显示实时进度；支持进行中/已完成下载多选删除、修复回收站删文件权限报错；保留文件浏览返回滚动位置、相册退出大图蓝框标注及滑动多选逐张轻震动。
+
+[0.1.37 更新说明](docs/releases/0.1.37.zh-CN.md) · [验证记录](docs/releases/0.1.37.verification.md)
 
 ### 0.1.36：传输与相册体验完善、2FA 验证器与 HomeLink
 

@@ -3,6 +3,7 @@ package com.synohub.ui
 import com.synohub.feature.files.hasUsablePairing
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -53,13 +54,14 @@ import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.ArrowDownward
+import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.CloudSync
-import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Dashboard
@@ -75,9 +77,8 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -92,6 +93,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -108,6 +110,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -116,17 +119,22 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
@@ -134,6 +142,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -150,15 +160,20 @@ import com.synohub.core.dsm.NeonTokens
 import com.synohub.core.dsm.OperationSource
 import com.synohub.core.dsm.ProfileImportParser
 import com.synohub.core.dsm.ServerProfile
+import com.synohub.core.dsm.TransferDirection
 import com.synohub.core.dsm.TransferTask
 import com.synohub.core.dsm.VisualStyle
 import com.synohub.core.dsm.bi
 import com.synohub.core.dsm.liveSpeedLabel
 import com.synohub.ui.theme.LiveNeonNixiePreview
 import com.synohub.core.dsm.storageNamespace
+import com.synohub.core.network.CONNECT_BOOTSTRAP_PEERS
 import com.synohub.core.network.ConnectionState
 import com.synohub.core.network.EasyTierLinkStatus
+import com.synohub.core.network.EasyTierPeerProber
 import com.synohub.core.network.EasyTierUplinkTransport
+import com.synohub.core.network.PeerProbeResult
+import com.synohub.core.network.RECOMMENDED_EASYTIER_PEERS
 import com.synohub.core.network.RouteMode
 import com.synohub.core.network.RoutePreference
 import com.synohub.core.network.openPhotoShareLink
@@ -225,6 +240,7 @@ fun MainScreen(
     onAutoDetectEasyTier: () -> Unit,
     onChangeRoutePreference: (RoutePreference) -> Unit,
     onDirectUplinkChange: (Boolean) -> Unit,
+    onUpdateEasyTierPeers: (List<String>) -> Unit = {},
     onRedetectRoute: () -> Unit,
     onEditServer: () -> Unit,
     onLogout: () -> Unit,
@@ -258,6 +274,7 @@ fun MainScreen(
     var transferReturn by rememberSaveable { mutableStateOf<MainTab?>(null) }
     var recycleReturn by rememberSaveable { mutableStateOf<MainTab?>(null) }
     var transferSection by rememberSaveable { mutableStateOf(TransferSection.NAS) }
+    var hasRecycleBadgeDot by remember(sessionKey) { mutableStateOf(false) }
     LaunchedEffect(incomingFiles) {
         if (incomingFiles != null) {
             showWorkspace = false
@@ -283,6 +300,7 @@ fun MainScreen(
         transferReturn = null
     }
     fun openRecycle() {
+        hasRecycleBadgeDot = false
         if (currentTab != MainTab.RECYCLE && currentTab != MainTab.TRANSFERS) recycleReturn = currentTab
         else if (currentTab == MainTab.TRANSFERS && recycleReturn == null) recycleReturn = transferReturn ?: dock.tabs.first()
         transferReturn = null
@@ -304,12 +322,6 @@ fun MainScreen(
     var showHardware by remember { mutableStateOf(false) }
     var showPowerSchedule by remember { mutableStateOf(false) }
     var showAppSettingsSheet by remember { mutableStateOf(false) }
-    val accountNamespace = profile.storageNamespace()
-    var totpConfig by remember(accountNamespace) {
-        mutableStateOf(container.totpStore.load(accountNamespace))
-    }
-    var showAuthenticatorSheet by remember { mutableStateOf(false) }
-    var showDsmFor2fa by remember { mutableStateOf(false) }
     val coachRegistry = remember { CoachMarkRegistry() }
     val tourSteps = remember(isEnglish) {
         listOf(
@@ -343,10 +355,10 @@ fun MainScreen(
             CoachStep(
                 id = "transfers",
                 targetId = "btn_transfers",
-                title = bi("传输中心与迷你胶囊", "Transfer Center & Live Pill"),
+                title = bi("传输中心与红点提醒", "Transfer Center & Badge"),
                 body = bi(
-                    "手机上传下载、网盘互传和 BT 任务都在这里，支持全部暂停／继续；有进行中的任务时底部还会浮出迷你进度条。",
-                    "Uploads, downloads, cloud transfers, and BT live here with Pause/Resume All, plus a live mini-pill above the Dock."
+                    "手机上传下载、网盘互传和 BT 任务都在这里，支持全部暂停／继续；发起传输时会收进右上角并亮起小红点。",
+                    "Uploads, downloads, cloud transfers, and BT live here with Pause/Resume All. Active transfers animate into the top-right icon with a subtle red dot."
                 )
             ),
             CoachStep(
@@ -415,6 +427,54 @@ fun MainScreen(
     val sid by container.sessionManager.sid.collectAsStateWithLifecycle()
     val transferTasks by container.transferManager.tasks.collectAsStateWithLifecycle()
     val activeTransferCount = transferTasks.count { it.isActive }
+    var rootSize by remember { mutableStateOf(IntSize.Zero) }
+    var transferBtnCenter by remember { mutableStateOf<Offset?>(null) }
+    var seenTransferIds by remember(sessionKey) { mutableStateOf<Set<String>?>(null) }
+    var flySeq by remember { mutableLongStateOf(0L) }
+    var activeFlyToken by remember { mutableStateOf<TransferFlyToken?>(null) }
+    var badgePulseTrigger by remember { mutableLongStateOf(0L) }
+    val badgeScale = remember { Animatable(1f) }
+    var recycleBtnCenter by remember { mutableStateOf<Offset?>(null) }
+    var recycleFlySeq by remember { mutableLongStateOf(0L) }
+    var activeRecycleFlyToken by remember { mutableStateOf<Long?>(null) }
+    var recycleBadgePulseTrigger by remember { mutableLongStateOf(0L) }
+    val recycleBadgeScale = remember { Animatable(1f) }
+    fun triggerRecycleFly() {
+        if (currentTab == MainTab.RECYCLE) return
+        if (!showWorkspace) {
+            recycleFlySeq += 1L
+            activeRecycleFlyToken = recycleFlySeq
+        } else {
+            hasRecycleBadgeDot = true
+            recycleBadgePulseTrigger += 1L
+        }
+    }
+    LaunchedEffect(transferTasks) {
+        val currentIds = transferTasks.mapTo(HashSet()) { it.id }
+        val prev = seenTransferIds
+        if (prev != null) {
+            val newlyAdded = transferTasks.firstOrNull { it.id !in prev && it.isActive }
+            if (newlyAdded != null && currentTab != MainTab.TRANSFERS && !showWorkspace) {
+                flySeq += 1L
+                activeFlyToken = TransferFlyToken(flySeq, newlyAdded.direction)
+            }
+        }
+        seenTransferIds = currentIds
+    }
+    LaunchedEffect(badgePulseTrigger) {
+        if (badgePulseTrigger > 0L) {
+            badgeScale.snapTo(1f)
+            badgeScale.animateTo(1.22f, tween(110, easing = FastOutSlowInEasing))
+            badgeScale.animateTo(1f, spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMedium))
+        }
+    }
+    LaunchedEffect(recycleBadgePulseTrigger) {
+        if (recycleBadgePulseTrigger > 0L) {
+            recycleBadgeScale.snapTo(1f)
+            recycleBadgeScale.animateTo(1.25f, tween(110, easing = FastOutSlowInEasing))
+            recycleBadgeScale.animateTo(1f, spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMedium))
+        }
+    }
 
     val dashboardVm: DashboardViewModel = viewModel(
         key = "$sessionKey:dashboard",
@@ -435,6 +495,12 @@ fun MainScreen(
             }
         }
     )
+    LaunchedEffect(filesVm) {
+        filesVm.recycleEvents.collect { triggerRecycleFly() }
+    }
+    LaunchedEffect(photosVm) {
+        photosVm.recycleEvents.collect { triggerRecycleFly() }
+    }
     val chatVm: ChatViewModel = viewModel(
         key = "$sessionKey:chat",
         factory = simpleFactory { ChatViewModel(container.createChatRepository(), container.transferManager) }
@@ -491,7 +557,7 @@ fun MainScreen(
         }
         return
     }
-    Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().onGloballyPositioned { rootSize = it.size }) {
         if (showWorkspace) {
             BackHandler { showWorkspace = false }
             val me = if (isChatInstalled) chatState.currentUser else null
@@ -565,26 +631,6 @@ fun MainScreen(
                                 }
                             }
                             Surface(
-                                onClick = { showAuthenticatorSheet = true },
-                                shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Outlined.Key, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                    Spacer(Modifier.width(12.dp))
-                                    Column(Modifier.weight(1f)) {
-                                        Text(bi("动态验证码 (2FA)", "Authenticator (2FA)"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                                        Text(
-                                            if (totpConfig != null) bi("已绑定 · 点击查看 6 位动态口令并复制", "Linked · Tap to view & copy 6-digit code")
-                                            else bi("绑定 DSM 6 位动态口令 · 外网登录免切群晖管家", "Bind DSM 6-digit OTP for remote sign-in"),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                            }
-                            Surface(
                                 onClick = { showNetworkSheet = true },
                                 shape = RoundedCornerShape(16.dp),
                                 color = MaterialTheme.colorScheme.secondaryContainer,
@@ -634,8 +680,6 @@ fun MainScreen(
                             onOpenAppSettings = { showAppSettingsSheet = true },
                             appSettingsSummary = appSettingsSummary,
                             appSettingsModifier = Modifier.coachTarget(coachRegistry, "card_app_settings"),
-                            onOpenAuthenticator = { showAuthenticatorSheet = true },
-                            authenticatorBound = totpConfig != null,
                             modifier = Modifier.weight(1f).fillMaxWidth()
                         )
                     }
@@ -645,16 +689,10 @@ fun MainScreen(
             val isNarrowOuter = screenWidthDp < 380
             val inSecondarySubpage = currentTab == MainTab.TRANSFERS || currentTab == MainTab.RECYCLE
             val showBottomDock = !inSecondarySubpage && !inSelectionMode && (activeBaseUrl == null || !(currentTab == MainTab.CHAT && isInChatRoom))
-            val activeTasks = remember(transferTasks) { transferTasks.filter { it.isActive } }
-            val showLivePill = !isExpanded && showBottomDock && activeTasks.isNotEmpty()
             val hazeState = remember { HazeState() }
             Scaffold(
                 snackbarHost = {
-                    val toastBottom = when {
-                        showLivePill -> 144.dp
-                        showBottomDock && !isExpanded -> 92.dp
-                        else -> 0.dp
-                    }
+                    val toastBottom = if (showBottomDock && !isExpanded) 92.dp else 0.dp
                     SnackbarHost(
                         hostState = snackbarHostState,
                         modifier = Modifier.padding(bottom = toastBottom)
@@ -705,51 +743,73 @@ fun MainScreen(
                                         .coachTarget(coachRegistry, "route_status_pill")
                                 )
                                 if (currentTab != MainTab.RECYCLE) {
-                                    GlassCircleIconButton(
-                                        visualStyle = visualStyle,
-                                        onClick = ::openRecycle,
+                                    Box(
                                         modifier = Modifier
                                             .padding(end = 4.dp)
+                                            .onGloballyPositioned { recycleBtnCenter = it.boundsInRoot().center }
                                             .coachTarget(coachRegistry, "btn_recycle")
                                     ) {
-                                        Icon(
-                                            Icons.Outlined.DeleteOutline,
-                                            contentDescription = bi("回收站", "Recycle bin"),
-                                            modifier = Modifier.size(18.dp)
-                                        )
+                                        GlassCircleIconButton(
+                                            visualStyle = visualStyle,
+                                            onClick = ::openRecycle,
+                                            modifier = Modifier.scale(recycleBadgeScale.value)
+                                        ) {
+                                            Icon(
+                                                Icons.Outlined.DeleteOutline,
+                                                contentDescription = bi("回收站", "Recycle bin"),
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                        if (hasRecycleBadgeDot) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .offset(x = (-1).dp, y = 1.dp)
+                                                    .size(8.dp)
+                                                    .scale(recycleBadgeScale.value)
+                                                    .clip(CircleShape)
+                                                    .background(Color(0xFFEF4444))
+                                                    .border(1.5.dp, MaterialTheme.colorScheme.surface, CircleShape)
+                                            )
+                                        }
                                     }
                                 }
                                 if (currentTab != MainTab.TRANSFERS) {
-                                    GlassCircleIconButton(
-                                        visualStyle = visualStyle,
-                                        onClick = {
-                                            openTransfers(
-                                                when (currentTab) {
-                                                    MainTab.CLOUD_SYNC -> TransferSection.CLOUD
-                                                    MainTab.BT -> TransferSection.BT
-                                                    else -> TransferSection.NAS
-                                                }
-                                            )
-                                        },
+                                    Box(
                                         modifier = Modifier
                                             .padding(end = 4.dp)
+                                            .onGloballyPositioned { transferBtnCenter = it.boundsInRoot().center }
                                             .coachTarget(coachRegistry, "btn_transfers")
                                     ) {
-                                        if (activeTransferCount > 0) {
-                                            BadgedBox(
-                                                badge = { Badge { Text(activeTransferCount.toString()) } }
-                                            ) {
-                                                Icon(
-                                                    Icons.Outlined.SwapVert,
-                                                    contentDescription = bi("传输中心", "Transfer center"),
-                                                    modifier = Modifier.size(18.dp)
+                                        GlassCircleIconButton(
+                                            visualStyle = visualStyle,
+                                            onClick = {
+                                                openTransfers(
+                                                    when (currentTab) {
+                                                        MainTab.CLOUD_SYNC -> TransferSection.CLOUD
+                                                        MainTab.BT -> TransferSection.BT
+                                                        else -> TransferSection.NAS
+                                                    }
                                                 )
-                                            }
-                                        } else {
+                                            },
+                                            modifier = Modifier.scale(badgeScale.value)
+                                        ) {
                                             Icon(
                                                 Icons.Outlined.SwapVert,
                                                 contentDescription = bi("传输中心", "Transfer center"),
                                                 modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                        if (activeTransferCount > 0) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .offset(x = (-1).dp, y = 1.dp)
+                                                    .size(8.dp)
+                                                    .scale(badgeScale.value)
+                                                    .clip(CircleShape)
+                                                    .background(Color(0xFFEF4444))
+                                                    .border(1.5.dp, MaterialTheme.colorScheme.surface, CircleShape)
                                             )
                                         }
                                     }
@@ -779,7 +839,7 @@ fun MainScreen(
                 },
             ) { innerPadding ->
                 val mainContent: @Composable () -> Unit = {
-                    Box(Modifier.fillMaxSize()) {
+                    Box(Modifier.fillMaxSize().onGloballyPositioned { rootSize = it.size }) {
                         when {
                             currentTab == MainTab.DASHBOARD -> DashboardScreen(
                                 viewModel = dashboardVm,
@@ -810,6 +870,7 @@ fun MainScreen(
                                                 val bin = com.synohub.feature.files.FileRecycleClient(container.dsmClient, owner, targetBase)
                                                 bin.verifyReady()
                                                 val result = bin.trash(clean)
+                                                if (result.moved.isNotEmpty()) triggerRecycleFly()
                                                 check(result.remaining.isEmpty()) {
                                                     result.firstError ?: bi("部分 NAS 文件未能移入回收站。", "Some NAS files could not be moved to Recycle Bin.")
                                                 }
@@ -853,7 +914,7 @@ fun MainScreen(
                                     incomingSeed = seed?.let { com.synohub.feature.downloads.IncomingTorrent(it.uri, it.name, it.size) },
                                     onClearIncomingSeed = onClearIncoming,
                                     installer = {
-                                        com.synohub.feature.files.BtPackageInstall(container.dsmClient, activeBaseUrl, onSwitchAccount = { currentTab = MainTab.ACCOUNTS })
+                                        com.synohub.feature.files.BtPackageInstall(container.dsmClient, activeBaseUrl, onSwitchAccount = { currentTab = MainTab.ACCOUNTS }, onReady = btVm::refresh)
                                     }
                                 ) { path, _, pick, close ->
                                     com.synohub.feature.files.CloudNasPicker(
@@ -865,7 +926,7 @@ fun MainScreen(
                             currentTab == MainTab.FILES -> FilesScreen(
                                 baseUrl = activeBaseUrl,
                                 viewModel = filesVm,
-                                onOpenArchiveTasks = { openTransfers(TransferSection.NAS) },
+                                onOpenArchiveTasks = { openTransfers(TransferSection.OPERATIONS) },
                                 onUploadToCloud = if (filesCloudUploadContent != null) ({ paths -> filesToCloud = paths }) else null,
                                 onRecycle = if (com.synohub.feature.files.RecyclePreference.isEnabled(context, profile.storageNamespace()))
                                     ({ paths -> filesVm.recycleFiles(paths, activeBaseUrl, profile.storageNamespace()) }) else null,
@@ -908,27 +969,8 @@ fun MainScreen(
                                 .align(Alignment.BottomCenter)
                                 .navigationBarsPadding()
                                 .padding(horizontal = 20.dp, vertical = 10.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            AnimatedVisibility(
-                                visible = showBottomDock && activeTasks.isNotEmpty() && !inSecondarySubpage,
-                                enter = fadeIn(tween(180)) + slideInVertically(tween(180)) { it / 2 },
-                                exit = fadeOut(tween(140)) + slideOutVertically(tween(140)) { it / 2 }
-                            ) {
-                                LiveActivityTransferPill(
-                                    activeTasks = activeTasks,
-                                    visualStyle = visualStyle,
-                                    glassOpacity = glassOpacity,
-                                    hazeState = hazeState,
-                                    onClick = {
-                                        val first = activeTasks.firstOrNull()
-                                        openTransfers(
-                                            TransferSection.forSource(first?.source ?: OperationSource.FILES)
-                                        )
-                                    }
-                                )
-                            }
                             AnimatedVisibility(
                                 visible = showBottomDock,
                                 enter = fadeIn(tween(180)) +
@@ -995,31 +1037,34 @@ fun MainScreen(
                                 mainContent()
                             }
                         }
-                        AnimatedVisibility(
-                            visible = activeTasks.isNotEmpty() && !inSecondarySubpage && !inSelectionMode,
-                            modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .navigationBarsPadding()
-                                .padding(16.dp),
-                            enter = fadeIn(tween(180)) + slideInVertically(tween(180)) { it / 2 },
-                            exit = fadeOut(tween(140)) + slideOutVertically(tween(140)) { it / 2 }
-                        ) {
-                            LiveActivityTransferPill(
-                                activeTasks = activeTasks,
-                                visualStyle = visualStyle,
-                                glassOpacity = glassOpacity,
-                                hazeState = hazeState,
-                                onClick = {
-                                    val first = activeTasks.firstOrNull()
-                                    openTransfers(
-                                        TransferSection.forSource(first?.source ?: OperationSource.FILES)
-                                    )
-                                }
-                            )
-                        }
                     }
                 }
             }
+        }
+
+        activeFlyToken?.let { token ->
+            TransferFlyToBadgeOverlay(
+                token = token,
+                rootSize = rootSize,
+                targetCenter = transferBtnCenter,
+                onArrived = {
+                    badgePulseTrigger += 1L
+                    if (activeFlyToken?.seq == token.seq) activeFlyToken = null
+                }
+            )
+        }
+
+        activeRecycleFlyToken?.let { seq ->
+            RecycleFlyToBadgeOverlay(
+                seq = seq,
+                rootSize = rootSize,
+                targetCenter = recycleBtnCenter,
+                onArrived = {
+                    hasRecycleBadgeDot = true
+                    recycleBadgePulseTrigger += 1L
+                    if (activeRecycleFlyToken == seq) activeRecycleFlyToken = null
+                }
+            )
         }
 
         activeTourStep?.let { stepIdx ->
@@ -1146,6 +1191,7 @@ fun MainScreen(
             },
             onChangeRoutePreference = onChangeRoutePreference,
             onDirectUplinkChange = onDirectUplinkChange,
+            onUpdateEasyTierPeers = onUpdateEasyTierPeers,
             onRedetect = onRedetectRoute,
             onEditServer = {
                 showNetworkSheet = false
@@ -1169,136 +1215,6 @@ fun MainScreen(
                 onRemoveAvatar = { chatVm.removeMyAvatar() },
                 onDismiss = { showGlobalAvatarSheet = false }
             )
-        }
-    }
-
-    if (showAuthenticatorSheet) {
-        val authSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
-            onDismissRequest = { showAuthenticatorSheet = false },
-            sheetState = authSheetState
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(start = 16.dp, end = 16.dp, bottom = 24.dp)
-                    .navigationBarsPadding()
-            ) {
-                TotpAuthenticatorSheet(
-                    config = totpConfig,
-                    accountName = profile.username,
-                    canOpenDsm = activeBaseUrl != null,
-                    onSave = { saved ->
-                        container.totpStore.save(accountNamespace, saved)
-                        totpConfig = saved
-                    },
-                    onClear = {
-                        container.totpStore.clear(accountNamespace)
-                        totpConfig = null
-                    },
-                    onOpenDsm = {
-                        if (activeBaseUrl != null) {
-                            showAuthenticatorSheet = false
-                            showDsmFor2fa = true
-                        }
-                    },
-                    onDismiss = { showAuthenticatorSheet = false }
-                )
-            }
-        }
-    }
-
-    if (showDsmFor2fa && activeBaseUrl != null) {
-        var showInlineAuthOverlay by remember { mutableStateOf(false) }
-        var inlineCopiedHint by remember { mutableStateOf<String?>(null) }
-        val inlineClipboard = LocalClipboardManager.current
-        LaunchedEffect(inlineCopiedHint) {
-            if (inlineCopiedHint != null) {
-                kotlinx.coroutines.delay(2500L)
-                inlineCopiedHint = null
-            }
-        }
-        androidx.compose.ui.window.Dialog(
-            onDismissRequest = {
-                if (showInlineAuthOverlay) {
-                    showInlineAuthOverlay = false
-                } else {
-                    showDsmFor2fa = false
-                    showAuthenticatorSheet = true
-                }
-            },
-            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
-        ) {
-            Box(Modifier.fillMaxSize()) {
-                key(activeBaseUrl, sid) {
-                    com.synohub.feature.dsmweb.DsmSecurityWebScreen(
-                        baseUrl = activeBaseUrl,
-                        sid = sid,
-                        trustSelfSigned = profile.trustSelfSigned,
-                        pinnedCertSha256 = profile.pinnedCertSha256,
-                        onClose = {
-                            showDsmFor2fa = false
-                            showAuthenticatorSheet = true
-                        },
-                        topBanner = {
-                            DsmInlineTotpBar(
-                                config = totpConfig,
-                                copiedHint = inlineCopiedHint,
-                                onOpenOverlay = { showInlineAuthOverlay = true },
-                                onCopyCode = { code ->
-                                    inlineClipboard.setText(AnnotatedString(code))
-                                    inlineCopiedHint = bi("已复制 $code，请粘贴到 DSM 确认", "Copied $code — paste into DSM")
-                                }
-                            )
-                        }
-                    )
-                }
-                if (showInlineAuthOverlay) {
-                    BackHandler { showInlineAuthOverlay = false }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(Color.Black.copy(alpha = 0.55f))
-                            .clickable { showInlineAuthOverlay = false }
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-                        tonalElevation = 6.dp,
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .imePadding()
-                            .navigationBarsPadding()
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .verticalScroll(rememberScrollState())
-                                .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 24.dp)
-                        ) {
-                            TotpAuthenticatorSheet(
-                                config = totpConfig,
-                                accountName = profile.username,
-                                canOpenDsm = false,
-                                inlineOverDsm = true,
-                                onSave = { saved ->
-                                    container.totpStore.save(accountNamespace, saved)
-                                    totpConfig = saved
-                                    showInlineAuthOverlay = false
-                                    inlineCopiedHint = bi("已保存并复制验证码，直接粘贴到 DSM 确认", "Saved & code copied — paste into DSM")
-                                },
-                                onClear = {
-                                    container.totpStore.clear(accountNamespace)
-                                    totpConfig = null
-                                },
-                                onOpenDsm = { showInlineAuthOverlay = false },
-                                onDismiss = { showInlineAuthOverlay = false }
-                            )
-                        }
-                    }
-                }
-            }
         }
     }
 
@@ -1517,105 +1433,93 @@ private fun GlassCircleIconButton(
     }
 }
 
+private data class TransferFlyToken(val seq: Long, val direction: TransferDirection)
+
 @Composable
-private fun LiveActivityTransferPill(
-    activeTasks: List<TransferTask>,
-    visualStyle: VisualStyle,
-    glassOpacity: Float,
-    hazeState: HazeState,
-    onClick: () -> Unit
+private fun TransferFlyToBadgeOverlay(
+    token: TransferFlyToken,
+    rootSize: IntSize,
+    targetCenter: Offset?,
+    onArrived: () -> Unit
 ) {
-    val first = activeTasks.firstOrNull() ?: return
-    val isDark = MaterialTheme.colorScheme.background.red < 0.2f
-    val isNeon = visualStyle.isNeon
-    val bgColor = when {
-        isNeon && isDark -> Color(NeonTokens.CARD_SMOKED).copy(alpha = 0.94f)
-        isNeon -> Color(NeonTokens.LIGHT_SURFACE_IVORY).copy(alpha = 0.96f)
-        isDark -> Color(0xFF18181C).copy(alpha = (glassOpacity * 0.90f).coerceIn(0.55f, 0.92f))
-        else -> Color(0xFFF3F4F6).copy(alpha = (glassOpacity * 0.88f).coerceIn(0.55f, 0.92f))
+    if (rootSize.width <= 0 || rootSize.height <= 0) return
+    val density = LocalDensity.current
+    val fallbackX = rootSize.width - with(density) { 66.dp.toPx() }
+    val fallbackY = with(density) { 46.dp.toPx() }
+    val end = targetCenter ?: Offset(fallbackX, fallbackY)
+    val start = Offset(rootSize.width * 0.5f, rootSize.height * 0.68f)
+    val ctrl = Offset(rootSize.width * 0.88f, rootSize.height * 0.42f)
+    val progress = remember(token.seq) { Animatable(0f) }
+    LaunchedEffect(token.seq) {
+        progress.animateTo(1f, tween(durationMillis = 520, easing = FastOutSlowInEasing))
+        onArrived()
     }
-    val rimColor = when {
-        isNeon && isDark -> Color.White.copy(alpha = 0.14f)
-        isNeon -> Color(NeonTokens.LIGHT_BORDER_SAND)
-        isDark -> Color.White.copy(alpha = 0.18f)
-        else -> Color.White.copy(alpha = 0.92f)
+    val t = progress.value.coerceIn(0f, 1f)
+    val inv = 1f - t
+    val cx = inv * inv * start.x + 2f * inv * t * ctrl.x + t * t * end.x
+    val cy = inv * inv * start.y + 2f * inv * t * ctrl.y + t * t * end.y
+    val scaleVal = 1f - 0.68f * t
+    val alphaVal = if (t < 0.80f) 1f else ((1f - t) / 0.20f).coerceIn(0f, 1f)
+    val halfSizePx = with(density) { 16.dp.toPx() }
+    val icon = when (token.direction) {
+        TransferDirection.UPLOAD -> Icons.Outlined.ArrowUpward
+        TransferDirection.DOWNLOAD -> Icons.Outlined.ArrowDownward
+        TransferDirection.OPERATION -> Icons.Outlined.SwapVert
     }
-    val animProgress by animateFloatAsState(
-        targetValue = (first.progress ?: 0f).coerceIn(0f, 1f),
-        animationSpec = tween(250, easing = FastOutSlowInEasing),
-        label = "livePillProgress"
-    )
     Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(999.dp),
-        color = Color.Transparent,
-        border = BorderStroke(1.dp, rimColor),
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.primary,
+        contentColor = MaterialTheme.colorScheme.onPrimary,
+        shadowElevation = 6.dp,
         modifier = Modifier
-            .widthIn(max = 320.dp)
-            .shadow(10.dp, RoundedCornerShape(999.dp), clip = false)
-            .clip(RoundedCornerShape(999.dp))
-            .hazeChild(
-                state = hazeState,
-                style = HazeDefaults.style(
-                    backgroundColor = Color.Transparent,
-                    tint = HazeTint(bgColor),
-                    blurRadius = 14.dp
-                )
-            )
+            .offset { IntOffset((cx - halfSizePx).roundToInt(), (cy - halfSizePx).roundToInt()) }
+            .size(32.dp)
+            .scale(scaleVal)
+            .alpha(alphaVal)
     ) {
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 7.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(
-                    Icons.Outlined.SwapVert,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(15.dp)
-                )
-                val titleText = if (activeTasks.size > 1) {
-                    "${activeTasks.size} " + bi("个传输中 · ", "active · ") + first.name
-                } else {
-                    first.name
-                }
-                Text(
-                    text = titleText,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                val speed = first.liveSpeedLabel()
-                if (!speed.isNullOrBlank()) {
-                    Text(
-                        text = speed,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = FontFamily.Monospace,
-                            fontFeatureSettings = "tnum"
-                        ),
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-            }
-            if (first.progress != null) {
-                LinearProgressIndicator(
-                    progress = { animProgress },
-                    color = MaterialTheme.colorScheme.primary,
-                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    gapSize = 0.dp,
-                    drawStopIndicator = {},
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(2.5.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                )
-            }
+        Box(contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
         }
     }
+}
+
+@Composable
+private fun RecycleFlyToBadgeOverlay(
+    seq: Long,
+    rootSize: IntSize,
+    targetCenter: Offset?,
+    onArrived: () -> Unit
+) {
+    if (rootSize.width <= 0 || rootSize.height <= 0) return
+    val density = LocalDensity.current
+    val fallbackX = rootSize.width - with(density) { 104.dp.toPx() }
+    val fallbackY = with(density) { 46.dp.toPx() }
+    val end = targetCenter ?: Offset(fallbackX, fallbackY)
+    val start = Offset(rootSize.width * 0.5f, rootSize.height * 0.62f)
+    val ctrl = Offset(rootSize.width * 0.80f, rootSize.height * 0.36f)
+    val progress = remember(seq) { Animatable(0f) }
+    LaunchedEffect(seq) {
+        progress.animateTo(1f, tween(durationMillis = 500, easing = FastOutSlowInEasing))
+        onArrived()
+    }
+    val t = progress.value.coerceIn(0f, 1f)
+    val inv = 1f - t
+    val cx = inv * inv * start.x + 2f * inv * t * ctrl.x + t * t * end.x
+    val cy = inv * inv * start.y + 2f * inv * t * ctrl.y + t * t * end.y
+    val scaleVal = 1f - 0.55f * t
+    val alphaVal = if (t < 0.82f) 1f else ((1f - t) / 0.18f).coerceIn(0f, 1f)
+    val halfSizePx = with(density) { 9.dp.toPx() }
+    Box(
+        modifier = Modifier
+            .offset { IntOffset((cx - halfSizePx).roundToInt(), (cy - halfSizePx).roundToInt()) }
+            .size(18.dp)
+            .scale(scaleVal)
+            .alpha(alphaVal)
+            .shadow(4.dp, CircleShape)
+            .clip(CircleShape)
+            .background(Color(0xFFEF4444))
+            .border(1.5.dp, Color.White, CircleShape)
+    )
 }
 
 @Composable
@@ -1976,11 +1880,27 @@ private fun NetworkControlSheet(
     onInstallEasyTier: () -> Unit,
     onChangeRoutePreference: (RoutePreference) -> Unit,
     onDirectUplinkChange: (Boolean) -> Unit,
+    onUpdateEasyTierPeers: (List<String>) -> Unit,
     onRedetect: () -> Unit,
     onEditServer: () -> Unit,
     onDismiss: () -> Unit
 ) {
     var copiedInlineNotice by remember { mutableStateOf(false) }
+    val sheetScope = rememberCoroutineScope()
+    var selectedPeers by remember(profile.easyTier.peers) {
+        mutableStateOf(profile.easyTier.peers.map { it.trim() }.filter { it.isNotBlank() }.distinct())
+    }
+    var customPeerInput by remember { mutableStateOf("") }
+    var customPeersAdded by remember { mutableStateOf(emptyList<String>()) }
+    var isProbingPeers by remember { mutableStateOf(false) }
+    var peerProbes by remember { mutableStateOf<Map<String, PeerProbeResult>>(emptyMap()) }
+    val recommendedByUri = remember { RECOMMENDED_EASYTIER_PEERS.associateBy { it.uri } }
+    val allCandidatePeers = remember(profile.easyTier.peers, customPeersAdded) {
+        (selectedPeers + RECOMMENDED_EASYTIER_PEERS.map { it.uri } + customPeersAdded)
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -2103,6 +2023,212 @@ private fun NetworkControlSheet(
                 }
             }
 
+            if (profile.easyTier.hasUsablePairing()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                bi("引导 / 中继节点", "Bootstrap & Relay Nodes"),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                onClick = {
+                                    selectedPeers = CONNECT_BOOTSTRAP_PEERS
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text(bi("恢复默认", "Defaults"), maxLines = 1)
+                            }
+                            FilledTonalButton(
+                                onClick = {
+                                    if (!isProbingPeers) {
+                                        isProbingPeers = true
+                                        sheetScope.launch {
+                                            try {
+                                                val results = EasyTierPeerProber.probePeers(allCandidatePeers)
+                                                peerProbes = results.associateBy { it.uri }
+                                            } finally {
+                                                isProbingPeers = false
+                                            }
+                                        }
+                                    }
+                                },
+                                enabled = !isProbingPeers,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                if (isProbingPeers) {
+                                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                                    Spacer(Modifier.width(6.dp))
+                                }
+                                Text(bi(if (isProbingPeers) "测速中..." else "一键测速", if (isProbingPeers) "Testing..." else "Speed Test"), maxLines = 1)
+                            }
+                        }
+
+                        allCandidatePeers.forEach { uri ->
+                            val checked = uri in selectedPeers
+                            val preset = recommendedByUri[uri]
+                            val probe = peerProbes[uri]
+                            val supportsIpv6 = probe?.hasIpv6 == true || preset?.supportsIpv6 == true
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        selectedPeers = if (checked) {
+                                            if (selectedPeers.size > 1) selectedPeers - uri else selectedPeers
+                                        } else {
+                                            selectedPeers + uri
+                                        }
+                                    }
+                                    .padding(vertical = 4.dp, horizontal = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Checkbox(
+                                    checked = checked,
+                                    onCheckedChange = { want ->
+                                        selectedPeers = if (!want) {
+                                            if (selectedPeers.size > 1) selectedPeers - uri else selectedPeers
+                                        } else {
+                                            selectedPeers + uri
+                                        }
+                                    },
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Column(Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            uri.removePrefix("tcp://").removePrefix("wss://").removePrefix("ws://").removePrefix("udp://")
+                                                .let { hostPort -> "${uri.substringBefore("://")}://$hostPort" },
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontFamily = FontFamily.Monospace,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        if (supportsIpv6) {
+                                            Surface(
+                                                color = MaterialTheme.colorScheme.primaryContainer,
+                                                shape = RoundedCornerShape(4.dp)
+                                            ) {
+                                                Text(
+                                                    "IPv6",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (preset != null) {
+                                        Text(
+                                            bi(preset.labelZh, preset.labelEn),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                if (probe != null) {
+                                    val (badgeColor, label) = when {
+                                        !probe.reachable -> MaterialTheme.colorScheme.error to bi("不可达", "Timeout")
+                                        (probe.latencyMs ?: 9999L) < 150L -> Color(0xFF16A34A) to "${probe.latencyMs}ms"
+                                        else -> Color(0xFFD97706) to "${probe.latencyMs}ms"
+                                    }
+                                    Text(
+                                        label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = badgeColor,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = customPeerInput,
+                                onValueChange = { customPeerInput = it },
+                                singleLine = true,
+                                placeholder = {
+                                    Text(
+                                        bi("添加节点如 tcp://host:11010", "Add tcp://host:11010 or wss://..."),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedButton(
+                                onClick = {
+                                    val trimmed = customPeerInput.trim()
+                                    if (EasyTierPeerProber.isValidPeerUri(trimmed)) {
+                                        if (trimmed !in customPeersAdded) customPeersAdded = customPeersAdded + trimmed
+                                        if (trimmed !in selectedPeers) selectedPeers = selectedPeers + trimmed
+                                        customPeerInput = ""
+                                    }
+                                },
+                                enabled = EasyTierPeerProber.isValidPeerUri(customPeerInput.trim()),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                            ) {
+                                Text("+", fontWeight = FontWeight.Bold)
+                            }
+                        }
+
+                        Button(
+                            onClick = {
+                                val sorted = selectedPeers.sortedWith(
+                                    compareBy<String>(
+                                        { peerProbes[it]?.reachable != true },
+                                        { peerProbes[it]?.latencyMs ?: Long.MAX_VALUE }
+                                    )
+                                )
+                                selectedPeers = sorted
+                                onUpdateEasyTierPeers(sorted)
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                if (peerProbes.isNotEmpty()) bi("优先最快节点并重连", "Prioritize Fastest & Reconnect")
+                                else bi("保存节点并重连 EasyTier", "Apply Nodes & Reconnect"),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        Text(
+                            bi(
+                                "提示：手机与 NAS 须至少共用一个相同节点（将 NAS 套件 SynoHubConnect 升级至 0.1.0-7 可启用动态双栈打洞、国内 STUN 与全部节点）。",
+                                "Tip: Phone and NAS must share at least one node. Upgrade SynoHubConnect on NAS to 0.1.0-7 for dual-stack hole punching, optimized STUN and all new peers."
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
             if (profile.easyTier.enabled && profile.easyTier.hasUsablePairing()) {
                 Button(
                     onClick = {
@@ -2150,6 +2276,15 @@ private fun NetworkControlSheet(
                     else -> MaterialTheme.colorScheme.onSurface
                 }
             )
+            if (tunnelRunning) {
+                com.synohub.core.network.EasyTierLogTracker.extractDiagnosticHint(tunnelLogs, tunnelLinkStatus)?.let { diagHint ->
+                    Text(
+                        diagHint,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerHighest,
                 shape = RoundedCornerShape(10.dp),
